@@ -1228,8 +1228,8 @@ def s_webpaint(work):
             check("/img/bg.svg" in site.requests, f"the sheet's image wasn't fetched from beside it: {site.requests}")
             # A round border is a ring; a spread shadow a frame round its box; a dashed line has gaps.
             ring = 3.14159 * (60 * 60 - 50 * 50) / 4
-            got = on_screen(s, RING, "ring")
-            check(abs(got - ring) < ring * 0.2, f"the round border: {got}, want about {ring:.0f}")
+            # (Waited for, as the files above are: a curved border is drawn once it's rasterised.)
+            wait_for(lambda: abs(on_screen(s, RING, "ring") - ring) < ring * 0.2, 10, f"the round border, about {ring:.0f}")
             frame = (80 * 80 - 60 * 60) / 4
             got = on_screen(s, SHADOW, "shadow")
             check(abs(got - frame) < frame * 0.2, f"the spread shadow: {got}, want about {frame:.0f}")
