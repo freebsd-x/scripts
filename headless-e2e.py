@@ -358,11 +358,15 @@ def session_pids(pattern, exact=False):
 
 
 def kill_session(pattern, sig=signal.SIGTERM, exact=False):
+    """Signals this run's processes matching `pattern`; how many it reached."""
+    n = 0
     for pid in session_pids(pattern, exact):
         try:
             os.kill(int(pid), sig)
+            n += 1
         except ProcessLookupError:
             pass
+    return n
 
 
 def procs_running(binary_path):
@@ -2865,7 +2869,7 @@ def s_idle_lock(work):
         evil.close()
 
         # The lock screen killed: still locked, nothing shown or typed, and another starts.
-        kill_session("out/lockscreen|^lockscreen", signal.SIGKILL)
+        wait_for(lambda: kill_session("out/lockscreen|^lockscreen", signal.SIGKILL) > 0, 5, "a lock screen to kill")
         ev(c, 6)                                        # Super+Space, which opens search
         check(on_screen(s, (220, 40, 40), "killed") == 0, "the desktop shows with the lock screen gone")
         wait_for(lambda: count(s, "Lock screen registered") == 2, 15, "another lock screen")
