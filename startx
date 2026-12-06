@@ -7,6 +7,7 @@ BUILD_DIR="$ROOT_DIR/out"
 LOG_DIR="$ROOT_DIR/logs"
 
 mkdir -p "$LOG_DIR"
+unset XBUS_SOCKET   # the live desktop serves the usual socket (a test run's is its own)
 rm -f "/tmp/freebsdx.sock"
 rm -f "/tmp/freebsd-x.sock"
 
@@ -65,6 +66,10 @@ echo "=> (Note: You do NOT need sudo if you are in the 'video' group)"
 # compositor's job, not seatd's. Set XSESSIOND_USE_BROKER=0 to fall back to the
 # libseat→seatd path (also works; same in-compositor keyboard grab). If xsessiond is
 # down the compositor auto-falls back to libseat.
+# `fbx-session restart` ends the compositor with 75: it's started again (with what
+# out/ holds now). Anything else ends the session.
+while :; do
+rm -f /tmp/freebsdx.sock
 LIBSEAT_LOG_LEVEL=debug "$BUILD_DIR/freebsdx" > "$LOG_DIR/freebsdx.log" 2>&1 &
 FREEBSDX_PID=$!
 
@@ -99,3 +104,11 @@ echo "=========================================="
 
 # 3. Wait for processes to exit
 wait $FREEBSDX_PID
+RC=$?
+if [ "$RC" -eq 75 ]; then
+    echo "=> Restarting FreeBSD-X (fbx-session restart)..."
+    mv -f "$LOG_DIR/freebsdx.log" "$LOG_DIR/freebsdx.log.prev" 2>/dev/null
+    continue
+fi
+break
+done

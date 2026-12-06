@@ -40,7 +40,10 @@ import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "out")
-SOCK = "/tmp/freebsdx.sock"
+# Its own XBus socket (the compositor and everything it starts take $XBUS_SOCKET), so
+# it runs beside a live desktop without touching it.
+SOCK = os.environ.get("FBX_E2E_SOCK") or f"/tmp/fbx-e2e-{os.getpid()}.sock"
+os.environ["XBUS_SOCKET"] = SOCK
 
 XBUS_MAGIC = 0x58425553
 XBUS_FMT = "<II32sI256s"            # magic, transaction, service[32], opcode, payload[256]
@@ -229,12 +232,9 @@ def sanitizer_reports(work, scanned):
 
 
 def live_session():
-    """Is a desktop session (or a stray compositor) running?"""
+    """Is something already serving this run's socket? (A live desktop is on its own.)"""
     if os.path.exists(SOCK):
         return "a compositor socket exists at " + SOCK
-    r = subprocess.run(["pgrep", "-x", "freebsdx"], capture_output=True, text=True)   # any build dir
-    if r.stdout.strip():
-        return "a freebsdx process is running"
     return None
 
 
@@ -342,12 +342,34 @@ class Session:
         return False
 
 
+def session_pids(pattern, exact=False):
+    """Processes matching `pattern` that belong to this run: they carry its
+    XBUS_SOCKET (everything the headless compositor starts inherits it). A live
+    desktop's Browser, Chromium, bridge or lock screen is never counted, waited
+    for, or killed."""
+    r = subprocess.run(["pgrep", "-x" if exact else "-f", pattern], capture_output=True, text=True)
+    mine = "XBUS_SOCKET=" + SOCK
+    out = []
+    for pid in r.stdout.split():
+        env = subprocess.run(["procstat", "-e", pid], capture_output=True, text=True).stdout
+        if mine in env.split():
+            out.append(pid)
+    return out
+
+
+def kill_session(pattern, sig=signal.SIGTERM, exact=False):
+    for pid in session_pids(pattern, exact):
+        try:
+            os.kill(int(pid), sig)
+        except ProcessLookupError:
+            pass
+
+
 def procs_running(binary_path):
-    """How many processes run this binary (xshell launches apps by the
-    relative path out/<name>, so match on that, not the absolute path)."""
+    """How many of this run's processes run this binary (xshell launches apps by
+    the relative path out/<name>, so match on that, not the absolute path)."""
     rel = "out/" + os.path.basename(binary_path)
-    r = subprocess.run(["pgrep", "-f", "(^|/)" + re.escape(rel) + "( |$)"], capture_output=True, text=True)
-    return len(r.stdout.split())
+    return len(session_pids("(^|/)" + re.escape(rel) + "( |$)"))
 
 
 # ── Scenarios ─────────────────────────────────────────────────────────────────
@@ -575,8 +597,7 @@ def s_shell_keyboard(work):
     goes into the search (not the app), Down + Enter opens a result, Esc
     closes it."""
     def procs(name):
-        r = subprocess.run(["pgrep", "-x", name], capture_output=True, text=True)
-        return len(r.stdout.split())
+        return len(session_pids(name, exact=True))
 
     def pause(t):
         time.sleep(t * TIME_SCALE)
@@ -2555,11 +2576,11 @@ addEventListener("mousedown", e => document.body.style.background =
         press(48, ord("b"), 2)                            # Ctrl+B: read with its modifier, not the next key's
         wait_for(lambda: on_screen(s, (230, 180, 30), "shortcut") > 5000, 10, "a Ctrl shortcut to reach the page")
         keys.close()
-        check(sum(1 for line in subprocess.run(["pgrep", "-f", "type=renderer"], capture_output=True, text=True).stdout.splitlines()) >= 1,
+        check(len(session_pids("type=renderer")) >= 1,
               "no page process running")
 
         # The window's close button closes it: the browser goes away.
-        chrome = lambda: subprocess.run(["pgrep", "-f", "ozone-platform=wayland"], capture_output=True, text=True).stdout.split()
+        chrome = lambda: session_pids("ozone-platform=wayland")
         check(chrome(), "the browser isn't running before closing")
         mouse = Pointer()
         mouse.click(cols[0] + 13, window_top(ppm, cols[0], red_rows[0]))
@@ -2593,7 +2614,7 @@ addEventListener("mousedown", e => document.body.style.background =
         mouse.close()
         wait_for(lambda: chrome(), 60, "Open in Chromium to start Chromium")
         # Ours closed, the page still shows: Chromium has it.
-        subprocess.run(["pkill", "-f", "(^|/)out/browser( |$)"])
+        kill_session("(^|/)out/browser( |$)")
         wait_for(lambda: procs_running(os.path.join(OUT, "browser")) == 0, 10, "our engine's window to close")
         wait_for(lambda: on_screen(s, ORANGE, "in-chromium") > 5000, 60, "the page in Chromium")
         for pid in chrome():
@@ -2605,7 +2626,7 @@ addEventListener("mousedown", e => document.body.style.background =
 
     # The compositor is gone, so the bridge has nothing to serve. (It used to stay,
     # using a whole CPU core, until someone noticed.)
-    wait_for(lambda: subprocess.run(["pgrep", "-x", "xwayland-bridge"], capture_output=True).returncode != 0,
+    wait_for(lambda: not session_pids("xwayland-bridge", exact=True),
              5, "the Wayland bridge to exit with the compositor")
 
 
@@ -2844,7 +2865,7 @@ def s_idle_lock(work):
         evil.close()
 
         # The lock screen killed: still locked, nothing shown or typed, and another starts.
-        subprocess.run(["pkill", "-9", "-f", "out/lockscreen|^lockscreen"], check=False)
+        kill_session("out/lockscreen|^lockscreen", signal.SIGKILL)
         ev(c, 6)                                        # Super+Space, which opens search
         check(on_screen(s, (220, 40, 40), "killed") == 0, "the desktop shows with the lock screen gone")
         wait_for(lambda: count(s, "Lock screen registered") == 2, 15, "another lock screen")

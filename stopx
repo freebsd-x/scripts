@@ -1,22 +1,25 @@
 #!/bin/sh
-# scripts/stopx - Gracefully terminates the FreeBSD-X ecosystem
+# scripts/stopx - Stops the live FreeBSD-X desktop (not headless test runs).
+# From inside the desktop, `out/fbx-session stop` does it cleanly.
 
 echo "=> Stopping FreeBSD-X Stack..."
 
-pkill -f "out/demoapp" || true
-pkill -f "out/xshell" || true
-pkill -f "out/freebsdx" || true
+live() {
+    for pid in $(pgrep -af "out/freebsdx"); do   # -a: also when run from inside the desktop (its ancestor)
+        ps -o command= -p "$pid" | grep -q -- "--headless" || echo "$pid"
+    done
+}
 
-# Give processes a moment to shut down cleanly
-sleep 1
+PIDS=$(live)
+[ -n "$PIDS" ] && kill $PIDS 2>/dev/null
+# Its children (shell, apps) end with it; give it a moment.
+for i in 1 2 3 4 5 6 7 8 9 10; do
+    [ -z "$(live)" ] && break
+    sleep 0.3
+done
+PIDS=$(live)
+[ -n "$PIDS" ] && kill -9 $PIDS 2>/dev/null
 
-# Force kill any stragglers
-pkill -9 -f "out/demoapp" || true
-pkill -9 -f "out/xshell" || true
-pkill -9 -f "out/freebsdx" || true
-
-# Clean up IPC sockets
 rm -f /tmp/freebsdx.sock
-rm -f /tmp/freebsd-x*.sock
 
 echo "=> Stack stopped."
