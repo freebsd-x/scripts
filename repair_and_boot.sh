@@ -15,15 +15,10 @@ echo "=> [1.5/4] Refreshing Premium Branding Assets..."
 ./out/icon_gen 2>/dev/null || true
 
 echo "=> [2/4] Verifying Seat Management..."
-if [ ! -S "/var/run/seatd.sock" ]; then
-    echo "   [!] seatd.sock missing. Attempting to start seatd..."
-    service seatd onestart 2>/dev/null || echo "   [!] Could not start seatd as user. Please run 'sudo service seatd onestart'"
-fi
-
-# Check permissions
-if [ ! -w "/var/run/seatd.sock" ]; then
-    echo "   [!] Permission denied on seatd.sock. Checking groups..."
-    id | grep -q "video" || echo "   [!] You are NOT in the 'video' group. Run: sudo pw groupmod video -m $(whoami)"
+# xsessiond is the seat (display + input devices, VT switching); no seatd.
+if [ ! -S "/var/run/xsessiond.sock" ]; then
+    echo "   [!] xsessiond isn't running. Run: sudo service xsessiond start"
+    echo "       (first time: sudo sh scripts/xsessiond-install.sh)"
 fi
 
 echo "=> [3/4] Verifying GPU Drivers..."

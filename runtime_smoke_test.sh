@@ -10,15 +10,9 @@ pkill -15 xshell 2>/dev/null
 rm -f /tmp/freebsdx.sock /tmp/freebsd-x-input.sock
 sleep 2
 
-# Verify environment before starting
-if [ ! -S "/var/run/seatd.sock" ]; then
-    echo "ERROR: seatd is not running. Cannot perform hardware tests."
-    exit 1
-fi
-
 echo "=> [2/4] Starting Master Compositor in Headless Test Mode..."
 # --no-input ensures we don't capture the keyboard/CLI session
-# LIBSEAT_BACKEND=builtin can be used if seatd is not available, but seatd is preferred
+# (--headless --virtual: no seat needed, so no xsessiond either)
 ./out/freebsdx --headless --virtual > "$LOG_DIR/freebsdx-health-boot.log" 2>&1 &
 SERVER_PID=$!
 

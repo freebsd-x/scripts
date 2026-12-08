@@ -1,12 +1,10 @@
 #!/bin/sh
 # xsessiond-restore.sh — put xsessiond back on its normal rc.d service.
 #
-# Undoes a Stage-C / manual run: kills any hand-started xsessiond (e.g. one
-# launched with XSESSIOND_LIBSEAT=1 by stagec-libseat.sh, which is NOT managed
-# by rc.d and holds /var/run/xsessiond.sock), clears the stale socket, then
-# starts xsessiond via rc.d in its normal default mode (plain OpenDevice broker,
-# no libseat). This is the mode the broker-default compositor expects and the
-# one that persists across reboots.
+# Undoes a manual run: kills any hand-started xsessiond (not managed by rc.d,
+# holding /var/run/xsessiond.sock), clears the stale socket, then starts
+# xsessiond via rc.d — the way the compositor expects it, and the one that
+# persists across reboots.
 #
 #   sudo sh scripts/xsessiond-restore.sh
 #

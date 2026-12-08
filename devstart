@@ -86,7 +86,7 @@ trap 'log "=> Shutting down..."; pkill -9 xshell xlogin freebsdx 2>/dev/null; ex
 # Output is redirected strictly to the log file (never the terminal): mixing
 # stdout with the VT while the compositor holds DRM master corrupts the console.
 log "=> Starting freebsdx (skip_greeter=$SKIP)..."
-FREEBSDX_SKIP_GREETER="$SKIP" LIBSEAT_LOG_LEVEL=debug "$BUILD_DIR/freebsdx" >> "$LOG" 2>&1 &
+FREEBSDX_SKIP_GREETER="$SKIP" "$BUILD_DIR/freebsdx" >> "$LOG" 2>&1 &
 FBX_PID=$!
 
 # ── Wait for the IPC socket (or an early crash) ─────────────────────────────

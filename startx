@@ -55,26 +55,30 @@ fi
 echo "=> Cleaning up any old instances..."
 "$ROOT_DIR/scripts/stopx" 2>/dev/null || true
 
+# No xsessiond, no display: say so now rather than after a failed start.
+if [ ! -S /var/run/xsessiond.sock ]; then
+    echo "ERROR: xsessiond isn't running — it provides the display and input."
+    echo "       Start it: sudo service xsessiond start"
+    echo "       (first time: sudo sh scripts/xsessiond-install.sh)"
+    exit 1
+fi
+
 echo "=> Starting Master Compositor (freebsdx)..."
 echo "=> (Note: You do NOT need sudo if you are in the 'video' group)"
 
 # We run freebsdx in the background but monitor its PID.
 # Redirecting strictly to a file prevents VT/TTY driver conflicts with DRM.
-# Default device source: the xsessiond OpenDevice broker (requires xsessiond
-# running — rc.d service). freebsdx grabs the console keyboard itself
-# (KDSKBMODE K_CODE on its VT) so keystrokes don't leak to the shell — this is the
-# compositor's job, not seatd's. Set XSESSIOND_USE_BROKER=0 to fall back to the
-# libseat→seatd path (also works; same in-compositor keyboard grab). If xsessiond is
-# down the compositor auto-falls back to libseat.
-# By default xsessiond owns the VT itself — no seatd, Ctrl+Alt+Fn switches, the
-# console comes back even if the compositor crashes. If that misbehaves,
-# XSESSIOND_NATIVE_VT=0 scripts/startx goes back to the compositor's own keyboard
-# grab. See core/xserver/docs/xsessiond-design.md §16.
+# The seat is xsessiond (rc.d service; there is no seatd): it hands the
+# compositor its display and input devices, owns the VT (Ctrl+Alt+Fn switches),
+# and gives the console back even if the compositor crashes. If the VT handling
+# misbehaves, XSESSIOND_NATIVE_VT=0 scripts/startx keeps the devices but goes
+# back to the compositor's own keyboard grab. See
+# core/xserver/docs/xsessiond-design.md §16.
 # `fbx-session restart` ends the compositor with 75: it's started again (with what
 # out/ holds now). Anything else ends the session.
 while :; do
 rm -f /tmp/freebsdx.sock
-LIBSEAT_LOG_LEVEL=debug "$BUILD_DIR/freebsdx" > "$LOG_DIR/freebsdx.log" 2>&1 &
+"$BUILD_DIR/freebsdx" > "$LOG_DIR/freebsdx.log" 2>&1 &
 FREEBSDX_PID=$!
 
 # 2. Wait for Handshake Socket (the loop also catches an early crash)

@@ -39,6 +39,9 @@ fi
 # 2. Inject Core OS Binaries
 echo "=> Injecting Core OS Stack..."
 cp "$ROOT_DIR/build/freebsdx" "$ROOTFS/usr/local/bin/"
+cp "$ROOT_DIR/build/xsessiond" "$ROOTFS/usr/local/bin/"   # the seat (no seatd)
+cp "$ROOT_DIR/core/xserver/rc.d/xsessiond" "$ROOTFS/usr/local/etc/rc.d/"
+chmod +x "$ROOTFS/usr/local/etc/rc.d/xsessiond"
 cp "$ROOT_DIR/build/xshell" "$ROOTFS/usr/local/bin/"
 cp "$ROOT_DIR/build/libfreebsdx-ui.so" "$ROOTFS/usr/local/lib/"
 cp "$ROOT_DIR/build/freebsdx-verify" "$ROOTFS/usr/local/bin/"
@@ -69,7 +72,7 @@ echo "=> Configuring Init and Boot..."
 cat << 'EOF' > "$ROOTFS/usr/local/etc/rc.d/freebsdx"
 #!/bin/sh
 # PROVIDE: freebsdx
-# REQUIRE: DAEMON FILESYSTEMS seatd
+# REQUIRE: DAEMON FILESYSTEMS xsessiond
 # KEYWORD: shutdown
 . /etc/rc.subr
 name="freebsdx"
@@ -86,7 +89,7 @@ cat << 'EOF' > "$ROOTFS/etc/rc.conf"
 hostname="freebsdx-v1"
 ifconfig_DEFAULT="DHCP"
 kld_list="i915kms amdgpu"
-seatd_enable="YES"
+xsessiond_enable="YES"
 freebsdx_enable="YES"
 EOF
 

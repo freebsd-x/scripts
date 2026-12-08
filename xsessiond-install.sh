@@ -58,6 +58,14 @@ sysrc xsessiond_compositor="${COMPOSITORS}" >/dev/null
 echo "=> starting service"
 service xsessiond start
 
+# xsessiond is the seat now; seatd isn't used by FreeBSD-X any more. Left as is
+# (it may serve something else) — just say so.
+if sysrc -n seatd_enable 2>/dev/null | grep -qi yes; then
+    echo
+    echo "=> note: seatd is no longer needed by FreeBSD-X. To turn it off:"
+    echo "     sudo service seatd stop && sudo sysrc seatd_enable=NO"
+fi
+
 echo
 echo "=> status:"
 service xsessiond status || true
