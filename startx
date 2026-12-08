@@ -66,9 +66,10 @@ echo "=> (Note: You do NOT need sudo if you are in the 'video' group)"
 # compositor's job, not seatd's. Set XSESSIOND_USE_BROKER=0 to fall back to the
 # libseat→seatd path (also works; same in-compositor keyboard grab). If xsessiond is
 # down the compositor auto-falls back to libseat.
-# XSESSIOND_NATIVE_VT=1 scripts/startx (opt-in, not yet tried live): xsessiond owns
-# the VT itself — no seatd, Ctrl+Alt+Fn switches, the console comes back even if
-# the compositor crashes. See core/xserver/docs/xsessiond-design.md §16.
+# By default xsessiond owns the VT itself — no seatd, Ctrl+Alt+Fn switches, the
+# console comes back even if the compositor crashes. If that misbehaves,
+# XSESSIOND_NATIVE_VT=0 scripts/startx goes back to the compositor's own keyboard
+# grab. See core/xserver/docs/xsessiond-design.md §16.
 # `fbx-session restart` ends the compositor with 75: it's started again (with what
 # out/ holds now). Anything else ends the session.
 while :; do
