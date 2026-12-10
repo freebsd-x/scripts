@@ -1576,6 +1576,14 @@ def s_webscript(work):
             mouse.close()
             keys.close()
             p.terminate()
+            # A picture a script names is fetched while the script runs on, not after.
+            site.pages["/busy"] = ("text/html", b"""<!doctype html><title>Busy</title><body><script>
+                const img = document.createElement('img'); img.src = '/dot.png?early'; document.body.append(img);
+                const until = Date.now() + 2000; while (Date.now() < until);
+                fetch('/data.json?after');</script>""")
+            s.start("busy", [os.path.join(OUT, "xwebview"), url("/busy")])
+            wait_for(lambda: "/data.json?after" in site.requests, 30, "the busy page's fetch")
+            check("/dot.png?early" in site.requests[:site.requests.index("/data.json?after")], "a picture waited for the script that named it")
     finally:
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
 
