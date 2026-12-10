@@ -6,6 +6,9 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="$ROOT_DIR/out"
 LOG_DIR="$ROOT_DIR/logs"
 
+# The desktop finds its programs and pictures relative to here.
+cd "$ROOT_DIR" || exit 1
+
 mkdir -p "$LOG_DIR"
 unset XBUS_SOCKET   # the live desktop serves the usual socket (a test run's is its own)
 rm -f "/tmp/freebsdx.sock"
