@@ -2182,6 +2182,11 @@ def s_mail(work):
             wait_text(d, "1 messages", "the count")
             if not any("me" in login and "secret" in login for login in server.logins):
                 problems.append(f"the server saw no login: {server.logins}")
+            # Clicked, it opens.
+            mouse = Pointer()
+            mouse.click(700, 170)
+            mouse.close()
+            wait_text(d, "The body of the message.", "a clicked message to open")
             cached = os.path.join(store, "me", "INBOX", "7.eml")
             if not os.path.exists(cached):
                 problems.append("the message wasn't kept on disk")
@@ -2203,7 +2208,7 @@ def s_mail(work):
                 f.write(b"attached bytes")      # ...and 14 has "="
             d = AppDriver(s, "mail", "--open", "mailto:bob@example.com")
             wait_text(d, "Hello from IMAP", "the sync behind the compose form")
-            for _ in range(8):           # the buttons, To, CC, to Subject
+            for _ in range(13):          # the buttons, folders and message, To, CC, to Subject
                 d.tab()
             d.type("Greetings")
             d.tab()                      # Attach…
@@ -2264,7 +2269,7 @@ def s_mail(work):
             # Set up by hand: written down, for next time, privately.
             shutil.rmtree(store)
             d = AppDriver(s, "mail")
-            for _ in range(3):           # Compose, Sync, + Add Account
+            for _ in range(7):           # Compose, the folders, Sync, + Add Account
                 d.tab()
             d.enter()
             time.sleep(0.8 * TIME_SCALE)
