@@ -2968,7 +2968,84 @@ def s_webbusy(work):
         ptr.close()
 
 
+def s_window_resize(work):
+    """A window that's maximized, snapped, restored or dragged by its edge really is that
+    size: its app draws at it (what's 100 pixels stays 100 pixels, not stretched), and a
+    page in the Browser is laid out for it and told."""
+    RED, BLUE, GREEN, ORANGE = (220, 40, 40), (40, 40, 220), (40, 200, 40), (230, 130, 20)
+    rgb = lambda c: "rgb(%d,%d,%d)" % c
+    page = f"""<!doctype html><title>Resize</title><style>
+        body {{ margin: 0; background: rgb(240,240,240) }}
+        #fixed {{ width: 100px; height: 100px; background: {rgb(RED)} }}
+        #band {{ width: 100%; height: 40px; background: {rgb(BLUE)} }}
+        #wide {{ width: 100px; height: 100px; background: {rgb(GREEN)} }}
+        #low {{ position: fixed; bottom: 0; left: 0; width: 100px; height: 40px; background: {rgb(ORANGE)} }}
+        @media (max-width: 1500px) {{ #wide {{ display: none }} }}
+        </style><body><div id=fixed></div><div id=band></div><div id=wide></div><div id=low></div><script>
+        let n = 0;   // (none of them answered from the cache)
+        const tell = (what) => fetch('/' + what + '?' + [innerWidth, innerHeight, document.getElementById('band').offsetWidth,
+            document.getElementById('low').getBoundingClientRect().bottom, getComputedStyle(document.getElementById('wide')).display].join(',') + '&' + n++);
+        addEventListener('resize', () => tell('size'));
+        matchMedia('(min-width: 1501px)').addEventListener('change', (e) => fetch('/wide?' + e.matches + '&' + n++));
+        tell('start');
+        </script>""".encode()
+    ok = ("text/plain", b"ok")
+    site = FakeWebServer(extra={"/resize": ("text/html", page), "/start": ok, "/size": ok, "/wide": ok})
+    said = lambda what: [r.split("?")[1].split("&")[0] for r in list(site.requests) if r.startswith("/" + what + "?")]
+
+    def laid_out(w, h):
+        return f"{w},{h},{w},{h},{'none' if w <= 1500 else 'block'}"
+
+    def is_now(s, w, h, what):
+        wait_for(lambda: said("size")[-1:] == [laid_out(w, h)], 15, f"the page to be {w}x{h} ({what}): it said {said('size')[-3:]}")
+        time.sleep(1.5 * TIME_SCALE)   # (the window's move there ends)
+        # A quarter of the pixels are looked at.
+        for colour, pixels, name in ((RED, 100 * 100, "fixed"), (BLUE, w * 40, "band"), (ORANGE, 100 * 40, "low"),
+                                     (GREEN, 100 * 100 if w > 1500 else 0, "wide")):
+            seen = on_screen(s, colour, f"{what}-{name}") * 4
+            check(abs(seen - pixels) <= max(200, pixels * 0.04), f"{what}: {name} is {seen} pixels, not {pixels}")
+        check(said("size")[-1] == laid_out(w, h), f"{what}: the page went on to {said('size')[-1]}")
+
+    mouse = None
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "window-resize") as s:
+            s.shell()
+            s.start("xwebview", [os.path.join(OUT, "xwebview"), f"http://127.0.0.1:{site.port}/resize"])
+            wait_for(lambda: said("start"), 30, "the page")
+            first = said("start")[-1]
+            check(first == laid_out(1200, 776), f"the page began at {first}")
+            mouse = Pointer()
+            snap = lambda what: mouse._inject(15, what, 0)
+            snap(0)
+            is_now(s, 1920, 936, "maximized")
+            check(said("wide") == ["true"], f"matchMedia said {said('wide')}")
+            snap(2)
+            is_now(s, 1200, 776, "restored")
+            check(said("wide") == ["true", "false"], f"matchMedia said {said('wide')}")
+            snap(1)
+            is_now(s, 960, 936, "snapped")
+            # Its right edge, dragged out and back in: many sizes, the last the one it has.
+            mouse._inject(INPUT_MOUSE_MOVE, -10000, -10000)
+            mouse._inject(INPUT_MOUSE_MOVE, 960, 600)
+            mouse._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 1)
+            for step in [40] * 10 + [-30] * 5:
+                mouse._inject(INPUT_MOUSE_MOVE, step, 0)
+            mouse._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 0)
+            is_now(s, 960 + 250, 936, "dragged")
+            # The button in its title bar.
+            mouse.click(56, 14)
+            is_now(s, 1920, 936, "button")
+            check("Capsicum sandbox active" in s.read_log("xwebview"), "the browser isn't sandboxed")
+            check("resized buffer" not in s.read_log("compositor"), "the compositor couldn't import a resized window's buffer")
+    finally:
+        if mouse:
+            mouse.close()
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+
+
 SCENARIOS = {
+    "window-resize": s_window_resize,
     "webbusy": s_webbusy,
     "webhover": s_webhover,
     "idle-lock": s_idle_lock,
