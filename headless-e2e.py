@@ -185,6 +185,24 @@ class Pointer:
         self._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 0)
         time.sleep(0.3)
 
+    def to(self, x, y):
+        self._inject(INPUT_MOUSE_MOVE, -10000, -10000)
+        self._inject(INPUT_MOUSE_MOVE, x, y)
+
+    def drag(self, x, y, dx, dy, steps=10):
+        self.to(x, y)
+        self._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 1)
+        for _ in range(steps):
+            self._inject(INPUT_MOUSE_MOVE, dx // steps, dy // steps)
+        self._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 0)
+        time.sleep(0.5 * TIME_SCALE)
+
+    def wheel(self, x, y, amount, times=1):
+        self.to(x, y)
+        for _ in range(times):
+            self._inject(INPUT_MOUSE_WHEEL, 0, amount)
+        time.sleep(0.5 * TIME_SCALE)
+
     def close(self):
         self.s.close()
 
@@ -707,7 +725,7 @@ def s_fetch(work):
             for y in range(1400, 1420):
                 with open(os.path.join(cache, fnv1a64(tile_url.format(x, y))), "wb") as f:
                     f.write(tile)
-        s.start("maps", [os.path.join(OUT, "maps")])
+        maps = AppDriver(s, "maps")
         wait_for(lambda: "Capsicum sandbox active" in s.read_log("maps"), 15, "Maps to start sandboxed")
         ppm = os.path.join(s.logs, "maps.ppm")
         capture = os.path.join(OUT, "freebsdx-headless-capture")
@@ -717,6 +735,30 @@ def s_fetch(work):
         wait_for(drawn, 20, "Maps to draw the fetched tiles")
         denied = [l for l in s.read_log("compositor").splitlines() if "[Fetch] DENIED: com.freebsdx.maps" in l]
         check(not denied, f"Maps was refused a fetch: {denied[:2]}")
+
+        # The mouse: a click drops a pin where it is, a drag takes the map along, and the
+        # wheel zooms about the pointer.
+        mouse = Pointer()
+        X, Y = 900, 480
+        def pin(x, y):
+            mouse.click(x, y)
+            said = [t for t in maps.texts() if t.startswith("Pin: ")]
+            check(said, f"a click on the map drops no pin: {maps.texts()}")
+            return tuple(float(v) for v in said[0][5:].split(","))
+        def same(a, b):
+            return abs(a[0] - b[0]) < 0.002 and abs(a[1] - b[1]) < 0.002
+        was = pin(X, Y)
+        mouse.drag(X, Y, 200, 150)
+        now = pin(X + 200, Y + 150)
+        check(same(was, now), f"dragged, the map didn't come along: {was} is now {now}")
+        mouse.wheel(X, Y, -15)
+        check("z13" in maps.texts(), f"the wheel doesn't zoom: {maps.texts()}")
+        here = pin(X, Y)
+        mouse.wheel(X, Y, 15)
+        check("z12" in maps.texts(), f"the wheel doesn't zoom back: {maps.texts()}")
+        check(same(here, pin(X, Y)), "the map didn't zoom about the pointer")
+        mouse.close()
+        maps.close()
 
 
 def audit_count(text):
@@ -1959,6 +2001,29 @@ def s_media(work):
             problems.append(f"viewer: a damaged file gives no message: {d.texts()[:12]}")
         d.close()
 
+        # The wheel zooms, about the pointer; the mouse drags what doesn't fit.
+        two = os.path.join(work, "two.png")
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0xE02020:s=160x240:d=0.1",
+                        "-f", "lavfi", "-i", "color=c=0x28C828:s=160x240:d=0.1", "-filter_complex", "hstack", "-frames:v", "1", two], check=True)
+        d = AppDriver(s, "imageviewer", "--open", two)
+        seen = lambda tag: (on_screen(s, RED, tag + "-r"), on_screen(s, GREEN, tag + "-g"))
+        r0, g0 = seen("two")
+        mouse = Pointer()
+        mouse.wheel(960, 520, -15, 4)
+        r1, g1 = seen("zoomed")
+        if not (r1 > r0 * 1.1 and g1 > g0 * 1.1 and abs(r1 - g1) < r1 * 0.1):
+            problems.append(f"viewer: the wheel doesn't zoom: {r0},{g0} then {r1},{g1}")
+        mouse.drag(960, 520, 200, 0)
+        r2, g2 = seen("dragged")
+        if not (r2 > r1 * 1.2 and g2 < g1 * 0.8):
+            problems.append(f"viewer: a picture can't be dragged: {r1},{g1} then {r2},{g2}")
+        mouse.wheel(960, 520, 15, 12)
+        r3, g3 = seen("small")
+        if not (r3 < r0 / 2 and abs(r3 - g3) < r3 * 0.2):
+            problems.append(f"viewer: zoomed out, it isn't small and in the middle: {r3},{g3}")
+        mouse.close()
+        d.close()
+
         # Started empty: only the picker can give it anything.
         d = AppDriver(s, "imageviewer")
         pick(d, 1)
@@ -2404,6 +2469,8 @@ def s_app_paths(work):
         files.close()
         arch = AppDriver(s, "archive", "--open", tar)
         wait_for(lambda: any("dropped.txt" in x for x in arch.texts()), 10, "Archive to list its file")
+        edge = [x for x, _, t in arch.screen() if t == "Size"]
+        check(edge and edge[0] > 1000, f"Archive doesn't fill its window: its sizes are at {edge}")
         arch.close()
         # (only that app may ask, so this is where a failed list's reply is checked)
         arch = AppDriver(s, "archive", "--open", "/nonexistent.zip")
