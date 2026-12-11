@@ -1509,6 +1509,7 @@ def s_webscript(work):
     raises input events that regular expressions check, and a submit listener cancels
     the form's sending."""
     RED, GREEN, BLUE, PURPLE, YELLOW, ORANGE, CYAN = (220, 40, 40), (40, 200, 40), (40, 40, 220), (160, 40, 200), (250, 200, 0), (255, 120, 0), (0, 200, 200)
+    TEAL, LIME = (0, 90, 100), (160, 255, 30)
     rgb = lambda c: "rgb(%d,%d,%d)" % c
     page = f"""<!doctype html><title>Script</title><body style="margin:0;background:rgb(240,240,240)">
         <div id=made></div>
@@ -1564,7 +1565,7 @@ def s_webscript(work):
     """.encode()
     data = b'{"when": "2026-11-08T12:00:00Z", "bytes": [1, 2, 3]}'
     site = FakeWebServer(extra={"/script": ("text/html", page), "/app.js": ("text/javascript", app), "/blocks.js": ("text/javascript", blocks),
-                                "/data.json": ("application/json", data)})
+                                "/data.json": ("application/json", data)}, delays={"/ad.js": 8})
     url = lambda path: f"http://127.0.0.1:{site.port}{path}"
 
     def centre(s, colour, tag):
@@ -1626,6 +1627,15 @@ def s_webscript(work):
             s.start("busy", [os.path.join(OUT, "xwebview"), url("/busy")])
             wait_for(lambda: "/data.json?after" in site.requests, 30, "the busy page's fetch")
             check("/dot.png?early" in site.requests[:site.requests.index("/data.json?after")], "a picture waited for the script that named it")
+            # An async script that's slow to come holds nothing up, and runs when it's here.
+            site.pages["/ads"] = ("text/html", f"""<!doctype html><title>Ads</title><body style="margin:0"><script async src=/ad.js></script>
+                <div style="height:300px;background:{rgb(TEAL)}"></div><script>fetch('/data.json?own');</script>""".encode())
+            site.pages["/ad.js"] = ("text/javascript", f"document.body.style.background = '{rgb(LIME)}';".encode())
+            s.start("ads", [os.path.join(OUT, "xwebview"), url("/ads")])
+            wait_for(lambda: on_screen(s, TEAL, "ads") > 1000, 30, "the page with a slow async script")
+            wait_for(lambda: "/data.json?own" in site.requests, 10, "its own script")
+            check(on_screen(s, LIME, "ads-early") < 100, "the page waited for an async script")
+            wait_for(lambda: on_screen(s, LIME, "ads-late") > 1000, 20, "what the async script does")
     finally:
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
 
