@@ -1636,6 +1636,15 @@ def s_webscript(work):
             wait_for(lambda: "/data.json?own" in site.requests, 10, "its own script")
             check(on_screen(s, LIME, "ads-early") < 100, "the page waited for an async script")
             wait_for(lambda: on_screen(s, LIME, "ads-late") > 1000, 20, "what the async script does")
+            # Its own scripts run in order as they come: a slow one holds up only what follows.
+            site.pages["/turns"] = ("text/html", f"""<!doctype html><title>Turns</title><body style="margin:0">
+                <script>document.body.style.background = '{rgb(TEAL)}';</script><script defer src=/ad.js></script>
+                <script defer src=/last.js></script><script>fetch('/data.json?first');</script>""".encode())
+            site.pages["/last.js"] = ("text/javascript", f"if (document.body.style.background.includes('{LIME[0]}')) fetch('/data.json?last');".encode())
+            s.start("turns", [os.path.join(OUT, "xwebview"), url("/turns")])
+            wait_for(lambda: "/data.json?first" in site.requests, 30, "the script before the slow one")
+            check("/data.json?last" not in site.requests, "a script didn't wait its turn")
+            wait_for(lambda: "/data.json?last" in site.requests, 20, "the script after the slow one, in its turn")
     finally:
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
 
