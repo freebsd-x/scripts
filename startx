@@ -122,5 +122,11 @@ if [ "$RC" -eq 75 ]; then
     echo "=> Restarting FreeBSD-X (fbx-session restart)..."
     continue                  # the log is kept as .prev at the top
 fi
+if [ "$RC" -eq 76 ]; then     # the GPU stopped: on without it
+    echo "=> The GPU stopped. Restarting FreeBSD-X, rendering in software..."
+    cp -f "$LOG_DIR/freebsdx.log" "$LOG_DIR/freebsdx.log.gpu"
+    export VK_LOADER_DRIVERS_SELECT='lvp_icd*'
+    continue
+fi
 break
 done
