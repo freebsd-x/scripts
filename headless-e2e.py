@@ -420,7 +420,13 @@ def s_file_open(work):
         s.shell()
         launch_with_file("com.freebsdx.imageviewer", a)
         wait_for(lambda: "Image Viewer — first.png" in s.read_log("compositor"), 15, "the viewer to open first.png")
-        check(procs_running(viewer) == 1, "expected one Image Viewer")
+        # (Waited for, not read once: a busy machine can miss it in the
+        # process list for a moment. A second viewer that stays still fails.)
+        seen = []
+        try:
+            wait_for(lambda: seen.append(procs_running(viewer)) or seen[-1] == 1, 5, "one Image Viewer")
+        except Failed:
+            check(False, f"expected one Image Viewer, counted {seen[-5:]}")
         wait_for(lambda: on_screen(s, (220, 40, 40), "first") > 5000, 10, "first.png's pixels on screen")
         # A running, sandboxed viewer can't open a path it's told: its own window.
         launch_with_file("com.freebsdx.imageviewer", b)
@@ -523,7 +529,7 @@ def s_sleep(work):
     try:
         wait_for(lambda: os.path.exists(SOCK), 15, "the compositor socket")
         time.sleep(1.0)
-        sess.start("settings", [os.path.join(OUT, "settings_app")])
+        settings = sess.start("settings", [os.path.join(OUT, "settings_app")], FBX_UI_DUMP="1")
         spoken = lambda: open(spoken_log).read().splitlines() if os.path.exists(spoken_log) else []
         wait_for(lambda: "Settings, window" in spoken(), 15, "the window announcement")
         time.sleep(0.5 * TIME_SCALE)
@@ -539,6 +545,15 @@ def s_sleep(work):
                 break
         check(spoken() and spoken()[-1] == "Sleep, button", f"Tab never reached Sleep: {spoken()[-3:]}")
         check(asked not in sess.read_log("compositor"), "it suspended before Sleep was pressed")
+        # Focus scrolled it into view: the button is far down a long page.
+        before = sess.read_log("settings").count("[ui-dump] end")
+        os.kill(settings.pid, signal.SIGUSR1)
+        wait_for(lambda: sess.read_log("settings").count("[ui-dump] end") > before, 5, "Settings' screen")
+        shown = sess.read_log("settings").rsplit("[ui-dump] begin", 1)[1].split("[ui-dump] end")[0]
+        size = re.search(r"\[ui-dump\] window (\d+)x(\d+)", shown)
+        ys = [int(m.group(1)) for m in re.finditer(r"^\[ui-dump\] -?\d+,(-?\d+) Sleep$", shown, re.M)]
+        check(size and ys and 0 <= ys[0] < int(size.group(2)) - 20,
+              f"the focused Sleep button is out of sight: y={ys}, window {size.group(0)[10:] if size else '?'}")
         press(28)                           # Enter
         c.close()
         wait_for(lambda: asked in sess.read_log("compositor"), 10, "the suspend to be asked for")
