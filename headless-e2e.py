@@ -498,6 +498,7 @@ def s_gates(work):
                    ("com.freebsdx.Configuration", 0x02, key),
                    ("com.freebsdx.Terminal", 0x03, b""),
                    ("com.freebsdx.Power", 0x04, b""),          # Reboot
+                   ("com.freebsdx.Power", 0x02, b""),          # Sleep
                    ("com.freebsdx.Window", 0x02, struct.pack("<I", 999))]
         for svc, op, payload in refused:
             check(call(svc, op, payload) is None, f"{svc} op {op} answered an untrusted client")
@@ -507,6 +508,49 @@ def s_gates(work):
         check(call("com.freebsdx.Power", 0x01) is not None, "a power-state read was refused")
         s.start("terminal", [os.path.join(OUT, "terminal")])
         wait_for(lambda: "Created session" in s.read_log("compositor"), 10, "the Terminal app's session")
+
+
+def s_sleep(work):
+    """Sleep from Settings' Sleep button: it locks, a locked frame is shown,
+    and only then is the suspend asked for, once (a headless run only says it
+    would be). Untrusted clients can't ask at all (see gates); Settings can.
+    The button is reached the way a keyboard user does, Tab by Tab, with the
+    screen reader saying where focus is."""
+    asked = "[Sleep] suspend (headless: not done)"
+    spoken_log = os.path.join(work, "sleep.spoken")
+    sess = Session(work, "sleep", config="a11y.screen_reader=1\n")
+    sess.start("compositor", [os.path.join(OUT, "freebsdx"), "--headless"], FBX_READER_LOG=spoken_log)
+    try:
+        wait_for(lambda: os.path.exists(SOCK), 15, "the compositor socket")
+        time.sleep(1.0)
+        sess.start("settings", [os.path.join(OUT, "settings_app")])
+        spoken = lambda: open(spoken_log).read().splitlines() if os.path.exists(spoken_log) else []
+        wait_for(lambda: "Settings, window" in spoken(), 15, "the window announcement")
+        time.sleep(0.5 * TIME_SCALE)
+        c = connect()
+        def press(code):
+            for state in (1, 0):
+                c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, code, state, 0, 0)))
+                time.sleep(0.03)
+        for _ in range(150):
+            press(15)                       # Tab
+            time.sleep(0.12 * TIME_SCALE)
+            if spoken() and spoken()[-1] == "Sleep, button":
+                break
+        check(spoken() and spoken()[-1] == "Sleep, button", f"Tab never reached Sleep: {spoken()[-3:]}")
+        check(asked not in sess.read_log("compositor"), "it suspended before Sleep was pressed")
+        press(28)                           # Enter
+        c.close()
+        wait_for(lambda: asked in sess.read_log("compositor"), 10, "the suspend to be asked for")
+        log = sess.read_log("compositor")
+        check("locked screen shown" in log, "it suspended without a locked frame shown")
+        locked = log.find("[LockService] Screen locked.")
+        check(0 <= locked < log.find(asked), "it didn't lock before it suspended")
+        wait_for(lambda: "[LockService] Lock screen registered." in sess.read_log("compositor"), 10, "the lock screen")
+        time.sleep(1.0)
+        check(sess.read_log("compositor").count(asked) == 1, "it asked to suspend more than once")
+    finally:
+        sess.__exit__(None, None, None)
 
 
 def s_consent(work):
@@ -3178,6 +3222,7 @@ SCENARIOS = {
     "shell-trust": s_shell_trust,
     "surface-ownership": s_surface_ownership,
     "gates": s_gates,
+    "sleep": s_sleep,
     "consent": s_consent,
     "screen-reader": s_screen_reader,
     "shell-keyboard": s_shell_keyboard,
