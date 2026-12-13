@@ -568,6 +568,42 @@ def s_sleep(work):
         sess.__exit__(None, None, None)
 
 
+def s_scroll_keys(work):
+    """A long page scrolls from the keyboard: End to its bottom, Home to its
+    top, Page Down by a window's height (less a little kept in sight)."""
+    with Session(work, "scroll-keys") as s:
+        st = AppDriver(s, "settings_app")
+        def at(label):
+            ys = [y for _, y, t in st.screen() if t == label]
+            return ys[0] if ys else None
+        def window_h():
+            m = re.findall(r"\[ui-dump\] window (\d+)x(\d+)", s.read_log("settings_app"))
+            return int(m[-1][1]) if m else 0
+        top = at("APPEARANCE")
+        h = window_h()
+        check(top is not None and 0 <= top < h, f"Settings didn't start at its top: APPEARANCE at {top}, window {h}")
+        rows = st.screen()
+        last_label = max(rows, key=lambda r: r[1])[2]   # the page's last text
+        last = max(y for _, y, _ in rows)
+        check(last > h, f"the page isn't longer than the window: its end at {last}, window {h}")
+        st.key(107)                                   # End
+        time.sleep(0.3)
+        last_now, top_now = at(last_label), at("APPEARANCE")
+        check(last_now is not None and 0 <= last_now < h, f"End didn't reach the bottom: {last_label!r} at {last_now}")
+        check(top_now is not None and top_now < 0, f"End left the top in sight: APPEARANCE at {top_now}")
+        st.key(102)                                   # Home
+        time.sleep(0.3)
+        check(at("APPEARANCE") == top, f"Home didn't go back to the top: {at('APPEARANCE')} vs {top}")
+        st.key(109)                                   # Page Down
+        time.sleep(0.3)
+        moved = top - (at("APPEARANCE") or top)
+        check(abs(moved - (h - 40)) <= 60, f"Page Down moved {moved}, a window is {h}")
+        st.key(104)                                   # Page Up
+        time.sleep(0.3)
+        check(at("APPEARANCE") == top, f"Page Up didn't come back: {at('APPEARANCE')} vs {top}")
+        st.close()
+
+
 def s_consent(work):
     """An app's first camera request asks the user; the answer is saved and
     replayed, and a decided app isn't asked again."""
@@ -3238,6 +3274,7 @@ SCENARIOS = {
     "surface-ownership": s_surface_ownership,
     "gates": s_gates,
     "sleep": s_sleep,
+    "scroll-keys": s_scroll_keys,
     "consent": s_consent,
     "screen-reader": s_screen_reader,
     "shell-keyboard": s_shell_keyboard,
