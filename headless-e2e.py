@@ -604,6 +604,64 @@ def s_scroll_keys(work):
         st.close()
 
 
+def s_touch(work):
+    """One finger on a touchscreen: a slow drag scrolls the page with the
+    finger, a flick glides on past where the finger stopped, and a tap clicks
+    the button under it (Settings' Sleep)."""
+    TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP = 16, 17, 18
+    with Session(work, "touch") as s:
+        st = AppDriver(s, "settings_app")
+        c = connect()
+        def touch(typ, x, y):
+            c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, typ, x, y, 0, 0)))
+        def swipe(x, y, dy, steps, gap, hold):
+            touch(TOUCH_DOWN, x, y)
+            time.sleep(gap)
+            for i in range(1, steps + 1):
+                touch(TOUCH_MOVE, x, y + dy * i // steps)
+                time.sleep(gap)
+            time.sleep(hold)
+            touch(TOUCH_UP, 0, 0)
+            time.sleep(1.0)                          # (a glide runs down)
+        def at(label):
+            ys = [y for _, y, t in st.screen() if t == label]
+            return ys[0] if ys else None
+        # Where the window is on the screen: the pointer put at the middle of
+        # the screen, where Settings is, against where the app saw it.
+        ptr = Pointer()
+        ptr.to(960, 540)
+        time.sleep(0.5)
+        st.screen()
+        m = re.findall(r"\[ui-dump\] pointer (\d+),(\d+)", s.read_log("settings_app"))
+        check(m, "the app didn't say where the pointer was")
+        ox, oy = 960 - int(m[-1][0]), 540 - int(m[-1][1])
+        top = at("APPEARANCE")
+        check(top is not None, "Settings' first section isn't on screen")
+        swipe(960, 700, -300, 15, 0.03, 0.4)         # slowly, then held still: no glide
+        moved = top - (at("APPEARANCE") or top)
+        check(abs(moved - 300) <= 30, f"a 300 px drag scrolled {moved}")
+        st.key(102)                                   # Home
+        time.sleep(0.3)
+        swipe(960, 700, -150, 5, 0.02, 0.0)          # a flick
+        flung = top - (at("APPEARANCE") or top)
+        check(flung > 150 + 60, f"a flick of 150 px only went {flung}: no glide")
+        # A tap: Settings' Sleep button, at the page's end.
+        st.key(107)                                   # End
+        time.sleep(0.5)
+        hits = [(x, y) for x, y, t in st.screen() if t == "Sleep"]
+        check(hits, "Settings' Sleep button isn't on screen after End")
+        if hits:
+            x, y = hits[0]
+            asked = "[Sleep] suspend (headless: not done)"
+            touch(TOUCH_DOWN, ox + x + 10, oy + y + 8)
+            time.sleep(0.1)
+            touch(TOUCH_UP, 0, 0)
+            wait_for(lambda: asked in s.read_log("compositor"), 10, "the tapped Sleep to be asked for")
+        ptr.close()
+        c.close()
+        st.close()
+
+
 def s_consent(work):
     """An app's first camera request asks the user; the answer is saved and
     replayed, and a decided app isn't asked again."""
@@ -3275,6 +3333,7 @@ SCENARIOS = {
     "gates": s_gates,
     "sleep": s_sleep,
     "scroll-keys": s_scroll_keys,
+    "touch": s_touch,
     "consent": s_consent,
     "screen-reader": s_screen_reader,
     "shell-keyboard": s_shell_keyboard,
