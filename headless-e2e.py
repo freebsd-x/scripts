@@ -2721,12 +2721,22 @@ addEventListener("mousedown", e => document.body.style.background =
         kill_session("(^|/)out/browser( |$)")
         wait_for(lambda: procs_running(os.path.join(OUT, "browser")) == 0, 10, "our engine's window to close")
         wait_for(lambda: on_screen(s, ORANGE, "in-chromium") > 5000, 60, "the page in Chromium")
-        for pid in chrome():
-            try:
-                os.kill(int(pid), signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-        wait_for(lambda: not chrome(), 20, "Chromium to end")
+        # All of it at once, as logging out does (the session's process group).
+        # A GPU process that dies first can be restarted by the browser while
+        # it shuts down; the new one, never signalled, would linger ~15 s on
+        # its own. So whatever turns up meanwhile is signalled too.
+        signalled = set()
+        def chrome_ended():
+            left = chrome()
+            for pid in left:
+                if pid not in signalled:
+                    signalled.add(pid)
+                    try:
+                        os.kill(int(pid), signal.SIGTERM)
+                    except ProcessLookupError:
+                        pass
+            return not left
+        wait_for(chrome_ended, 20, "Chromium to end")
 
     # The compositor is gone, so the bridge has nothing to serve. (It used to stay,
     # using a whole CPU core, until someone noticed.)
