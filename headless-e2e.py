@@ -496,7 +496,8 @@ def s_surface_ownership(work):
 
 def s_gates(work):
     """Untrusted calls to gated services are refused; reads stay open; a
-    built-in app is recognized by its executable."""
+    built-in app is recognized by its executable; services not listed for apps
+    are closed, and a service name with no end is dropped, not read past."""
     key = b"screenlock.enabled"
     with Session(work, "gates", strict=True) as s:
         refused = [("com.freebsdx.Firewall", 0x02, struct.pack("<I", 1)),
@@ -505,13 +506,25 @@ def s_gates(work):
                    ("com.freebsdx.Terminal", 0x03, b""),
                    ("com.freebsdx.Power", 0x04, b""),          # Reboot
                    ("com.freebsdx.Power", 0x02, b""),          # Sleep
-                   ("com.freebsdx.Window", 0x02, struct.pack("<I", 999))]
+                   ("com.freebsdx.Window", 0x02, struct.pack("<I", 999)),
+                   # Not listed for apps (xbus_policy.h): closed by default. Only
+                   # the harmless list op: a broken gate mustn't unload anything.
+                   ("com.freebsdx.KernelModules", 0x01, struct.pack("<I", 0)),
+                   ("com.freebsdx.SomethingNew", 0x01, b"")]
         for svc, op, payload in refused:
             check(call(svc, op, payload) is None, f"{svc} op {op} answered an untrusted client")
         log = s.read_log("compositor")
         check(log.count("DENIED") >= len(refused), "denials weren't logged")
         check(call("com.freebsdx.Configuration", 0x01, key) is not None, "a config read was refused")
         check(call("com.freebsdx.Power", 0x01) is not None, "a power-state read was refused")
+        # 32 non-zero name bytes and a non-zero payload: strcmp on that name
+        # used to read on past the message.
+        c = connect()
+        c.send(struct.pack(XBUS_FMT, XBUS_MAGIC, 7, b"A" * 32, 1, b"B" * 256))
+        wait_for(lambda: "a service name with no end" in s.read_log("compositor"), 5, "the unended name's refusal")
+        c.close()
+        check(call("com.freebsdx.Configuration", 0x01, key) is not None,
+              "the compositor stopped answering after a service name with no end")
         s.start("terminal", [os.path.join(OUT, "terminal")])
         wait_for(lambda: "Created session" in s.read_log("compositor"), 10, "the Terminal app's session")
 
@@ -2059,8 +2072,12 @@ def s_replies(work):
     reply per request, and a paged list answers the page asked for."""
     problems = []
 
-    def one(service, opcode, payload=b"", name=""):
+    def one(service, opcode, payload=b"", name="", shell=False):
         s = connect()
+        if shell:   # a shell-only service: be the shell (a headless, non-strict
+            s.send(render_msg(999, SHELL_SURFACE_CREATED))   # compositor lets anyone)
+            if not recv_render_reply(s):
+                problems.append(f"{name}: couldn't register as the shell")
         tid = 777
         s.send(xbus_msg(service, opcode, payload.ljust(256, b"\0"), tid))
         s.settimeout(3.0 * TIME_SCALE)
@@ -2093,10 +2110,13 @@ def s_replies(work):
     with Session(work, "replies"):
         B, N, W, D = ("com.freebsdx.Bookmarks", "com.freebsdx.Notes", "com.freebsdx.Weather", "com.freebsdx.Disk")
         for title, url in ((b"One", b"http://one/"), (b"Two", b"http://two/")):
-            one(B, 1, title.ljust(60, b"\0") + url, "bookmarks add")
-        p0 = one(B, 3, struct.pack("<I", 0), "bookmarks list")
-        p1 = one(B, 3, struct.pack("<I", 1), "bookmarks list page 1")
-        p2 = one(B, 3, struct.pack("<I", 2), "bookmarks list past the end")
+            one(B, 1, title.ljust(60, b"\0") + url, "bookmarks add", shell=True)
+        p0 = one(B, 3, struct.pack("<I", 0), "bookmarks list", shell=True)
+        p1 = one(B, 3, struct.pack("<I", 1), "bookmarks list page 1", shell=True)
+        p2 = one(B, 3, struct.pack("<I", 2), "bookmarks list past the end", shell=True)
+        # Only the shell uses Bookmarks: closed to apps (xbus_policy.h).
+        if call(B, 3, struct.pack("<I", 0)) is not None:
+            problems.append("bookmarks: answered an app")
         def bm(p):
             return struct.unpack("<4I", p[:16]) + (p[16:76].split(b"\0")[0],)
         if bm(p0) != (0, 2, 1, 1, b"One") or bm(p1) != (1, 2, 1, 0, b"Two") or bm(p2)[2] != 0:
@@ -3419,8 +3439,16 @@ def main():
                     help="run the out-asan/ (ASan+UBSan) binaries; any sanitizer report fails the scenario. "
                          "Without named scenarios it runs the sanitizer set (ASAN_DEFAULT, ~5 min), not all")
     ap.add_argument("--all", action="store_true", help="with --asan: every scenario (~14 min)")
+    ap.add_argument("--out", metavar="DIR",
+                    help="run the binaries of this build folder (default: out/), e.g. builddir, "
+                         "so a test run doesn't need the out/ the desktop or another session uses")
     args = ap.parse_args()
     global OUT, TIME_SCALE
+    if args.out:
+        OUT = os.path.abspath(os.path.join(ROOT, args.out))
+        if not os.path.exists(os.path.join(OUT, "freebsdx")):
+            print(f"no freebsdx in {OUT}", file=sys.stderr)
+            return 2
     if args.asan:
         OUT = os.path.join(ROOT, "out-asan")
         TIME_SCALE = 3
