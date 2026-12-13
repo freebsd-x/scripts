@@ -662,6 +662,25 @@ def s_touch(work):
         st.close()
 
 
+def s_key_repeat(work):
+    """A key held down types again and again (libinput only reports press and
+    release: the compositor repeats it), and stops when let go."""
+    with Session(work, "key-repeat") as s:
+        ed = AppDriver(s, "texteditor")
+        def held_x(rows):
+            runs = [t for _, y, t in rows if y > 40 and t and set(t) == {"x"}]
+            return len(runs[0]) if runs else 0
+        ed.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 45, 1, 0, ord("x"))))
+        time.sleep(1.0)                               # 0.5 s before it repeats, then ~30 a second
+        ed.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 45, 0, 0, ord("x"))))
+        time.sleep(0.5)
+        n = held_x(ed.screen())
+        check(8 <= n <= 30, f"holding x for a second typed {n} of them")
+        time.sleep(0.7)
+        check(held_x(ed.screen()) == n, f"it went on after the key was let go: {n} then {held_x(ed.screen())}")
+        ed.close()
+
+
 def s_consent(work):
     """An app's first camera request asks the user; the answer is saved and
     replayed, and a decided app isn't asked again."""
@@ -3334,6 +3353,7 @@ SCENARIOS = {
     "sleep": s_sleep,
     "scroll-keys": s_scroll_keys,
     "touch": s_touch,
+    "key-repeat": s_key_repeat,
     "consent": s_consent,
     "screen-reader": s_screen_reader,
     "shell-keyboard": s_shell_keyboard,
