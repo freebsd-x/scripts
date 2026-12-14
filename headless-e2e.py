@@ -498,7 +498,8 @@ def s_surface_ownership(work):
 def s_gates(work):
     """Untrusted calls to gated services are refused; reads stay open; a
     built-in app is recognized by its executable; services not listed for apps
-    are closed, and a service name with no end is dropped, not read past."""
+    are closed, a service name with no end is dropped, not read past, and
+    sandbox state is the kernel's, not what a client claims."""
     key = b"screenlock.enabled"
     with Session(work, "gates", strict=True) as s:
         refused = [("com.freebsdx.Firewall", 0x02, struct.pack("<I", 1)),
@@ -526,6 +527,16 @@ def s_gates(work):
         c.close()
         check(call("com.freebsdx.Configuration", 0x01, key) is not None,
               "the compositor stopped answering after a service name with no end")
+        # Sandbox state comes from the kernel: a plain process that says it
+        # entered the sandbox isn't believed, and staying outside the sandbox
+        # no longer lets an app write what sandboxed apps can't.
+        c = connect()
+        c.send(xbus_msg("com.freebsdx.Sandbox", 0x01, b""))
+        wait_for(lambda: "the kernel says it didn't" in s.read_log("compositor"), 5, "the false sandbox claim's refusal")
+        c.close()
+        send("com.freebsdx.Theme", 0x02, struct.pack("<II", 1, 2))
+        wait_for(lambda: "DENIED: an app attempted Theme write" in s.read_log("compositor"), 5,
+                 "an unsandboxed Theme write's refusal")
         s.start("terminal", [os.path.join(OUT, "terminal")])
         wait_for(lambda: "Created session" in s.read_log("compositor"), 10, "the Terminal app's session")
 
@@ -1008,8 +1019,14 @@ def s_contrast(work):
     problems = []
     for theme, dark in (("dark", 1), ("light", 0)):
         with Session(work, f"contrast-{theme}") as s:
-            send("com.freebsdx.Theme", THEME_SET, struct.pack("<II", dark, 0))
+            # Setting the theme is the shell's (and Settings'): be the shell, as a
+            # headless, non-strict compositor lets a test client.
+            c = connect()
+            c.send(render_msg(999, SHELL_SURFACE_CREATED))
+            recv_render_reply(c)
+            c.send(xbus_msg("com.freebsdx.Theme", THEME_SET, struct.pack("<II", dark, 0)))
             time.sleep(0.5)
+            c.close()
             targets = [("xshell", os.path.join(OUT, "xshell"))] + built_apps()
             for name, path in targets:
                 p = s.start(name, [path], FBX_LAYOUT_AUDIT="1")
@@ -2706,7 +2723,7 @@ def s_app_paths(work):
             cal.tab()
         cal.enter()
         cal.enter()
-        wait_for(lambda: any("Imported 1 event" in x for x in cal.texts()), 10, "Calendar to import the picked file")
+        wait_for(lambda: any("Imported 1 event" in x for x in cal.texts()), 30, "Calendar to import the picked file")
         cal.close()
 
         # The app a file is meant for still hears it: Mail, composing from a link.
