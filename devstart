@@ -3,7 +3,7 @@
 #
 # Boots straight to the DESKTOP (skips the login greeter) and captures every
 # line of output to logs/devstart.log so failures are inspectable after the
-# fact. Unlike scripts/startx, the hardware sentinel is advisory (non-fatal)
+# fact. Unlike fbx-startx (core/xserver/session/), the hardware sentinel is advisory (non-fatal)
 # here so a failing diag probe doesn't block iteration.
 #
 # Usage:

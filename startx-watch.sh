@@ -19,7 +19,7 @@ snapshot() {
     echo "backlight=$(backlight 2>/dev/null | awk -F': ' '/brightness/{print $2}')"
 }
 
-echo "=> waiting for compositor (run startx now; up to 180s)"
+echo "=> waiting for compositor (run fbx-startx now; up to 180s)"
 i=0; while [ ! -S "$SOCK" ]; do sleep 1; i=$((i+1)); [ $i -ge 180 ] && { echo "TIMEOUT: no startx"; exit 1; }; done
 echo "=> compositor up — capturing a frame every 8s while it runs"
 [ -f "$BEFORE" ] || snapshot > "$BEFORE"

@@ -388,9 +388,10 @@ def kill_session(pattern, sig=signal.SIGTERM, exact=False):
 
 
 def procs_running(binary_path):
-    """How many of this run's processes run this binary (xshell launches apps by
-    the relative path out/<name>, so match on that, not the absolute path)."""
-    rel = "out/" + os.path.basename(binary_path)
+    """How many of this run's processes run this binary: by <build folder>/<name>
+    (out/imageviewer, builddir/imageviewer, bin/imageviewer), as the shell may
+    launch it by a relative or an absolute path."""
+    rel = os.path.basename(os.path.dirname(binary_path)) + "/" + os.path.basename(binary_path)
     return len(session_pids("(^|/)" + re.escape(rel) + "( |$)"))
 
 
@@ -2910,7 +2911,7 @@ addEventListener("mousedown", e => document.body.style.background =
         mouse.close()
         wait_for(lambda: chrome(), 60, "Open in Chromium to start Chromium")
         # Ours closed, the page still shows: Chromium has it.
-        kill_session("(^|/)out/browser( |$)")
+        kill_session("(^|/)" + re.escape(os.path.basename(OUT)) + "/browser( |$)")
         wait_for(lambda: procs_running(os.path.join(OUT, "browser")) == 0, 10, "our engine's window to close")
         wait_for(lambda: on_screen(s, ORANGE, "in-chromium") > 5000, 60, "the page in Chromium")
         # All of it at once, as logging out does (the session's process group).
@@ -3171,7 +3172,7 @@ def s_idle_lock(work):
         evil.close()
 
         # The lock screen killed: still locked, nothing shown or typed, and another starts.
-        wait_for(lambda: kill_session("out/lockscreen|^lockscreen", signal.SIGKILL) > 0, 5, "a lock screen to kill")
+        wait_for(lambda: kill_session(re.escape(os.path.basename(OUT)) + "/lockscreen|^lockscreen", signal.SIGKILL) > 0, 5, "a lock screen to kill")
         ev(c, 6)                                        # Super+Space, which opens search
         check(on_screen(s, (220, 40, 40), "killed") == 0, "the desktop shows with the lock screen gone")
         wait_for(lambda: count(s, "Lock screen registered") == 2, 15, "another lock screen")

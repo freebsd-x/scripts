@@ -26,4 +26,4 @@ kldstat | grep -q "kms" || echo "   [!] No KMS driver detected. Please load i915
 
 echo "=> [4/4] Final Boot Attempt..."
 echo "   NOTE: If the screen turns BLUE but nothing happens, press ESCAPE to return."
-./scripts/startx
+./core/xserver/session/fbx-startx
