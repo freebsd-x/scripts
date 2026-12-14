@@ -460,7 +460,8 @@ def s_times_up(work):
 
 
 def s_shell_trust(work):
-    """Only the shell binaries may register the trusted shell surface."""
+    """Only the shell binaries may register the trusted shell surface, and the
+    shell runs sandboxed."""
     def claim(status):
         c = connect()
         c.send(render_msg(999, status))
@@ -475,6 +476,12 @@ def s_shell_trust(work):
         s.shell()                            # the real shell is accepted
         r = claim(SHELL_SURFACE_CREATED)
         check(r and r[2] == 0, f"an impostor took over the running shell's surface ({r})")
+        # The shell is sandboxed like the apps, and the compositor's kernel
+        # check agrees (review #5: it starts apps through its launcher).
+        wait_for(lambda: "Capsicum sandbox active" in s.read_log("xshell"), 10, "the shell to enter its sandbox")
+        wait_for(lambda: "entered Capsicum capability mode" in s.read_log("compositor"), 5,
+                 "the compositor to see the shell sandboxed")
+        check("the kernel says it didn't" not in s.read_log("compositor"), "the shell's sandbox claim was false")
 
 
 def s_surface_ownership(work):
