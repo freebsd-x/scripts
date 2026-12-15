@@ -298,6 +298,8 @@ class Session:
     def env(self, **extra):
         # FBX_NO_AUDIO: nothing here should play through the real sound card.
         e = dict(os.environ, HOME=self.home, FBX_NO_AUDIO="1", XDG_RUNTIME_DIR=self.runtime,
+                 # No test talks to the real computer's root service (it can restart it).
+                 XSESSIOND_SOCK=os.path.join(self.runtime, "no-xsessiond"),
                  # Starting Chromium costs seconds in every scenario that opens each
                  # app; they get the Browser's own window instead.
                  FBX_BROWSER_ENGINE=self.browser_engine,
@@ -515,6 +517,7 @@ def s_gates(work):
                    ("com.freebsdx.Terminal", 0x03, b""),
                    ("com.freebsdx.Power", 0x04, b""),          # Reboot
                    ("com.freebsdx.Power", 0x02, b""),          # Sleep
+                   ("com.freebsdx.System", 0x02, b""),         # Shut Down
                    ("com.freebsdx.Window", 0x02, struct.pack("<I", 999)),
                    # Not listed for apps (xbus_policy.h): closed by default. Only
                    # the harmless list op: a broken gate mustn't unload anything.
@@ -720,6 +723,44 @@ def s_key_repeat(work):
         time.sleep(0.7)
         check(held_x(ed.screen()) == n, f"it went on after the key was let go: {n} then {held_x(ed.screen())}")
         ed.close()
+
+
+def s_power(work):
+    """Settings' Restart and Shut Down ask first, and Cancel means no. (Headless:
+    the compositor only says what it would have done.)"""
+    with Session(work, "power") as s:
+        st = AppDriver(s, "settings_app")
+        ptr = Pointer()
+        ptr.to(960, 540)
+        time.sleep(0.5)
+        st.screen()
+        m = re.findall(r"\[ui-dump\] pointer (\d+),(\d+)", s.read_log("settings_app"))
+        ox, oy = 960 - int(m[-1][0]), 540 - int(m[-1][1])
+        def find(label, bottom=700):
+            # ("Shut Down" is also a choice for when the lid closes, higher up: the lowest)
+            return sorted(((x, y) for x, y, t in st.screen() if t == label and 100 < y < bottom), key=lambda p: -p[1])
+        def press(label):
+            hits = find(label)
+            check(hits, f"no {label} button in view")
+            if hits:
+                ptr.click(ox + hits[0][0] + 10, oy + hits[0][1] + 8)
+                time.sleep(0.3)
+        for _ in range(40):
+            if find("Restart", 620):     # (room for the question under it)
+                break
+            ptr.wheel(960, 540, 1)
+        done = lambda what: s.read_log("compositor").count(f"headless: not {what}")
+        for button, yes, what in (("Restart", "Restart Now", "restarting"), ("Shut Down", "Shut Down Now", "powering off")):
+            press(button)
+            check(find(yes), f"{button} didn't ask")
+            press("Cancel")
+            check(not find(yes), "Cancel left the question there")
+            check(done(what) == 0, f"{button} went ahead without a yes")
+            press(button)
+            press(yes)
+            wait_for(lambda: done(what) == 1, 5, f"{yes} to be asked for")
+        ptr.close()
+        st.close()
 
 
 def s_hanja(work):
@@ -3432,6 +3473,7 @@ SCENARIOS = {
     "touch": s_touch,
     "key-repeat": s_key_repeat,
     "hanja": s_hanja,
+    "power": s_power,
     "consent": s_consent,
     "screen-reader": s_screen_reader,
     "shell-keyboard": s_shell_keyboard,
