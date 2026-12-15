@@ -677,11 +677,20 @@ def s_touch(work):
         swipe(960, 700, -150, 5, 0.02, 0.0)          # a flick
         flung = top - (at("APPEARANCE") or top)
         check(flung > 150 + 60, f"a flick of 150 px only went {flung}: no glide")
-        # A tap: Settings' Sleep button, at the page's end.
-        st.key(107)                                   # End
-        time.sleep(0.5)
-        hits = [(x, y) for x, y, t in st.screen() if t == "Sleep"]
-        check(hits, "Settings' Sleep button isn't on screen after End")
+        # A tap: Settings' Sleep button, the one beside Restart ("When Lid Closes"
+        # has a Sleep too), dragged into view.
+        def sleep_button():
+            scr = st.screen()
+            rows = [y for _, y, t in scr if t == "Restart"]
+            return [(x, y) for x, y, t in scr if t == "Sleep" and y in rows and 150 < y < 700]
+        st.key(102)                                   # Home
+        hits = sleep_button()
+        for _ in range(20):
+            if hits:
+                break
+            swipe(960, 700, -300, 8, 0.02, 0.4)
+            hits = sleep_button()
+        check(hits, "Settings' Sleep button can't be scrolled into view")
         if hits:
             x, y = hits[0]
             asked = "[Sleep] suspend (headless: not done)"
@@ -710,6 +719,29 @@ def s_key_repeat(work):
         check(8 <= n <= 30, f"holding x for a second typed {n} of them")
         time.sleep(0.7)
         check(held_x(ed.screen()) == n, f"it went on after the key was let go: {n} then {held_x(ed.screen())}")
+        ed.close()
+
+
+def s_hanja(work):
+    """Korean typed in Text Editor turns into Hanja: F9 opens the list, and
+    nothing else (rows 6 and 7 once opened the search and the notifications),
+    a number picks one. Typed without a click: the text has the keyboard from
+    the start, so it has the input method too."""
+    with Session(work, "hanja") as s:
+        s.shell()
+        ed = AppDriver(s, "texteditor")
+        regions = lambda: re.findall(r"\[Shell\] Input region:(.*)", s.read_log("compositor"))
+        ed.key(122)                                    # the Hangul key
+        for code, ch in ((34, "g"), (37, "k"), (31, "s"), (19, "r"), (49, "n"), (19, "r")):
+            ed.key(code, ch)
+        time.sleep(0.5)
+        ed.key(67)                                     # F9
+        wait_for(lambda: regions() and "@" in regions()[-1], 10, "the list of Hanja")
+        time.sleep(1.0)
+        check(len(regions()[-1].split()) == 1, f"more than the list is open: {regions()[-1]}")
+        ed.key(2)                                      # 1
+        wait_for(lambda: any(re.fullmatch("[\u4e00-\u9fff]{2}", t) for t in ed.texts()), 10, "the Hanja in the text")
+        wait_for(lambda: "(none)" in regions()[-1], 10, "the list to go away")
         ed.close()
 
 
@@ -3399,6 +3431,7 @@ SCENARIOS = {
     "scroll-keys": s_scroll_keys,
     "touch": s_touch,
     "key-repeat": s_key_repeat,
+    "hanja": s_hanja,
     "consent": s_consent,
     "screen-reader": s_screen_reader,
     "shell-keyboard": s_shell_keyboard,
