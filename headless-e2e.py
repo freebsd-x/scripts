@@ -1673,6 +1673,121 @@ def s_window_chrome(work):
         check(green < 2000, f"{green} bright green pixels on screen")
 
 
+def s_capture(work):
+    """Print Screen: the bar, a picture of the whole screen, of a window and of an area,
+    without the bar in it; deleted, or drawn on in Image Viewer; a video, stopped from the
+    taskbar; no bar and no recording once the screen is locked."""
+    with Session(work, "capture") as s:
+        bar = MouseDriver(s, "xshell")
+        notes = s.start("notes", [os.path.join(OUT, "notes")])
+        time.sleep(3 * TIME_SCALE)
+        pictures = lambda: sorted(glob.glob(os.path.join(s.home, "Pictures", "Screenshots", "*.png")), key=os.path.getmtime)
+        videos = lambda: glob.glob(os.path.join(s.home, "Videos", "Captures", "*"))
+
+        def send(typ, a=0, b=0):
+            bar.ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, typ, a, b, 0, 0)))
+            time.sleep(0.7 * TIME_SCALE)
+
+        def shows(what):
+            wait_for(lambda: what in bar.texts(), 8, f"{what!r} in {bar.texts()[:30]}")
+
+        def rgb(path):
+            p = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+            return p.stdout
+
+        def size(path):
+            return struct.unpack(">II", open(path, "rb").read(24)[16:24])
+
+        def taken(n):
+            wait_for(lambda: len(pictures()) == n, 10, f"picture {n}")
+            shows("Picture taken")
+            return pictures()[-1]
+
+        # Enter takes the whole screen, as it was without the bar.
+        ppm = os.path.join(s.logs, "before.ppm")
+        subprocess.run([os.path.join(OUT, "freebsdx-headless-capture"), ppm], capture_output=True, timeout=15 * TIME_SCALE)
+        before = open(ppm, "rb").read().split(b"\n", 3)[3]
+        send(35)
+        shows("Take Picture")
+        send(2, 28, 1); send(2, 28, 0)
+        whole = taken(1)
+        check(size(whole) == (1920, 1080), f"the picture is {size(whole)}")
+        got = rgb(whole)
+        row = lambda data, y: data[(y * 1920 + 600) * 3:(y * 1920 + 1300) * 3]
+        check(all(row(got, y) == row(before, y) for y in range(860, 980, 20)), "the bar is in the picture")
+
+        # Deleted from its preview.
+        bar.press("Delete")
+        wait_for(lambda: not pictures(), 8, "Delete to delete it")
+
+        # Esc leaves; nothing is taken.
+        send(35)
+        shows("Take Picture")
+        send(2, 1, 1); send(2, 1, 0)
+        check("Take Picture" not in bar.texts() and not pictures(), "Esc didn't leave the bar")
+
+        # An area, drawn over the windows.
+        send(36)
+        shows("Drag over the part you want")
+        bar.ptr.drag(500, 300, 320, 200, steps=8)
+        shows("320 × 200")
+        bar.press("Take Picture")
+        area = taken(1)
+        check(size(area) == (320, 200), f"the area is {size(area)}")
+        check(rgb(area)[:960] == got[(300 * 1920 + 500) * 3:(300 * 1920 + 820) * 3], "the area isn't what was there")
+
+        # A window, by its picture.
+        send(35)
+        bar.press("Window")
+        shows("Choose a window")
+        bar.press("Take Picture")
+        window = taken(2)
+        w, h = size(window)
+        check(200 < w < 1800 and 150 < h < 1070, f"the window's picture is {w}×{h}")
+
+        # Drawn on: Image Viewer comes with its tools.
+        bar.press("Mark Up")
+        wait_for(lambda: session_pids("imageviewer", exact=True), 15, "Image Viewer to start")
+        time.sleep(3 * TIME_SCALE)
+        for pid in session_pids("imageviewer", exact=True):
+            os.kill(pid, signal.SIGTERM)
+        check(len(pictures()) == 2, "marking up changed the pictures there are")
+
+        # A video: what's on the screen, until Stop in the taskbar.
+        send(35)
+        bar.press("Video")
+        shows("Start Recording")
+        bar.press("Start Recording")
+        stop = lambda t: t.startswith("●") and t.endswith("Stop")
+        wait_for(lambda: any(stop(t) for t in bar.texts()), 10, "the mark of a recording")
+        for x in range(8):
+            bar.ptr.to(600 + x * 40, 500)
+            time.sleep(0.5 * TIME_SCALE)
+        bar.press(stop)
+        wait_for(lambda: not any(stop(t) or t.startswith("Saving") for t in bar.texts()), 20, "the recording to end")
+        check(len(videos()) == 1 and videos()[0].endswith(".mp4"), f"videos: {videos()}")
+        probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height:format=duration", "-of", "default=nw=1:nk=1", videos()[0]],
+                               capture_output=True, stdin=subprocess.DEVNULL, text=True, timeout=30).stdout.split()
+        check("video" in probe and "1920" in probe and "audio" in probe, f"the video has {probe}")
+        check(float(probe[-1]) > 2.5, f"the video lasts {probe[-1]} s")
+
+        # Locked: the recording ends by itself, and Print Screen does nothing.
+        send(35)
+        bar.press("Video")
+        bar.press("Start Recording")
+        wait_for(lambda: any(stop(t) for t in bar.texts()), 10, "the second recording")
+        time.sleep(3 * TIME_SCALE)
+        bar.ptr.s.send(xbus_msg("com.freebsdx.Lock", 1, b""))
+        wait_for(lambda: "Screen locked" in s.read_log("compositor"), 10, "the screen to lock")
+        wait_for(lambda: not any(stop(t) or t.startswith("Saving") for t in bar.texts()), 20, "the recording to end when the screen locks")
+        check(len(videos()) == 2, f"videos: {videos()}")
+        send(35)
+        check("Take Picture" not in bar.texts(), "the bar came while the screen is locked")
+        check(len(pictures()) == 2, "a picture was taken of the locked screen")
+        check(notes.poll() is None, "Notes is gone")
+        bar.close()
+
+
 def s_taskbar_apps(work):
     """The taskbar: an icon for each app, brought to the front, minimized and back with a
     click, its windows' pictures over it, a menu, its place by dragging; Alt+Tab goes to the
@@ -5065,9 +5180,10 @@ def s_app_paths(work):
         before = open(victim, "rb").read()
         refused("Screenshot.Capture over a file", "com.freebsdx.Screenshot", 0x01,
                 b"\0" * 4 + Q(victim, 220) + b"\0" * 32, lambda: open(victim, "rb").read() != before)
-        refused("Screenshot.CaptureRegion", "com.freebsdx.Screenshot", 0x02,
-                struct.pack("<IiiII", 0, 0, 0, 16, 16) + Q(os.path.join(home, "r.png"), 200) + b"\0" * 28,
-                lambda: os.path.exists(os.path.join(home, "r.png")))
+        refused("Screenshot.Take", "com.freebsdx.Screenshot", 0x08, b"\0" * 36,
+                lambda: glob.glob(os.path.join(home, "Pictures", "Screenshots", "*")))
+        refused("Screenshot.Record", "com.freebsdx.Screenshot", 0x09, b"\0" * 36,
+                lambda: glob.glob(os.path.join(home, "Videos", "Captures", "*")))
         # Imports the compositor reads for the caller
         refused("Calendar.ImportIcs", "com.freebsdx.Calendar", 0x06, Q(ics, 252))
         refused("Contacts.ImportVCard", "com.freebsdx.Contacts", 0x07, Q(vcf, 256))
@@ -6118,6 +6234,7 @@ SCENARIOS = {
     "window-buttons": s_window_buttons,
     "taskbar-clicks": s_taskbar_clicks,
     "taskbar-apps": s_taskbar_apps,
+    "capture": s_capture,
     "title-bar": s_title_bar,
     "taskbar": s_taskbar,
     "shell-crash": s_shell_crash,
