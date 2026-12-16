@@ -1146,6 +1146,87 @@ def s_window_buttons(work):
         two.close()
 
 
+def s_title_bar(work):
+    """An app that draws its own title bar (Terminal's tabs): its window starts with it,
+    a tab and the buttons after them take clicks, the rest of the bar moves the window and
+    maximizes it by a double click, the desktop's buttons are drawn over it and still
+    work when the app hangs."""
+    GREY, RED, BAR = (48, 48, 51), (196, 43, 28), (26, 26, 31)
+    saved_shell = os.environ.get("SHELL")
+    os.environ["SHELL"] = "/bin/sh"
+    try:
+        with Session(work, "title-bar") as s:
+            shots = 0
+
+            def pixel(x, y):
+                nonlocal shots
+                shots += 1
+                ppm = os.path.join(s.logs, f"bar-{shots:02}.ppm")
+                subprocess.run([os.path.join(OUT, "freebsdx-headless-capture"), ppm], capture_output=True, timeout=15 * TIME_SCALE)
+                head, dims, _, rgb = open(ppm, "rb").read().split(b"\n", 3)
+                w = int(dims.split()[0])
+                return tuple(rgb[(y * w + x) * 3:(y * w + x) * 3 + 3])
+
+            def is_at(x, y, want, what):
+                near = lambda got: all(abs(a - b) <= 6 for a, b in zip(got, want))
+                wait_for(lambda: near(pixel(x, y)), 10, what)
+
+            t = MouseDriver(s, "terminal")
+            ptr = t.ptr
+            close = t.ox + 1200 - 23
+            is_at(close - 18, t.oy + 34, BAR, "the app's own bar behind the close button")
+            ptr.to(close, t.oy + 20)
+            is_at(close - 18, t.oy + 34, RED, "the close button to light up, as tall as the bar")
+
+            tabs = lambda: [(x, y) for x, y, what in t.screen() if what == "×"]
+            check(len(tabs()) == 1, f"one tab to start with, not {len(tabs())}")
+            t.press("+ New")
+            wait_for(lambda: len(tabs()) == 2, 10, "a second tab")
+            t.type("echo two")
+            check(any("echo two" in x for x in t.texts()), "typing didn't reach the new tab's shell")
+            x, y = tabs()[0]
+            ptr.click(t.ox + x - 60, t.oy + y + 4)
+            time.sleep(1.0 * TIME_SCALE)
+            check(not any("echo two" in x for x in t.texts()), "a click on the first tab didn't show it")
+            t.type("echo one")
+            check(any("echo one" in x for x in t.texts()), "typing didn't reach the first tab's shell")
+
+            # The empty part moves the window; a tab doesn't.
+            was = (t.ox, t.oy)
+            ptr.drag(t.ox + 700, t.oy + 20, 60, 40, steps=4)
+            time.sleep(1.0 * TIME_SCALE)
+            t.locate((960, 540))
+            check((t.ox, t.oy) == (was[0] + 60, was[1] + 40), f"dragged by its bar: at {t.ox},{t.oy}, was at {was}")
+            ptr.drag(t.ox + 60, t.oy + 20, 60, 40, steps=4)
+            time.sleep(1.0 * TIME_SCALE)
+            t.locate((960, 540))
+            check((t.ox, t.oy) == (was[0] + 60, was[1] + 40), "dragging a tab moved the window")
+
+            for _ in range(2): ptr.click(t.ox + 700, t.oy + 20)   # (too slow for a double click)
+            time.sleep(1.0 * TIME_SCALE)
+            t.locate((960, 540))
+            check((t.ox, t.oy) == (was[0] + 60, was[1] + 40), "two separate clicks on its bar maximized it")
+            time.sleep(0.5)
+            ptr.to(t.ox + 700, t.oy + 20)
+            for state in (1, 0, 1, 0): ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, state)
+            time.sleep(1.5 * TIME_SCALE)
+            t.locate((960, 540))
+            check((t.ox, t.oy) == (0, 0), f"a double click on its bar: at {t.ox},{t.oy}, not filling the screen")
+            ptr.to(1919, 0)
+            is_at(1920 - 41, 34, RED, "the close button under the screen's corner")
+
+            os.kill(t.p.pid, signal.SIGSTOP)   # it hangs
+            ptr.click(1920 - 69, 20)
+            ptr.to(close + 60, was[1] + 60)
+            is_at(close + 60 - 18, was[1] + 40 + 34, RED, "a hanging app's window back to its size")
+            os.kill(t.p.pid, signal.SIGCONT)
+            ptr.click(close + 60, was[1] + 60)
+            wait_for(lambda: t.p.poll() is not None, 10, "the close button to close the window")
+    finally:
+        if saved_shell is None: os.environ.pop("SHELL", None)
+        else: os.environ["SHELL"] = saved_shell
+
+
 def s_shell_keyboard(work):
     """Super+Space search works from the keyboard over a focused app: typing
     goes into the search (not the app), Down + Enter opens a result, Esc
@@ -1683,8 +1764,7 @@ def s_app_tasks(work):
         term.key(32, "d", ctrl=True)                       # end cat: sessions outlive the app
         time.sleep(0.4 * TIME_SCALE)
         term.tab(shift=True)                               # …and Shift+Tab leaves the pane
-        term.type("zz")
-        term.enter()
+        term.type("zz")                                    # (no Enter: it would press that button)
         time.sleep(0.7 * TIME_SCALE)
         t = term.texts()
         if any("zz" in l for l in t):
@@ -3269,6 +3349,9 @@ addEventListener("keydown",   () => document.body.style.background = "rgb(40,40,
 </script>""")
         launch_with_file("com.freebsdx.browser", "chromium:" + page)
         wait_for(lambda: on_screen(s, RED, "page") > 5000, 60, "the page's pixels on screen")
+        # A new profile leaves the window's buttons to the desktop.
+        with open(os.path.join(s.home, ".config/chromium/Default/Preferences")) as f:
+            check(re.search(r'"custom_chrome_frame":\s*false', f.read()), "Chromium draws its own close button")
         # The clicks below aim by this capture, so it has to show the window at rest,
         # not still animating open.
         size = [0]
@@ -3419,7 +3502,7 @@ addEventListener("mousedown", e => document.body.style.background =
         top = min(rows)
         xs = [x for x in range(ow) if near(x, top + 4)]
         mouse = Pointer()
-        mouse.click(max(xs) - 6 - 68, top - 22)            # "Open in Chromium", at the toolbar's right end
+        mouse.click(max(xs) - 138 - 72 - 6 - 68, top - 22)  # "Open in Chromium", before the room to drag and the window's buttons
         mouse.close()
         wait_for(lambda: chrome(), 60, "Open in Chromium to start Chromium")
         # Ours closed, the page still shows: Chromium has it.
@@ -3720,7 +3803,7 @@ def s_webhover(work):
         s.shell()
         s.start("browser", [os.path.join(OUT, "browser"), "file://" + path])
         wait_for(lambda: on_screen(s, GREY, "hover0") > 2000, 20, "the page")
-        ptr, OX, OY = Pointer(), 360, 174        # where a window's page is
+        ptr, OX, OY = Pointer(), 360, 146        # where a window's page is
         def move(x, y):
             ptr._inject(INPUT_MOUSE_MOVE, -10000, -10000)
             ptr._inject(INPUT_MOUSE_MOVE, OX + x, OY + y)
@@ -3765,7 +3848,7 @@ def s_webbusy(work):
         s.start("browser", [os.path.join(OUT, "browser"), "file://" + path])
         said = lambda text: text in s.read_log("browser")
         wait_for(lambda: on_screen(s, GREEN, "busy0") > 2000, 20, "the page")
-        ptr, OX, OY = Pointer(), 360, 174
+        ptr, OX, OY = Pointer(), 360, 146
         ptr._inject(INPUT_MOUSE_MOVE, -10000, -10000)
         ptr._inject(INPUT_MOUSE_MOVE, OX + 300, OY + 300)
         wait_for(lambda: said("busy;"), 10, "the script to start")
@@ -3829,17 +3912,17 @@ def s_window_resize(work):
             s.start("xwebview", [os.path.join(OUT, "xwebview"), f"http://127.0.0.1:{site.port}/resize"])
             wait_for(lambda: said("start"), 30, "the page")
             first = said("start")[-1]
-            check(first == laid_out(1200, 776), f"the page began at {first}")
+            check(first == laid_out(1200, 804), f"the page began at {first}")
             mouse = Pointer()
             snap = lambda what: mouse._inject(15, what, 0)
             snap(0)
-            is_now(s, 1920, 936, "maximized")
+            is_now(s, 1920, 964, "maximized")
             check(said("wide") == ["true"], f"matchMedia said {said('wide')}")
             snap(2)
-            is_now(s, 1200, 776, "restored")
+            is_now(s, 1200, 804, "restored")
             check(said("wide") == ["true", "false"], f"matchMedia said {said('wide')}")
             snap(1)
-            is_now(s, 960, 936, "snapped")
+            is_now(s, 960, 964, "snapped")
             # Its right edge, dragged out and back in: many sizes, the last the one it has.
             mouse._inject(INPUT_MOUSE_MOVE, -10000, -10000)
             mouse._inject(INPUT_MOUSE_MOVE, 960, 600)
@@ -3847,10 +3930,10 @@ def s_window_resize(work):
             for step in [40] * 10 + [-30] * 5:
                 mouse._inject(INPUT_MOUSE_MOVE, step, 0)
             mouse._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 0)
-            is_now(s, 960 + 250, 936, "dragged")
+            is_now(s, 960 + 250, 964, "dragged")
             # The button in its title bar.
             mouse.click(960 + 250 - 46 - 23, 14)
-            is_now(s, 1920, 936, "button")
+            is_now(s, 1920, 964, "button")
             check("Capsicum sandbox active" in s.read_log("xwebview"), "the browser isn't sandboxed")
             check("resized buffer" not in s.read_log("compositor"), "the compositor couldn't import a resized window's buffer")
     finally:
@@ -3880,6 +3963,7 @@ SCENARIOS = {
     "replies": s_replies,
     "window-chrome": s_window_chrome,
     "window-buttons": s_window_buttons,
+    "title-bar": s_title_bar,
     "persistence": s_persistence,
     "times-up": s_times_up,
     "shell-trust": s_shell_trust,
