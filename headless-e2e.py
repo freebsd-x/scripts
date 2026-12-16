@@ -1599,6 +1599,22 @@ def s_shell_keyboard(work):
         regions = re.findall(r"\[Shell\] Input region:.*", s.read_log("compositor"))
         check(regions and regions[-1].endswith("(none)"), f"Esc didn't close search ({regions[-1:]})")
 
+        # Super on its own: the launcher, and away again; in place of search if that's open.
+        LAUNCHER = 48
+        def region():
+            return re.findall(r"\[Shell\] Input region:.*", s.read_log("compositor"))[-1]
+        c = connect()
+        for how, close in (("Super", lambda: ev(c, LAUNCHER)), ("Esc", lambda: key(c, 1))):
+            ev(c, LAUNCHER)
+            wait_for(lambda: region().count("520x880") == 1, 5, "the launcher to open")
+            close()
+            wait_for(lambda: region().endswith("(none)"), 5, f"{how} to close the launcher")
+        ev(c, 6)
+        wait_for(lambda: not region().endswith("(none)"), 5, "search to open")
+        ev(c, LAUNCHER)
+        wait_for(lambda: region().strip().endswith("520x880@700,100"), 5, "the launcher in place of search")
+        c.close()
+
 
 def s_apps_start(work):
     """The shell and every app start with no denied calls and no crash."""
