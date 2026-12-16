@@ -881,6 +881,10 @@ def s_camera(work):
     and shown small; switched off in Privacy, all of it ends."""
     os.environ["FBX_TEST_CAMERA"] = "1"
     try:
+        granted = os.path.join(work, "camera", "home", ".freebsdx", "app-permissions")   # (asking is s_consent's)
+        os.makedirs(os.path.dirname(granted), exist_ok=True)
+        with open(granted, "w") as f:
+            f.write("com.freebsdx.camera - 1 - - - -\n")
         with Session(work, "camera") as s:
             cam = MouseDriver(s, "camera")
             def shot(name):
@@ -916,6 +920,8 @@ def s_camera(work):
             running = lambda: subprocess.run(["pgrep", "-f", "testsrc=size=640x480"], capture_output=True, text=True).stdout.split()
             wait_for(lambda: running(), 5, "the preview again")
             c = connect()
+            c.send(render_msg(999, SHELL_SURFACE_CREATED))   # (the switch is the shell's)
+            time.sleep(0.5)
             c.send(xbus_msg("com.freebsdx.Privacy", 0x02, struct.pack("<I", 1) + b"\0" * 252))
             wait_for(lambda: "The camera stopped" in cam.texts(), 5, "Privacy to end it")
             check(not running(), "ffmpeg still has the camera")
@@ -1386,7 +1392,7 @@ class MouseDriver(AppDriver):
 
     def where(self, what):
         """The screen position of the first text that is `what` (or for which it's true)."""
-        is_it = what if callable(what) else (lambda t: t == what)
+        is_it = what if callable(what) else (lambda t: t.strip() == what)
         hits = [(x, y) for x, y, t in self.screen() if is_it(t)]
         if not hits:
             raise Failed(f"{self.name}: {what} isn't in view: {self.texts()[:30]}")
