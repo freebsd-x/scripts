@@ -785,43 +785,129 @@ def s_power(work):
 
 
 def s_tasks(work):
-    """Task Manager, in its sandbox, lists the processes, ends one of ours and
-    says why it can't end the system's."""
+    """Task Manager, in its sandbox, shows how busy the computer is and what runs (apps by
+    their names), ends one of ours after asking, forces one that doesn't react, and says
+    why it can't end the system's."""
     with Session(work, "tasks") as s:
         victim = s.start("victim", ["/bin/sleep", "987"])
-        tm = AppDriver(s, "taskmanager")
-        ptr = Pointer()
-        ptr.to(960, 540)
-        time.sleep(0.5)
-        tm.screen()
-        m = re.findall(r"\[ui-dump\] pointer (\d+),(\d+)", s.read_log("taskmanager"))
-        ox, oy = 960 - int(m[-1][0]), 540 - int(m[-1][1])
-        def press(what):
-            hits = [(x, y) for x, y, t in tm.screen() if what(t)]
-            check(hits, "what to press isn't in view")
-            if hits:
-                ptr.click(ox + hits[0][0] + 5, oy + hits[0][1] + 6)
-        count = lambda: next((int(t.split()[0]) for t in tm.texts() if re.fullmatch(r"\d+ running", t)), 0)
+        deaf = s.start("deaf", ["/bin/sh", "-c", "trap '' TERM; while :; do sleep 1; done"])
+        calc = AppDriver(s, "calculator")
+        tm = MouseDriver(s, "taskmanager")
+
+        def shows(what, why, secs=10):
+            is_it = what if callable(what) else (lambda t: t == what)
+            wait_for(lambda: any(is_it(t) for t in tm.texts()), secs, f"{why} in {tm.texts()[:40]}")
+
+        def only(pid):
+            """The list with that one first, chosen."""
+            tm.ptr.click(*field)
+            for _ in range(8):
+                tm.key(14)                             # Backspace
+            tm.type(str(pid))
+            shows(str(pid), f"process {pid}")
+            tm.press(lambda t: t in ("Running", "Waiting", "Stopped", "Starting"))   # (its number is in the field too)
+            shows(lambda t: f"PID {pid}" in t, "what was chosen")
+
+        count = lambda: next((int(t.split()[-2]) for t in tm.texts() if re.fullmatch(r"(\d+ of )?\d+ running", t)), 0)
         wait_for(lambda: count() > 20, 10, "the processes")
-        press(lambda t: t.startswith("Filter by name"))
-        tm.type("sleep")
-        wait_for(lambda: str(victim.pid) in tm.texts(), 10, "our process in the list")
-        press(lambda t: t == str(victim.pid))
-        check(any(t.startswith(f"PID {victim.pid}") for t in tm.texts()), "choosing it didn't")
-        press(lambda t: t == "Kill Process")
+        for t in ("Processor", "Memory", "Disk", "Network"):
+            shows(t, "the graphs")
+        shows(lambda t: t.endswith("/s"), "a speed")
+        tm.press("PID")
+        shows("PID ▴", "the list by number")
+        pids = [int(t) for x, y, t in sorted(tm.screen(), key=lambda v: v[1]) if re.fullmatch(r"\d+", t)]
+        check(len(pids) > 3 and pids == sorted(pids), f"not in order: {pids}")
+
+        field = tm.where(lambda t: t.startswith("Filter by name"))
+        only(calc.p.pid)
+        check("Calculator" in tm.texts(), f"the calculator isn't called that: {tm.texts()}")
+        only(victim.pid)
+        tm.press("End Process")
+        shows(lambda t: t.startswith("End sleep?"), "the question")
+        check(victim.poll() is None, "it ended before the answer")
+        tm.press("End")
         wait_for(lambda: victim.poll() == -signal.SIGTERM, 5, "it to end")
-        wait_for(lambda: str(victim.pid) not in tm.texts(), 10, "it to leave the list")
-        for _ in range(5):
-            tm.key(14)                                 # Backspace
-        tm.type("devd")
+        shows("sleep has ended.", "what came of it")
+
+        only(deaf.pid)
+        tm.press("End Process")
+        shows("End", "the question")
+        tm.press("End")
+        shows("Force", "the offer to force it", 15)
+        check(deaf.poll() is None, "it was forced without asking")
+        tm.press("Force")
+        wait_for(lambda: deaf.poll() == -signal.SIGKILL, 5, "it to be forced")
+
         pid = subprocess.run(["pgrep", "-x", "-o", "devd"], capture_output=True, text=True).stdout.strip()
         if pid:
-            wait_for(lambda: pid in tm.texts(), 10, "a system process in the list")
-            press(lambda t: t == pid)
-            press(lambda t: t == "Kill Process")
-            wait_for(lambda: any("belongs to the system" in t for t in tm.texts()), 5, "why not")
-        ptr.close()
+            only(pid)
+            shows(lambda t: "belongs to the system" in t, "why it can't be ended")
+            tm.press("End Process")
+            time.sleep(1)
+            check(not any(t.startswith("End devd") for t in tm.texts()), "it offers to end the system's")
         tm.close()
+        calc.close()
+
+
+def s_calculator(work):
+    """Calculator: percent, whole numbers in all bases, units, and what was worked out is
+    still there the next time."""
+    with Session(work, "calculator") as s:
+        c = MouseDriver(s, "calculator")
+
+        def shows(text, what):
+            wait_for(lambda: text in c.texts(), 6, f"{what} ({text!r} in {c.texts()[:40]})")
+
+        c.type("200+10%")
+        c.enter()
+        shows("200+10% = 220", "the sum in the history")
+        c.press("Programmer")
+        c.type("255")
+        shows("FF", "it in hexadecimal")
+        shows("11111111", "it in binary")
+        c.press("Units")
+        c.type("5")
+        shows("Centimetres", "the same in other units")
+        time.sleep(2)                                  # (what's kept is written by now)
+        c.close()
+        c = MouseDriver(s, "calculator")
+        shows("The same in", "the mode it was left in")
+        c.press("Basic")
+        shows("200+10% = 220", "the history")
+        c.close()
+
+
+def s_maps(work):
+    """Maps: a place typed as numbers, kept under a name, and there the next time, with the
+    map where it was; a distance measured by clicking. (Nothing is searched for: that would
+    ask the real service.)"""
+    with Session(work, "maps") as s:
+        m = MouseDriver(s, "maps")
+
+        def shows(text, what):
+            wait_for(lambda: any(text in t for t in m.texts()), 8, f"{what} ({text!r} in {m.texts()[:40]})")
+
+        shows("OpenStreetMap contributors", "whose map it is")
+        m.press(lambda t: t.startswith("Search for a place"))
+        m.type("37.5665, 126.978")
+        m.enter()
+        shows("37.56650, 126.97800", "the place")
+        m.press("Name")
+        m.type("City Hall")
+        m.press("Save")
+        wait_for(lambda: "City Hall" in m.texts(), 6, "it among the places kept")
+        time.sleep(2)
+        m.close()
+        m = MouseDriver(s, "maps")
+        shows("City Hall", "the place kept")
+        m.press("Measure")
+        shows("0 m", "nothing measured yet")
+        m.ptr.click(m.ox + 100, m.oy + 200)
+        m.ptr.click(m.ox + 400, m.oy + 260)
+        wait_for(lambda: any(re.fullmatch(r"[\d.]+ k?m", t) and t != "0 m" for t in m.texts()), 6, f"the distance in {m.texts()[:40]}")
+        m.press("Undo")
+        shows("0 m", "the last point taken back")
+        m.close()
 
 
 def s_root_asks(work):
@@ -5793,6 +5879,8 @@ SCENARIOS = {
     "archive": s_archive,
     "weather": s_weather,
     "clock": s_clock,
+    "calculator": s_calculator,
+    "maps": s_maps,
     "printing": s_printing,
     "smoke-tools": s_smoke_tools,
     "assistant-chat": s_assistant_chat,
