@@ -2337,6 +2337,108 @@ def s_printing(work):
         os.environ["PATH"] = old_path
 
 
+def s_own_data(work):
+    """Notes, events and contacts: the files of earlier versions are read and left alone, long
+    notes and repeating events are kept over a restart, and one of a series can be changed."""
+    home = os.path.join(work, "own-data", "home")
+    os.makedirs(home, exist_ok=True)
+    today = time.localtime()
+    month = f"{today.tm_year}|{today.tm_mon}|{today.tm_mday}"
+    old = {".freebsdx-notes": "# FreeBSD-X Notes v1\n3|100|200|1|2|Old note|from before\n",
+           ".freebsdx-contacts": "1|Mina|Example|m@example.org|555 0100|Example|short\n",
+           ".freebsdx-calendar": f"# FreeBSD-X Calendar\n5|{month}|18|30|20|0|0|0|Old dinner|bring wine|Home\n"}
+    for name, text in old.items():
+        with open(os.path.join(home, name), "w") as f:
+            f.write(text)
+    data = os.path.join(home, ".freebsdx")
+
+    def saved(name):
+        try:
+            return open(os.path.join(data, name)).read()
+        except OSError:
+            return ""
+
+    def all_notes():
+        d = os.path.join(data, "notes")
+        return [saved("notes/" + n) for n in os.listdir(d)] if os.path.isdir(d) else []
+
+    def shows(d, part, what):
+        wait_for(lambda: any(part in t for t in d.texts()), 6, f"{what} ({part!r} in {d.texts()[:30]})")
+
+    body = "a longer line than the old notes could take, and then some more. " * 4
+    with Session(work, "own-data") as s:
+        s.shell()
+        n = MouseDriver(s, "notes")
+        shows(n, "Old note", "the note of an earlier version")
+        n.press("+ New Note")
+        time.sleep(0.5 * TIME_SCALE)
+        n.type("Long one")
+        n.tab()
+        n.type(body)
+        wait_for(lambda: any("title=Long one" in t and "body=" + body in t for t in all_notes()), 8, "the note to save itself")
+        n.press("Search…")
+        n.type("some more")                           # (it's only far into the text)
+        wait_for(lambda: not any("Old note" in t for t in n.texts()), 6, "the search")
+        shows(n, "Long one", "the note found by its text")
+        n.close()
+
+        c = MouseDriver(s, "calendar")
+        c.press("Day")
+        shows(c, "Old dinner", "the event of an earlier version")
+        c.press("+ Event")
+        time.sleep(0.5 * TIME_SCALE)
+        c.type("Practice")
+        c.press("Never")
+        shows(c, "Every week", "the ways to repeat")
+        c.press("Every week")
+        shows(c, "No end", "the choice of an end")
+        c.press("Save")
+        shows(c, "Practice", "the event")
+        wait_for(lambda: "repeat=weekly" in saved("calendar"), 6, "the event saved")
+        c.press("Week")
+        c.press("→")
+        shows(c, "Practice", "the event a week later")
+        c.press("Day")
+        shows(c, "Every week", "how it repeats")
+        c.press("Edit")
+        shows(c, "Change which?", "the question")
+        c.press("Only this one")
+        shows(c, "Edit Only This One", "the form")
+        c.type(" moved")
+        c.press("Update")
+        shows(c, "Practice moved", "the one changed")
+        check("skip=" in saved("calendar"), "the series still has the day that was changed")
+        c.press("✕")
+        shows(c, "Delete this event?", "the question before deleting")
+        c.press("Delete")
+        shows(c, "No events on this day", "the day without it")
+        c.close()
+
+        p = MouseDriver(s, "contacts")
+        p.press("Mina Example")
+        shows(p, "555 0100", "the number of an earlier version")
+        p.press("Edit")
+        p.press("+ Phone number")
+        time.sleep(0.5 * TIME_SCALE)
+        p.type("555 0199")
+        p.press("Save")
+        wait_for(lambda: "555 0199" in saved("contacts") and "555 0100" in saved("contacts"), 6, "both numbers saved")
+        p.close()
+
+    with Session(work, "own-data") as s:              # the desktop started again
+        s.shell()
+        c = MouseDriver(s, "calendar")
+        c.press("Day")
+        shows(c, "Practice", "the event after a restart")
+        check(sum(t == "Old dinner" for t in c.texts()) == 1, "the old event was converted twice")
+        c.close()
+        n = MouseDriver(s, "notes")
+        shows(n, "Long one", "the note after a restart")
+        n.close()
+    for name, text in old.items():
+        check(open(os.path.join(home, name)).read() == text, f"{name} was changed")
+
+
 def s_app_settings(work):
     """Apps remember their settings and where their windows were, over a restart of the
     desktop too; each only its own; and Settings can reset them all."""
@@ -4566,22 +4668,18 @@ def s_persistence(work):
         notes.tab()                                   # the body
         notes.type("abc")
         t = notes.texts()
-        if "3 / 163 chars" not in t:
+        if "3 characters" not in t:
             problems.append(f"notes: the counter doesn't follow typing ({t})")
-        notes.tab(shift=True); notes.tab(shift=True)  # title, then Save
-        notes.enter()
-        time.sleep(1.0 * TIME_SCALE)
+        time.sleep(2.0 * TIME_SCALE)                  # (it saves by itself)
         t = notes.texts()
         if t.count("Buy milk") < 1:
             problems.append(f"notes: the saved note isn't listed ({t[:8]})")
         notes.close()
 
-        contacts = AppDriver(s, "contacts")
+        contacts = MouseDriver(s, "contacts")
         contacts.tab(); contacts.tab(); contacts.enter()
         contacts.type("Ada")
-        for _ in range(6):                            # the other fields, then Save
-            contacts.tab()
-        contacts.enter()
+        contacts.press("Save")
         time.sleep(1.0 * TIME_SCALE)
         if "Ada" not in " ".join(contacts.texts()):
             problems.append("contacts: the saved contact isn't shown")
@@ -5127,6 +5225,7 @@ SCENARIOS = {
     "dnd-stays": s_dnd_stays,
     "editor-tabs": s_editor_tabs,
     "app-settings": s_app_settings,
+    "own-data": s_own_data,
     "printing": s_printing,
     "smoke-tools": s_smoke_tools,
     "assistant-chat": s_assistant_chat,
