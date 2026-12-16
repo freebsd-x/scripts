@@ -2210,6 +2210,133 @@ def s_editor_tabs(work):
         ed.close()
 
 
+def s_printing(work):
+    """Print in the four apps that have it: the desktop's window comes up, and only what's
+    answered there is printed (stand-ins for CUPS's lp and lpstat take it). Save as PDF goes
+    through the file picker; Esc prints nothing; with no print system it says so."""
+    tools = os.path.join(work, "print-tools")
+    os.makedirs(tools, exist_ok=True)
+    args, doc = os.path.join(tools, "args"), os.path.join(tools, "doc")
+
+    def tool(name, body):
+        with open(os.path.join(tools, name), "w") as f:
+            f.write("#!/bin/sh\n" + body + "\n")
+        os.chmod(os.path.join(tools, name), 0o755)
+    tool("lpstat", "case \"$1\" in -r) echo 'scheduler is running';; -d) echo 'system default destination: Desk';;\n"
+                   "-p) printf 'printer Desk is idle.  enabled since today\\n\\tDescription: The desk one\\n';; esac")
+    tool("lp", f"for f; do :; done; cp \"$f\" {doc}; printf '%s\\n' \"$@\" > {args}.new; mv {args}.new {args}; echo 'request id is Desk-7 (1 file(s))'")
+    old_path = os.environ["PATH"]
+    os.environ["PATH"] = tools + ":" + old_path
+    try:
+        with Session(work, "printing") as s:
+            d = MouseDriver(s, "xshell")
+            memo = os.path.join(s.home, "memo.txt")
+            with open(memo, "w") as f:
+                f.write("첫째 줄\nsecond line\n" * 80)
+
+            def shows(what):
+                wait_for(lambda: any(what in t for t in d.texts()), 8, f"the print window to say {what!r}: {d.texts()[:40]}")
+            def gone(what):
+                wait_for(lambda: not any(what in t for t in d.texts()), 8, f"{what!r} to go")
+            def button(what):
+                """(The window's title is "Print" too: the lowest is the button.)"""
+                hits = [(y, x) for x, y, t in d.screen() if t == what]
+                check(hits, f"no {what} button: {d.texts()[:40]}")
+                y, x = max(hits)
+                d.ptr.click(d.ox + x + 5, d.oy + y + 6)
+            def printed():
+                wait_for(lambda: os.path.exists(args), 10, "lp to be run")
+                said = open(args).read()
+                os.remove(args)
+                data = open(doc, "rb").read()
+                check(data.startswith(b"%PDF-"), f"not a PDF: {data[:20]}")
+                return said, data
+            def ctrl_p(app):
+                app.key(25, ctrl=True)
+
+            ed = AppDriver(s, "texteditor", "--open", memo)
+            ctrl_p(ed)
+            shows("memo.txt · from Text Editor")
+            shows("The desk one")
+            d.press("Both sides")
+            d.press("Grey")
+            d.press("Only some")
+            time.sleep(0.5 * TIME_SCALE)
+            button("Print")                                   # with no pages said
+            shows("Which pages?")
+            d.press("All")
+            time.sleep(0.5 * TIME_SCALE)
+            button("Print")
+            said, data = printed()
+            for want in ("-d\nDesk\n", "-t\nmemo.txt\n", "media=A4\n", "sides=two-sided-long-edge\n", "print-color-mode=monochrome\n"):
+                check(want in said, f"lp wasn't told {want!r}: {said}")
+            check(data.count(b"/Type/Page/") >= 3, "160 lines should be three pages or more")
+            gone("from Text Editor")
+
+            ctrl_p(ed)
+            shows("from Text Editor")
+            d.key(1)                                          # Esc
+            gone("from Text Editor")
+            time.sleep(1.0 * TIME_SCALE)
+            check(not os.path.exists(args), "Esc printed it")
+
+            ctrl_p(ed)
+            shows("The desk one")
+            d.press("Save as PDF")
+            time.sleep(0.5 * TIME_SCALE)
+            button("Save…")
+            shows("memo.pdf")                                 # the name the picker suggests
+            button("Save")
+            pdf = os.path.join(s.home, "memo.pdf")
+            wait_for(lambda: os.path.exists(pdf) and open(pdf, "rb").read().endswith(b"%%EOF\n"), 8, "memo.pdf saved")
+            check(not os.path.exists(args), "saving it printed it")
+            ed.close()
+
+            def prints(name, shown, *argv, before=None):
+                app = AppDriver(s, name, *argv)
+                if before:
+                    before(app)
+                ctrl_p(app)
+                shows(shown)
+                shows("The desk one")
+                d.press("Desk")                               # (it was Save as PDF the last time)
+                time.sleep(0.5 * TIME_SCALE)
+                button("Print")
+                said, data = printed()
+                gone(shown)
+                app.close()
+                return said, data
+            said, data = prints("pdfviewer", "from PDF Viewer", "--open", pdf)
+            check(data == open(pdf, "rb").read(), "the PDF printed isn't the file")
+            red = os.path.join(s.home, "red.png")
+            write_png(red, 64, 48, (0xc0, 0x20, 0x20))
+            said, data = prints("imageviewer", "red.png, 1 page", "--open", red)
+            check(b"/Subtype/Image" in data, "the picture isn't in its PDF")
+            def note(app):
+                app.tab(); app.tab()
+                wait_for(lambda: "+ New Note" in app.texts(), 6, "Notes")
+                x, y = next((x, y) for x, y, t in app.screen() if t == "+ New Note")
+                d.ptr.to(960, 540)
+                time.sleep(0.5 * TIME_SCALE)
+                app.screen()
+                px, py = map(int, re.findall(r"\[ui-dump\] pointer (\d+),(\d+)", s.read_log("notes"))[-1])
+                d.ptr.click(960 - px + x + 5, 540 - py + y + 6)
+                time.sleep(0.5 * TIME_SCALE)
+                app.type("shopping")
+            prints("notes", "shopping · from Notes", before=note)
+
+            tool("lpstat", "echo 'scheduler is not running'")
+            ed = AppDriver(s, "texteditor", "--open", memo)
+            ctrl_p(ed)
+            shows("isn't running")
+            d.press("Cancel")
+            gone("isn't running")
+            ed.close()
+            d.close()
+    finally:
+        os.environ["PATH"] = old_path
+
+
 def s_app_settings(work):
     """Apps remember their settings and where their windows were, over a restart of the
     desktop too; each only its own; and Settings can reset them all."""
@@ -5000,6 +5127,7 @@ SCENARIOS = {
     "dnd-stays": s_dnd_stays,
     "editor-tabs": s_editor_tabs,
     "app-settings": s_app_settings,
+    "printing": s_printing,
     "smoke-tools": s_smoke_tools,
     "assistant-chat": s_assistant_chat,
     "update-badge": s_update_badge,
