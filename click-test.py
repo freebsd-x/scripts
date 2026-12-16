@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Presses every control of every app, once, with the mouse, in a headless desktop with
 an empty home folder, and lists the ones that do nothing, that the desktop refuses, or
-that end or hang the app.
+that end or hang the app. "desktop" is the desktop itself: its taskbar and each panel
+("desktop:search" is that one).
 
-    scripts/click-test.py [APP ...]        all apps, or those named
+    scripts/click-test.py [APP ...]        all apps and the desktop, or those named
     scripts/click-test.py --expect         fail on what isn't in EXPECTED (for CI)
 
 A press does something if what the app shows changes, or its picture does (more than it
 does by itself), or it asks the desktop for something. Apps in HELD could change this
 computer (its sound, network, programs, disks) even from an empty home: once they've
-loaded, what they ask for is written down and not sent.
+loaded, what they ask for is written down and not sent. So is all the desktop asks for,
+and the programs it would start.
 """
 import argparse, importlib.util, os, re, signal, subprocess, sys, tempfile, time
 
@@ -44,7 +46,27 @@ EXPECTED = {
     ("pdfviewer", "Next match"): "no document",
     ("settings", "Connect"): "no network chosen",
     ("settings", "−"): "at its least",
+    ("desktop: notifications", "Clear All"): "no notifications",
+    ("desktop: notifications", "+ Add"): "nothing typed",
+    ("desktop: notifications", "Clear"): "nothing there",
+    ("desktop: notifications", "Reset"): "nothing counted yet",
+    ("desktop: notifications", "Set"): "nothing typed",
+    ("desktop: notifications", "Copy Support ID"): "no licence",
+    ("desktop: notifications", "Copy"): "empty slots",
+    ("desktop: notifications", "SMB"): "it's the one chosen",
+    ("desktop: clipboard", "lower"): "its message shows already",
+    ("desktop: clipboard", "Title"): "its message shows already",
+    ("desktop: quick note", "New"): "it is new",
+    ("desktop: quick settings", "120"): "not this screen's",
+    ("desktop: quick settings", "144"): "not this screen's",
+    ("desktop: quick settings", "240"): "not this screen's",
+    ("desktop: quick settings", "Work"): "it's the one chosen",
 }
+
+# The desktop's panels: how each is opened (an InputEventType, or the taskbar control).
+PANELS = {"taskbar": None, "search": 6, "notifications": 7, "clipboard": 37, "colour picker": 38,
+          "shortcuts": 44, "quick note": 45, "quick settings": "🔊", "launcher": 0, "calendar": -1, "keyboard": "⌨"}
+MAX_PANEL_PRESSES = 500
 
 base = lambda name: name[:-4] if name.endswith("_app") else name
 
@@ -55,6 +77,7 @@ class Gone(Exception):
 
 class Driven:
     """One start of an app, read through its [ui-dump]."""
+    moving = frozenset()     # places whose text changes by itself
 
     def __init__(self, s, name, path, prepare):
         self.s, self.name = s, name
@@ -74,6 +97,25 @@ class Driven:
     def log(self):
         return self.s.read_log(self.name)
 
+    def path(self):
+        return os.path.join(self.s.logs, self.name + ".log")
+
+    def since(self, at):
+        """What it has written from there on (the whole grows to a hundred megabytes)."""
+        with open(self.path(), "rb") as f:
+            f.seek(at)
+            return f.read()
+
+    told_to, told_so_far = 0, ()
+
+    def told(self, pattern):
+        """All the matches in its log so far (read once, up to the last whole line)."""
+        new = self.since(self.told_to)
+        new = new[:new.rfind(b"\n") + 1]
+        self.told_to += len(new)
+        self.told_so_far = [*self.told_so_far, *re.findall(pattern, new.decode("utf-8", "replace"))]
+        return self.told_so_far
+
     def alive(self):
         if self.p.poll() is not None:
             raise Gone(f"ended ({self.p.returncode})")
@@ -81,21 +123,22 @@ class Driven:
     def dump(self):
         """What it shows: (texts, [(key, centre, visible)]); a key names a control."""
         self.alive()
-        before = self.log().count("[ui-dump] end")
+        start = os.path.getsize(self.path())
         os.kill(self.p.pid, signal.SIGUSR1)
         end = time.time() + 8
-        while self.log().count("[ui-dump] end") <= before:
+        while "[ui-dump] end" not in (new := self.since(start).decode("utf-8", "replace")):
             self.alive()
             if time.time() > end:
                 raise Gone("stopped answering")
             time.sleep(0.05)
-        block = self.log().rsplit("[ui-dump] begin", 1)[1].split("[ui-dump] end")[0]
+        block = new.split("[ui-dump] begin", 1)[1].split("[ui-dump] end")[0]
         texts, controls, seen = [], [], {}
         for line in block.splitlines():
             m = re.match(r"\[ui-dump\] control (-?\d+),(-?\d+),(\d+)x(\d+) (in|out) ([^|]*)\|([^|]*)\|(.*)", line)
             if m:
                 x, y, w, h = (int(v) for v in m.groups()[:4])
                 role, value, label = m.group(6), m.group(7), m.group(8)
+                label = re.sub(r"\d+:\d\d( [AP]M)?", "0:00", re.sub(r"\d+%", "0%", label))   # (a clock, a battery: one control)
                 n = seen[(role, label)] = seen.get((role, label), 0) + 1
                 controls.append(((role, label, n), (x + w // 2, y + h // 2), m.group(5) == "in"))
                 texts.append((x, y, role, value, label))
@@ -103,9 +146,21 @@ class Driven:
                 texts.append(line)
         return texts, controls
 
+    def reveal(self, key, controls):
+        """Bring a control that is out of view into it: where it is then, or None."""
+        for _ in range(len(controls) + 1):
+            self.keys.press(15)                 # Tab: brings the focused one into view
+            _, controls = self.dump()
+            hit = [c for c in controls if c[0] == key]
+            if not hit:
+                return None
+            if hit[0][2]:
+                return hit[0][1]
+        return None
+
     def calls(self):
         # (Painting, the pointer's shape and titles aren't an answer to a press.)
-        return [c for c in re.findall(r"\[ui-call\] (\S+ 0x\w+)", self.log())
+        return [c for c in self.told(r"\[ui-call\] (\S+ 0x\w+)")
                 if not c.startswith(("com.freebsdx.Window", "com.freebsdx.Accessibility", "com.freebsdx.Cursor"))]
 
     def picture(self):
@@ -123,6 +178,138 @@ class Driven:
             except ProcessLookupError:
                 pass
         self.p.wait()
+
+
+def place(text):
+    """Where a line of the dump is."""
+    return text[:2] if isinstance(text, tuple) else tuple(text.split(" ", 2)[1:2])
+
+
+class Desktop(Driven):
+    """The shell, with one of its panels open. It fills the screen; what it asks for on
+    its timers doesn't count as an answer to a press, nor does its clock."""
+
+    def __init__(self, s):
+        self.s, self.name, self.ox, self.oy, self.panel = s, "xshell", 0, 0, None
+        self.p = s.start("xshell", [os.path.join(e2e.OUT, "xshell")], FBX_UI_DUMP="1", FBX_UI_HOLD="1")
+        e2e.wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+        time.sleep(8.0)                      # its lists load page by page
+        os.kill(self.p.pid, signal.SIGUSR2)
+        self.ptr, self.keys = e2e.Pointer(), e2e.Keys()
+        self.ptr.to(960, 540)
+        time.sleep(0.5)
+        self.moving = set()
+        self.bar = {c[0] for c in self.dump()[1]}
+
+    def settle(self, seconds):
+        """Learn what changes by itself."""
+        a = self.dump()[0]
+        for _ in range(seconds):
+            time.sleep(1)
+            b = self.dump()[0]
+            self.moving |= {place(x) for x in set(a) ^ set(b)}
+            a = b
+
+    def mine(self):
+        """The open panel's controls (the taskbar's, if none is)."""
+        return [c for c in self.dump()[1] if (c[0] in self.bar) == (self.panel == "taskbar")]
+
+    def open(self, panel):
+        """Close what is open, and open `panel`."""
+        self.panel = panel
+        how = PANELS[panel]
+        for _ in range(4):
+            if not self.still_open():
+                break
+            self.keys.press(1)               # Esc
+            time.sleep(0.4)
+        if isinstance(how, int) and how > 0:
+            self.ptr._inject(how, 0, 0)
+        elif how is not None:
+            bar = [c for c in self.dump()[1] if c[0] in self.bar]
+            hit = [c for c in bar if c[0][1] == how] if isinstance(how, str) else [sorted(bar, key=lambda c: c[1][0])[how]]
+            if not hit:
+                raise Gone(f"has no {how} in its taskbar")
+            self.ptr.click(*hit[0][1])
+        time.sleep(1.2)
+        if how is not None and not self.mine():
+            raise Gone(f"didn't open {panel}")
+
+    def still_open(self):
+        return any(c[0] not in self.bar for c in self.dump()[1])
+
+    def reveal(self, key, controls):
+        per, was = 600.0, None
+        for tries in range(25):
+            hit = [c for c in self.dump()[1] if c[0] == key]
+            if not hit:
+                return None
+            (x, y), seen = hit[0][1], hit[0][2]
+            if seen:
+                return x, y
+            near = [c[1] for c in self.mine() if c[2] and abs(c[1][0] - x) < 320]
+            if not near or tries > 3 and y == was:
+                return None
+            middle = sum(p[1] for p in near) // len(near)
+            was = y
+            # (Down is positive. The first turns tell how far one goes.)
+            turn = max(-400, min(400, round((y - middle) / per))) or (1 if y > middle else -1)
+            self.ptr.wheel(x, middle, turn)
+            time.sleep(0.6)                      # it glides
+            now = [c[1][1] for c in self.dump()[1] if c[0] == key]
+            if now and now[0] != y:
+                per = max(1.0, abs((y - now[0]) / turn))
+        return None
+
+    def calls(self):
+        return [c for c in self.told(r"\[ui-call\] (.+?) pressed") if not c.startswith("com.freebsdx.Shell ")]
+
+
+def walk_desktop(s, panel):
+    done, found, starts = {}, [], 0
+    d = None
+    try:
+        while starts < 6 and len(done) < MAX_PANEL_PRESSES:
+            try:
+                if d is None:
+                    starts += 1
+                    d = Desktop(s)
+                    d.settle(5)
+                    d.open(panel)
+                    d.settle(2)
+                todo = [c for c in d.mine() if c[0] not in done]
+                if not todo or not d.still_open():
+                    d.open(panel)            # a press closed it, or opened something over it
+                    todo = [c for c in d.mine() if c[0] not in done]
+                    if not todo:
+                        break
+                key, at, visible = next((c for c in todo if c[2]), todo[0])
+                if not visible:
+                    at = d.reveal(key, todo)
+                if not at:
+                    done[key] = "OUT OF REACH"
+                    continue
+                done[key] = "?"
+                done[key] = press(d, key, at) or "NOTHING"
+                print(f"{len(done)} of {len(todo) + len(done) - 1}: {key[1]}: {done[key]:.60}", file=sys.stderr, flush=True)
+                if panel == "taskbar":
+                    d.open(panel)            # (shut what it opened)
+            except Gone as e:
+                k = next((k for k, v in done.items() if v == "?"), None)
+                if k:
+                    done[k] = "ENDED THE DESKTOP: " + str(e)
+                else:
+                    found.append(str(e))
+                if d:
+                    d.close()
+                    if "didn't open" in str(e) or "has no" in str(e):
+                        d = None
+                        break
+                d = None
+    finally:
+        if d:
+            d.close()
+    return done, found
 
 
 def differs(a, b):
@@ -147,7 +334,8 @@ def press(d, key, at):
     made = d.calls()[len(calls):]
     if made:
         return "asked " + ", ".join(sorted(set(made)))
-    if now != texts:
+    still_there = lambda ts: [x for x in ts if place(x) not in d.moving]
+    if still_there(now) != still_there(texts):
         return "changed"
     # Its picture: more than what changes by itself (a caret, a clock).
     if len(differs(still, d.picture()) - differs(first, still)) > 10:              # (a caret is 2)
@@ -177,16 +365,9 @@ def walk(s, name, path, prepare):
                     left_before = len(done)
                     continue
                 key, at, visible = next((c for c in todo if c[2]), todo[0])
-                for _ in range(len(controls) + 1):
-                    if visible or time.time() > until:
-                        break
-                    d.keys.press(15)                 # Tab: brings the focused one into view
-                    _, controls = d.dump()
-                    hit = [c for c in controls if c[0] == key]
-                    if not hit:
-                        break
-                    at, visible = hit[0][1], hit[0][2]
                 if not visible:
+                    at = d.reveal(key, controls)
+                if not at:
                     done[key] = "OUT OF REACH"
                     continue
                 done[key] = "?"
@@ -247,6 +428,26 @@ def main():
     os.environ["FBX_TEST_CAMERA"] = "1"
     bad = []
     with tempfile.TemporaryDirectory(prefix="fbx-click-") as work:
+        def report(name, done, found, t0):
+            print(f"\n== {name}: {len(done)} controls, {time.time() - t0:.0f} s")
+            for (role, label, n), what in done.items():
+                line = f"  {what:<14.60} {role} \"{label}\"" + (f" #{n}" if n > 1 else "")
+                print(line)
+                if not label and role != "TextArea":
+                    print("                 (it has no name for the screen reader)")
+                if what.isupper() or what.startswith(("REFUSED", "ENDED")):
+                    if (base(name), label) not in EXPECTED:
+                        bad.append(f"{name}: {line.strip()}")
+            bad.extend(f"{name}: {f}" for f in found)
+            sys.stdout.flush()
+        for panel in PANELS:
+            if a.apps and not {"desktop", "desktop:" + panel} & set(a.apps):
+                continue
+            t0 = time.time()
+            with e2e.Session(work, "desktop-" + panel.replace(" ", "-")) as s:
+                prepare(s, "desktop")
+                done, found = walk_desktop(s, panel)
+            report("desktop: " + panel, done, found, t0)
         for name, path in e2e.built_apps():
             if base(name) in SKIP or (a.apps and base(name) not in a.apps and name not in a.apps):
                 continue
@@ -257,17 +458,7 @@ def main():
                 f.write("com.freebsdx.camera - 1 - - - -\n")   # (there's no shell here to ask; read as it starts)
             with e2e.Session(work, name) as s:
                 done, found = walk(s, name, path, prepare)
-            print(f"\n== {name}: {len(done)} controls, {time.time() - t0:.0f} s")
-            for (role, label, n), what in done.items():
-                line = f"  {what:<14.60} {role} \"{label}\"" + (f" #{n}" if n > 1 else "")
-                print(line)
-                if not label and role != "TextArea":
-                    print("                 (it has no name for the screen reader)")
-                if what.isupper() or what.startswith(("REFUSED", "ENDED")):
-                    if (base(name), label) not in EXPECTED:
-                        bad.append(f"{name}: {line.strip()}")
-            bad += [f"{name}: {f}" for f in found]
-            sys.stdout.flush()
+            report(name, done, found, t0)
     print(f"\n{len(bad)} to look at" + "".join("\n  " + b for b in bad))
     return 1 if bad and a.expect else 0
 

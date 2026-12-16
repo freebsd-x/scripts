@@ -1412,6 +1412,34 @@ class MouseDriver(AppDriver):
         super().close()
 
 
+def s_dnd_stays(work):
+    """Do Not Disturb in Quick Settings stays on past the shell's minute-by-minute
+    look at its schedule (which turned it off when there was none)."""
+    with Session(work, "dnd-stays") as s:
+        d = MouseDriver(s, "xshell")
+
+        def switch():
+            """(x, y, value) of the switch under the word DND."""
+            x, y = d.where("DND")
+            block = s.read_log("xshell").rsplit("[ui-dump] begin", 1)[1]
+            near = [(int(cx) + int(w) // 2, int(cy) + int(h) // 2, v) for cx, cy, w, h, v in
+                    re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in Switch\|([^|]*)\|", block)
+                    if int(cy) > y - 10 and abs(int(cx) - x) < 120]
+            check(near, "there's no switch under DND")
+            return min(near, key=lambda c: c[1])
+
+        d.press("🔊")
+        time.sleep(1.5 * TIME_SCALE)
+        x, y, before = switch()
+        d.ptr.click(x, y)
+        time.sleep(1.0 * TIME_SCALE)
+        on = switch()[2]
+        check(on != before, f"pressing it changed nothing ({before})")
+        time.sleep(65)
+        check(switch()[2] == on, "it went off by itself within a minute")
+        d.close()
+
+
 def s_app_tasks(work):
     """Apps do their job, driven from the keyboard and checked on screen:
     Calculator computes (typing previews, Enter commits once and chains), Text
@@ -3717,6 +3745,7 @@ SCENARIOS = {
     "layout-audit": s_layout_audit,
     "contrast": s_contrast,
     "app-tasks": s_app_tasks,
+    "dnd-stays": s_dnd_stays,
     "smoke-tools": s_smoke_tools,
 }
 
