@@ -763,6 +763,115 @@ def s_power(work):
         st.close()
 
 
+def s_tasks(work):
+    """Task Manager, in its sandbox, lists the processes, ends one of ours and
+    says why it can't end the system's."""
+    with Session(work, "tasks") as s:
+        victim = s.start("victim", ["/bin/sleep", "987"])
+        tm = AppDriver(s, "taskmanager")
+        ptr = Pointer()
+        ptr.to(960, 540)
+        time.sleep(0.5)
+        tm.screen()
+        m = re.findall(r"\[ui-dump\] pointer (\d+),(\d+)", s.read_log("taskmanager"))
+        ox, oy = 960 - int(m[-1][0]), 540 - int(m[-1][1])
+        def press(what):
+            hits = [(x, y) for x, y, t in tm.screen() if what(t)]
+            check(hits, "what to press isn't in view")
+            if hits:
+                ptr.click(ox + hits[0][0] + 5, oy + hits[0][1] + 6)
+        count = lambda: next((int(t.split()[0]) for t in tm.texts() if re.fullmatch(r"\d+ running", t)), 0)
+        wait_for(lambda: count() > 20, 10, "the processes")
+        press(lambda t: t.startswith("Filter by name"))
+        tm.type("sleep")
+        wait_for(lambda: str(victim.pid) in tm.texts(), 10, "our process in the list")
+        press(lambda t: t == str(victim.pid))
+        check(any(t.startswith(f"PID {victim.pid}") for t in tm.texts()), "choosing it didn't")
+        press(lambda t: t == "Kill Process")
+        wait_for(lambda: victim.poll() == -signal.SIGTERM, 5, "it to end")
+        wait_for(lambda: str(victim.pid) not in tm.texts(), 10, "it to leave the list")
+        for _ in range(5):
+            tm.key(14)                                 # Backspace
+        tm.type("devd")
+        pid = subprocess.run(["pgrep", "-x", "-o", "devd"], capture_output=True, text=True).stdout.strip()
+        if pid:
+            wait_for(lambda: pid in tm.texts(), 10, "a system process in the list")
+            press(lambda t: t == pid)
+            press(lambda t: t == "Kill Process")
+            wait_for(lambda: any("belongs to the system" in t for t in tm.texts()), 5, "why not")
+        ptr.close()
+        tm.close()
+
+
+def s_root_asks(work):
+    """Disk Manager's Mount and Erase and Files' snapshots ask the root daemon, and say
+    why not when it isn't there (it never is here); Erase asks first; no Restore."""
+    with Session(work, "root-asks") as s:
+        def driver(app):
+            d = AppDriver(s, app)
+            ptr = Pointer()
+            ptr.to(960, 540)
+            time.sleep(0.5)
+            d.screen()
+            m = re.findall(r"\[ui-dump\] pointer (\d+),(\d+)", s.read_log(app))
+            ox, oy = 960 - int(m[-1][0]), 540 - int(m[-1][1])
+            def press(what):
+                hits = [(x, y) for x, y, t in d.screen() if what(t)]
+                check(hits, f"{app}: what to press isn't in view: {d.texts()[:30]}")
+                if hits:
+                    ptr.click(ox + hits[0][0] + 5, oy + hits[0][1] + 6)
+            return d, ptr, press
+        gone = lambda d: any("xsessiond" in t for t in d.texts())
+
+        d, ptr, press = driver("diskmanager")
+        part = re.compile(r"(/dev/)?(nda|ada|da|vtbd|nvd|mmcsd)\d+(p|s)\d+[a-h]?$")
+        press(lambda t: t == "Mount")
+        wait_for(lambda: any("Select a partition" in t for t in d.texts()), 5, "asking for a partition")
+        disk = re.compile(r"(nda|ada|da|vtbd|nvd|mmcsd)\d+$")
+        if not any(part.match(t) for t in d.texts()) and any(disk.match(t) for t in d.texts()):
+            press(disk.match)
+        wait_for(lambda: any(part.match(t) for t in d.texts()), 10, "the partitions")
+        press(part.match)
+        press(lambda t: t == "Mount")
+        wait_for(lambda: gone(d) or any("mounted already" in t for t in d.texts()), 5, "why it isn't mounted")
+        ptr.close()
+        d.close()
+
+        f, ptr, press = driver("files")
+        press(lambda t: t == "Snapshots")
+        time.sleep(1.0)
+        if not any("isn't on ZFS" in t for t in f.texts()):
+            press(lambda t: t == "+ Snapshot")
+            wait_for(lambda: gone(f), 5, "why there's no snapshot")
+        check(not any("Restore" in t or "Rollback" in t for t in f.texts()), "Restore is still offered")
+        ptr.close()
+        f.close()
+
+
+def s_auto_sleep(work):
+    """Settings > Sleep After: so long without input and the computer sleeps, once,
+    not again and again until there is some. (Headless: it only says so.)"""
+    asked = "[Sleep] suspend (headless: not done)"
+    with Session(work, "auto-sleep", config="power.sleep_after=4\n") as s:
+        s.shell()
+        c = connect()
+        def key():
+            for state in (1, 0):
+                c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 30, state, 0, 0)))
+        before = s.read_log("compositor").count(asked)     # (it may have while the shell started)
+        key()
+        wait_for(lambda: s.read_log("compositor").count(asked) == before + 1, 20, "it to sleep")
+        time.sleep(7)
+        check(s.read_log("compositor").count(asked) == before + 1, "it slept again without any input")
+        key()
+        wait_for(lambda: s.read_log("compositor").count(asked) == before + 2, 20, "it to sleep after the next input")
+        c.close()
+    with Session(work, "no-sleep") as s:
+        s.shell()
+        time.sleep(6)
+        check(asked not in s.read_log("compositor"), "it slept without being told to")
+
+
 def s_hanja(work):
     """Korean typed in Text Editor turns into Hanja: F9 opens the list, and
     nothing else (rows 6 and 7 once opened the search and the notifications),
@@ -3474,6 +3583,9 @@ SCENARIOS = {
     "key-repeat": s_key_repeat,
     "hanja": s_hanja,
     "power": s_power,
+    "tasks": s_tasks,
+    "root-asks": s_root_asks,
+    "auto-sleep": s_auto_sleep,
     "consent": s_consent,
     "screen-reader": s_screen_reader,
     "shell-keyboard": s_shell_keyboard,
