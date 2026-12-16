@@ -1673,6 +1673,125 @@ def s_window_chrome(work):
         check(green < 2000, f"{green} bright green pixels on screen")
 
 
+def s_taskbar_apps(work):
+    """The taskbar: an icon for each app, brought to the front, minimized and back with a
+    click, its windows' pictures over it, a menu, its place by dragging; Alt+Tab goes to the
+    window used last, Esc leaves it; windows dragged to the screen's edges fill a part of it."""
+    BLUE, GREY = (97, 158, 255), (153, 158, 173)
+    with Session(work, "taskbar-apps") as s:
+        shots = 0
+
+        def pixel(x, y):
+            nonlocal shots
+            shots += 1
+            ppm = os.path.join(s.logs, f"taskbar-{shots:03}.ppm")
+            subprocess.run([os.path.join(OUT, "freebsdx-headless-capture"), ppm], capture_output=True, timeout=15 * TIME_SCALE)
+            head, dims, _, rgb = open(ppm, "rb").read().split(b"\n", 3)
+            w = int(dims.split()[0])
+            return tuple(rgb[(y * w + x) * 3:(y * w + x) * 3 + 3])
+
+        near = lambda got, want: all(abs(a - b) <= 12 for a, b in zip(got, want))
+        icon = lambda i: 112 + 48 * i
+        mark = lambda i: pixel(icon(i), 1055)
+        front = lambda i: near(pixel(icon(i) - 7, 1055), BLUE)          # (its mark is wider)
+        free = lambda i: not near(mark(i), BLUE) and not near(mark(i), GREY)
+
+        bar = MouseDriver(s, "xshell")
+        ptr = bar.ptr
+        one = s.start("calculator", [os.path.join(OUT, "calculator")])
+        wait_for(lambda: front(0), 15, "the calculator's icon")
+        two = s.start("notes", [os.path.join(OUT, "notes")])
+        wait_for(lambda: front(1) and not front(0), 15, "the notes' icon")
+
+        # One window: to the front, minimized, back.
+        ptr.click(icon(0), 1040)
+        wait_for(lambda: front(0), 10, "a click to bring the calculator to the front")
+        ptr.click(icon(0), 1040)
+        wait_for(lambda: front(1) and near(mark(0), GREY), 10, "another click to minimize it")
+        ptr.click(icon(0), 1040)
+        wait_for(lambda: front(0), 10, "the calculator back")
+
+        # Two of the same app are under one icon, with a picture of each.
+        more = s.start("notes-two", [os.path.join(OUT, "notes")])
+        wait_for(lambda: front(1), 15, "the second notes")
+        check(free(2), "the second window of an app got an icon of its own")
+        ptr.click(icon(1), 1040)
+        wait_for(lambda: bar.texts().count("✕") >= 2, 10, "the pictures of both, to close them")
+        ptr.click(*bar.where("✕"))
+        wait_for(lambda: (two.poll() is None) != (more.poll() is None), 10, "the one whose ✕ was pressed to close")
+        ptr.to(960, 400)
+        wait_for(lambda: "✕" not in bar.texts(), 10, "the pictures to go with the pointer")
+        check(near(mark(1), BLUE) or near(mark(1), GREY), "the icon went with one of two windows")
+        ptr.to(icon(1), 1040)
+        wait_for(lambda: "✕" in bar.texts(), 10, "the picture of the window pointed at")
+        ptr.to(960, 400)
+        wait_for(lambda: "✕" not in bar.texts(), 10, "the picture to go")
+
+        # Alt+Tab: the one used before; Esc: none.
+        def key(typ, by=0):
+            ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, typ, 0, by, 4 if by else 0, 0)))
+            time.sleep(0.6 * TIME_SCALE)
+        ptr.click(icon(1), 1040)
+        wait_for(lambda: front(1) or front(0), 10, "a window in front")
+        if not front(1):
+            ptr.click(icon(1), 1040)
+        wait_for(lambda: front(1), 10, "the notes in front")
+        key(13, 1)
+        check(front(1), "Alt+Tab went to the other before Alt was let go")
+        key(14)
+        wait_for(lambda: front(0), 10, "Alt+Tab to go to the calculator")
+        key(13, 1)
+        key(14)
+        wait_for(lambda: front(1), 10, "Alt+Tab to go back to the notes")
+
+        # The menu: pinned, its icon stays when the app is closed.
+        def menu(i):
+            ptr.to(icon(i), 1040)
+            ptr._inject(INPUT_MOUSE_BUTTON, 273, 1)
+            ptr._inject(INPUT_MOUSE_BUTTON, 273, 0)
+            time.sleep(0.5 * TIME_SCALE)
+        menu(0)
+        bar.press("Pin to Taskbar")
+        menu(0)
+        check("Unpin from Taskbar" in bar.texts(), f"not pinned: {bar.texts()[:20]}")
+        bar.press("Close Window")
+        wait_for(lambda: one.poll() is not None, 10, "Close Window to close it")
+        wait_for(lambda: free(0) and near(mark(1), BLUE), 10, "the pinned icon without its mark")
+
+        # Dragged to the other's place.
+        ptr.drag(icon(0), 1040, 48, 0, steps=8)
+        wait_for(lambda: front(0) and free(1), 10, "the icons to change places")
+        ptr.click(icon(1), 1040)
+        wait_for(lambda: front(1), 15, "the pinned app to start")
+        for pid in session_pids("calculator", exact=True):
+            os.kill(pid, signal.SIGKILL)
+        wait_for(lambda: free(1), 10, "the mark to go with an app that was killed")
+
+        # To the screen's edges, and out again. (It says itself where it is.)
+        ed = MouseDriver(s, "texteditor")
+        home = ed.ox, ed.oy
+        def dropped(frm, to, at, want, what):
+            ed.ptr.to(*frm)
+            ed.ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 1)
+            for k in range(1, 9):
+                ed.ptr._inject(INPUT_MOUSE_MOVE, (to[0] - frm[0]) // 8, (to[1] - frm[1]) // 8)
+            ed.ptr._inject(INPUT_MOUSE_MOVE, 2000 if to[0] > 1900 else -2000 if to[0] < 10 else 0, -2000 if to[1] < 10 else 0)
+            ed.ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 0)
+            time.sleep(1.0 * TIME_SCALE)
+            ed.locate(at)
+            check((ed.ox, ed.oy) == want, f"{what}: its content is at {ed.ox}, {ed.oy}, not {want}")
+        dropped((home[0] + 300, home[1] - 14), (0, 500), (300, 500), (0, 28), "dragged to the left edge")
+        dropped((300, 14), (1919, 500), (1500, 500), (960, 28), "dragged to the right edge")
+        dropped((1300, 14), (1919, 0), (1500, 300), (960, 28), "dragged to the upper right corner")
+        check(not near(pixel(1500, 800), pixel(1500, 300)), "a quarter is as high as a half")
+        dropped((1300, 14), (960, 0), (960, 500), (0, 28), "dragged to the top")
+        ed.ptr.drag(960, 14, 0, 240, steps=8)
+        ed.locate((960, 500))
+        check(ed.ox > 100 and ed.oy > 200, f"not pulled out of the top: {ed.ox}, {ed.oy}")
+        ed.close()
+        bar.close()
+
+
 def s_window_buttons(work):
     """The title bar's buttons, at its right end: lit under the pointer, they minimize,
     maximize, restore and close, a maximized window's close button reaches the screen's
@@ -5998,6 +6117,7 @@ SCENARIOS = {
     "window-chrome": s_window_chrome,
     "window-buttons": s_window_buttons,
     "taskbar-clicks": s_taskbar_clicks,
+    "taskbar-apps": s_taskbar_apps,
     "title-bar": s_title_bar,
     "taskbar": s_taskbar,
     "shell-crash": s_shell_crash,
