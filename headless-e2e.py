@@ -1079,8 +1079,71 @@ def s_window_chrome(work):
             if rgb[i + 1] > 180 and rgb[i] < 110 and rgb[i + 2] < 110:
                 green += 1
         calc.close()
-        # The maximize button is green too, but only about 110 pixels of it.
         check(green < 2000, f"{green} bright green pixels on screen")
+
+
+def s_window_buttons(work):
+    """The title bar's buttons, at its right end: lit under the pointer, they minimize,
+    maximize, restore and close, a maximized window's close button reaches the screen's
+    corner, and those of a window that's covered there aren't clicked through the other."""
+    GREY, RED = (48, 48, 51), (196, 43, 28)
+    with Session(work, "window-buttons") as s:
+        shots = 0
+
+        def pixel(x, y):
+            nonlocal shots
+            shots += 1
+            ppm = os.path.join(s.logs, f"buttons-{shots:02}.ppm")
+            subprocess.run([os.path.join(OUT, "freebsdx-headless-capture"), ppm], capture_output=True, timeout=15 * TIME_SCALE)
+            head, dims, _, rgb = open(ppm, "rb").read().split(b"\n", 3)
+            w = int(dims.split()[0])
+            return tuple(rgb[(y * w + x) * 3:(y * w + x) * 3 + 3])
+
+        def is_at(x, y, want, what):
+            near = lambda got: all(abs(a - b) <= 6 for a, b in zip(got, want))
+            wait_for(lambda: near(pixel(x, y)), 10, what)
+
+        one = MouseDriver(s, "calculator")
+        ptr, right, top = one.ptr, one.ox + 1200, one.oy - 28
+        close, big, small = right - 23, right - 69, right - 115
+        # (A button's lower left, clear of its sign.)
+        is_at(close - 18, top + 22, GREY, "the close button at rest")
+        ptr.to(close, top + 14)
+        is_at(close - 18, top + 22, RED, "the close button to light up red")
+        ptr.to(big, top + 14)
+        is_at(big - 18, top + 22, (69, 69, 71), "the maximize button to light up")
+        is_at(close - 18, top + 22, GREY, "the close button to go dark again")
+
+        ptr.click(big, top + 14)
+        ptr.to(1919, 0)
+        is_at(1920 - 41, 22, RED, "the close button of the maximized window under the screen's corner")
+        ptr.click(1920 - 69, 14)
+        ptr.to(close, top + 14)
+        is_at(close - 18, top + 22, RED, "the window back where it was")
+        check(one.p.poll() is None, "the app ended")
+
+        # Another over it, 60 higher: its content covers the first one's title bar.
+        two = MouseDriver(s, "texteditor")
+        ptr = two.ptr
+        ptr.drag(two.ox + 200, two.oy - 14, 0, (top - 60) - (two.oy - 28), steps=1)
+        ptr.to(two.ox + 1200 - 23, top - 60 + 14)
+        is_at(two.ox + 1200 - 41, top - 60 + 22, RED, "the second window 60 above the first")
+        ptr.click(close, top + 14)
+        time.sleep(1.0 * TIME_SCALE)
+        check(one.p.poll() is None, "a click on one window closed the one behind it")
+        check(two.p.poll() is None, "a click in a window closed it")
+        ptr.to(two.ox + 1200 - 23, top - 60 + 14)
+        is_at(two.ox + 1200 - 41, top - 60 + 22, RED, "the second window still in front")
+
+        ptr.click(two.ox + 1200 - 115, top - 60 + 14)
+        ptr.to(close, top + 14)
+        is_at(close - 18, top + 22, RED, "the first window's button, the second minimized")
+        check(two.p.poll() is None, "minimizing a window closed it")
+        ptr.click(big, top + 14)
+        time.sleep(1.0 * TIME_SCALE)
+        ptr.click(1919, 0)
+        wait_for(lambda: one.p.poll() is not None, 10, "the close button to close the window")
+        two.close()
 
 
 def s_shell_keyboard(work):
@@ -3234,7 +3297,7 @@ addEventListener("mousedown", e => document.body.style.background =
         chrome = lambda: session_pids("ozone-platform=wayland")
         check(chrome(), "the browser isn't running before closing")
         mouse = Pointer()
-        mouse.click(cols[0] + 13, window_top(ppm, cols[0], red_rows[0]))
+        mouse.click(cols[-1] - 22, window_top(ppm, cols[0], red_rows[0]))
         mouse.close()
         wait_for(lambda: not chrome(), 20, "the close button to end the browser")
         wait_for(lambda: on_screen(s, (230, 180, 30), "closed") < 100, 5, "the closed window to leave the screen")
@@ -3691,7 +3754,7 @@ def s_window_resize(work):
             mouse._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 0)
             is_now(s, 960 + 250, 936, "dragged")
             # The button in its title bar.
-            mouse.click(56, 14)
+            mouse.click(960 + 250 - 46 - 23, 14)
             is_now(s, 1920, 936, "button")
             check("Capsicum sandbox active" in s.read_log("xwebview"), "the browser isn't sandboxed")
             check("resized buffer" not in s.read_log("compositor"), "the compositor couldn't import a resized window's buffer")
@@ -3721,6 +3784,7 @@ SCENARIOS = {
     "webscript": s_webscript,
     "replies": s_replies,
     "window-chrome": s_window_chrome,
+    "window-buttons": s_window_buttons,
     "persistence": s_persistence,
     "times-up": s_times_up,
     "shell-trust": s_shell_trust,
