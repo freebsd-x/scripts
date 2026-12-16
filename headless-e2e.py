@@ -906,7 +906,7 @@ def s_files_manage(work):
         put("inbox/a.txt", "the old a")
         long_name = "아주 긴 이름 " * 8 + ".txt"
         put(long_name, "long")
-        deep = "/".join(["a folder in a folder in a folder"] * 7)
+        deep = "/".join(f"folder {i} in a folder in a folder" for i in range(7))
         put(f"deep/{deep}/far.txt", "far away words")
         for i in range(4000):
             put(f"many/file {i:04}", "")
@@ -1038,6 +1038,105 @@ def s_files_manage(work):
         f.press("far.txt")
         shows("Opening with")                             # (the shell gets the whole path)
         wait_for(lambda: "far.txt" in s.read_log("xshell"), 10, "the shell to open it")
+        f.close()
+
+
+def s_files_view(work):
+    """Files: the headings sort, the filter narrows, hidden files when asked for; all of
+    it remembered; what's dragged onto a place at the side moves there, and every step
+    can be undone. Only in the session's own home."""
+    with Session(work, "files-view") as s:
+        s.shell()
+        day = 86400
+        def put(name, size, age):
+            path = os.path.join(s.home, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(b"x" * size)
+            os.utime(path, (time.time() - age * day,) * 2)
+        def has(*path): return os.path.exists(os.path.join(s.home, *path))
+        trash = ".local/share/Trash/files"
+        put("photo 10.jpg", 3000, 1)
+        put("photo 2.jpg", 900000, 9)
+        put("report.txt", 20, 5)
+        put(".secret", 5, 2)
+        put("Documents/old.txt", 5, 2)
+        FILES = ("photo 10.jpg", "photo 2.jpg", "report.txt", ".secret")
+
+        def order(f):
+            """The files as they're listed, from the top."""
+            return [t for _, t in sorted((y, t) for x, y, t in f.screen() if t in FILES)]
+        def listed(f, want, why):
+            wait_for(lambda: order(f) == want, 6, f"{why}: {order(f)}")
+        def shows(f, what):
+            wait_for(lambda: any(what in t for t in f.texts()), 8, f"Files to show {what!r}: {f.texts()[:40]}")
+        def ctrl(f, code):
+            f.key(code, ctrl=True)
+            time.sleep(0.4 * TIME_SCALE)
+        def drag(f, what, to):
+            """Onto a place at the side."""
+            x, y = f.where(what)
+            tx, ty = f.where(lambda t: t == to)
+            tx = min(p[0] for p in f.screen() if p[2] == to) + f.ox + 5     # (a folder of the list may be called so too)
+            ty = [p[1] for p in f.screen() if p[2] == to and p[0] + f.ox + 5 == tx][0] + f.oy + 6
+            f.ptr.drag(x, y, (tx - x) // 20 * 20, (ty - y) // 20 * 20, steps=20)
+
+        f = MouseDriver(s, "files")
+        listed(f, ["photo 2.jpg", "photo 10.jpg", "report.txt"], "by name")
+        shows(f, "900 KB")
+        f.press("Size")
+        listed(f, ["photo 2.jpg", "photo 10.jpg", "report.txt"], "the largest first")
+        f.press(lambda t: t.startswith("Size"))
+        listed(f, ["report.txt", "photo 10.jpg", "photo 2.jpg"], "the smallest first")
+        f.press("Modified")
+        listed(f, ["photo 10.jpg", "report.txt", "photo 2.jpg"], "the latest first")
+
+        f.type("jpg")                                     # (nothing has been clicked to type in)
+        listed(f, ["photo 10.jpg", "photo 2.jpg"], "filtered")
+        shows(f, "2 of 4 items")
+        f.key(1)                                          # Esc
+        listed(f, ["photo 10.jpg", "report.txt", "photo 2.jpg"], "all of them again")
+        ctrl(f, 35)                                       # Ctrl+H
+        listed(f, ["photo 10.jpg", ".secret", "report.txt", "photo 2.jpg"], "hidden ones too")
+        time.sleep(1.0 * TIME_SCALE)
+        f.close()
+        f = MouseDriver(s, "files")
+        listed(f, ["photo 10.jpg", ".secret", "report.txt", "photo 2.jpg"], "as it was left")
+
+        drag(f, "report.txt", "Documents")
+        wait_for(lambda: has("Documents/report.txt") and not has("report.txt"), 8, "the file dropped on Documents to be there")
+        shows(f, "1 item moved.")
+        ctrl(f, 44)                                       # Ctrl+Z
+        wait_for(lambda: has("report.txt") and not has("Documents/report.txt"), 8, "it back")
+        shows(f, "Undone: 1 item moved back.")
+        drag(f, "report.txt", "Trash")
+        wait_for(lambda: has(trash, "report.txt"), 8, "the file dropped on the Trash")
+        shows(f, "1 item moved to the Trash.")
+        f.press("Undo")
+        wait_for(lambda: has("report.txt") and not has(trash, "report.txt"), 8, "it back from the Trash")
+
+        x, y = f.where("report.txt")                      # renamed, and its old name taken meanwhile
+        f.ptr.to(x, y)
+        for down in (1, 0):                               # (Ctrl+click picks it; a click would open it)
+            f.ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT,
+                                  struct.pack(INPUT_FMT, INPUT_MOUSE_BUTTON, BTN_LEFT, down, 2, 0)))
+            time.sleep(0.1)
+        time.sleep(0.4 * TIME_SCALE)
+        f.key(60)                                         # F2
+        f.type("words.txt")
+        f.enter()
+        wait_for(lambda: has("words.txt"), 5, "the new name")
+        shows(f, "Renamed.")
+        put("report.txt", 3, 0)
+        ctrl(f, 44)
+        shows(f, "Something else has that name now.")
+        check(has("words.txt") and os.path.getsize(os.path.join(s.home, "report.txt")) == 3, "the one in the way was touched")
+        f.press("OK")
+        os.remove(os.path.join(s.home, "report.txt"))
+        ctrl(f, 44)
+        wait_for(lambda: has("report.txt") and not has("words.txt"), 5, "its old name")
+        ctrl(f, 44)
+        shows(f, "nothing to undo")
         f.close()
 
 
@@ -2012,8 +2111,8 @@ def s_app_tasks(work):
         files = AppDriver(s, "files")
         rows = files.screen()
         names = [(x, t.strip()) for x, _, t in rows if t.strip() in ("alpha.txt", "docs")]
-        if len(names) != 2 or any(x > 100 for x, _ in names):
-            problems.append(f"files: names not listed at the left ({rows[:6]})")
+        if len(names) != 2 or any(not 180 < x < 260 for x, _ in names):   # beside the places
+            problems.append(f"files: names not listed next to the places ({rows[:12]})")
         files.key(108); files.enter()                      # Down: the first row, docs
         time.sleep(0.7 * TIME_SCALE)
         t = [x.strip() for x in files.texts()]
@@ -4339,6 +4438,7 @@ SCENARIOS = {
     "tasks": s_tasks,
     "drop-file": s_drop_file,
     "files-manage": s_files_manage,
+    "files-view": s_files_view,
     "camera": s_camera,
     "root-asks": s_root_asks,
     "auto-sleep": s_auto_sleep,
