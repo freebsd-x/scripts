@@ -22,6 +22,9 @@ Standard library only. Uses netpbm (pnmtopng, pnmcut, pnmscale, pnmcat) for
 
 import datetime
 import argparse
+import email
+import email.policy
+import glob
 import base64
 import wave
 import ssl
@@ -3831,16 +3834,34 @@ def s_sandbox_audit(work):
 
 
 class FakeMailServer:
-    """Just enough IMAP and SMTP for Mail: one thread per connection, and a record
-    of what it was told. With `tls`, wrapped in that certificate."""
+    """Enough IMAP and SMTP for Mail: folders that keep what is done to them, one thread
+    per connection, and a record of what it was told. With `tls`, wrapped in that
+    certificate. `folders`: name -> [[uid, {flags}, message]]."""
     IMAP_PORT, IMAPS_PORT, SMTP_PORT = 11143, 11993, 11025
+    USES = {"Sent Messages": "\\Sent", "Drafts": "\\Drafts", "Deleted Messages": "\\Trash", "Junk": "\\Junk"}
 
-    def __init__(self, cert=None):
-        self.logins, self.sent, self.fetches, self.socks, self.cert = [], [], [], [], cert
+    def __init__(self, cert=None, inbox=None):
+        self.logins, self.sent, self.told, self.socks, self.cert = [], [], [], [], cert
+        self.lock = threading.Lock()
+        self.folders = {name: [] for name in ("INBOX", "Sent Messages", "Drafts", "Deleted Messages", "Junk", "&vPStXA-")}
+        for message in inbox if inbox is not None else [self.hello()]:
+            self.put("INBOX", message)
+        self.refuse_sending = False
         self.listen(self.IMAP_PORT, self.imap)
         self.listen(self.SMTP_PORT, self.smtp)
         if cert:
             self.listen(self.IMAPS_PORT, self.imap, tls=True)
+
+    @staticmethod
+    def hello():
+        return (b"Date: Thu, 5 Nov 2026 01:00:00 +0900\r\nFrom: Ann <ann@example.com>\r\nTo: Me <me@example.com>\r\n"
+                b"Subject: =?utf-8?B?7JWI64WV?= Hello from IMAP\r\nMessage-ID: <1@x>\r\n\r\nThe body of the message.\r\n")
+
+    def put(self, folder, message, flags=()):
+        box = self.folders[folder]
+        uid = max([m[0] for m in box], default=6) + 1
+        box.append([uid, set(flags), message])
+        return uid
 
     def listen(self, port, handler, tls=False):
         srv = socket.socket()
@@ -3864,38 +3885,111 @@ class FakeMailServer:
                 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
                 ctx.load_cert_chain(self.cert)
                 conn = ctx.wrap_socket(conn, server_side=True)
+            self.socks.append(conn)
             handler(conn, conn.makefile("rb"))
-        except (OSError, ssl.SSLError):
+        except (OSError, ssl.SSLError, ValueError):
             pass
         finally:
             conn.close()
 
+    @staticmethod
+    def wanted(box, which, by_uid=True):
+        """The messages "3:7,9" or "1:*" names."""
+        out = []
+        for part in which.split(","):
+            lo, _, hi = part.partition(":")
+            hi = hi or lo
+            for at, m in enumerate(box):
+                n = m[0] if by_uid else at + 1
+                if int(lo) <= n and (hi == "*" or n <= int(hi)) and m not in out:
+                    out.append(m)
+        return out
+
     def imap(self, conn, lines):
         conn.sendall(b"* OK ready\r\n")
-        for raw in lines:
-            tag, _, rest = raw.decode("latin-1").strip().partition(" ")
-            cmd = rest.split(" ")[0].upper()
-            if cmd == "CAPABILITY":
-                conn.sendall(f"* CAPABILITY IMAP4rev1\r\n{tag} OK done\r\n".encode())
-            elif cmd == "LOGIN":
-                self.logins.append(rest)
-                conn.sendall(f"{tag} OK logged in\r\n".encode())
-            elif cmd in ("SELECT", "EXAMINE"):
-                conn.sendall(f"* 1 EXISTS\r\n* FLAGS (\\Seen)\r\n{tag} OK [READ-WRITE] done\r\n".encode())
-            elif cmd == "UID":
-                if "SEARCH" in rest:
-                    conn.sendall(f"* SEARCH 7\r\n{tag} OK done\r\n".encode())
-                elif "BODY[" in rest:
-                    text = "The body of the message.\r\n"
-                    conn.sendall(f"* 1 FETCH (UID 7 BODY[TEXT] {{{len(text)}}}\r\n{text})\r\n{tag} OK done\r\n".encode())
-                else:
-                    self.fetches.append(rest)
-                    conn.sendall(f'* 1 FETCH (UID 7 FLAGS () BODYSTRUCTURE ("text" "plain" NIL NIL NIL "7bit" 5 1) ENVELOPE ("Thu, 5 Nov 2026 01:00:00 +0900" "=?utf-8?B?7JWI64WV?= Hello from IMAP" (("Ann" NIL "ann" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<1@x>"))\r\n{tag} OK done\r\n'.encode())
-            elif cmd == "LOGOUT":
-                conn.sendall(f"* BYE\r\n{tag} OK bye\r\n".encode())
+        name = None
+        while True:
+            raw = lines.readline()
+            if not raw:
                 return
-            else:
-                conn.sendall(f"{tag} BAD no\r\n".encode())
+            literals = []
+            while (ask := re.search(rb"\{(\d+)\}\r\n$", raw)):
+                conn.sendall(b"+ go on\r\n")
+                literals.append(lines.read(int(ask[1])))
+                raw = raw[:ask.start()] + b"\x00" + lines.readline()
+            tag, _, rest = raw.decode("utf-8").strip().partition(" ")
+            cmd = rest.split(" ")[0].upper()
+            names = [a or b for a, b in re.findall(r'"((?:[^"\\]|\\.)*)"|(\S+)', rest)]
+            answer, how = [], "OK done"
+            with self.lock:
+                box = self.folders.get(name, [])
+                if cmd not in ("CAPABILITY", "LOGIN", "NOOP"):
+                    self.told.append(rest)
+                if cmd == "CAPABILITY":
+                    answer = ["* CAPABILITY IMAP4rev1 MOVE UIDPLUS SPECIAL-USE"]
+                elif cmd == "LOGIN":
+                    self.logins.append(rest)
+                elif cmd == "NOOP":
+                    pass
+                elif cmd == "LIST":
+                    answer = [f'* LIST ({self.USES.get(n, "")}) "/" "{n}"' for n in self.folders]
+                elif cmd in ("SELECT", "STATUS", "CREATE", "APPEND") and cmd != "CREATE" and names[1] not in self.folders:
+                    how = "NO [TRYCREATE] no such folder"
+                elif cmd == "SELECT":
+                    name = names[1]
+                    answer = [f"* {len(self.folders[name])} EXISTS", "* OK [UIDVALIDITY 5] valid"]
+                elif cmd == "STATUS":
+                    n = sum("\\Seen" not in m[1] for m in self.folders[names[1]])
+                    answer = [f'* STATUS "{names[1]}" (UNSEEN {n})']
+                elif cmd == "CREATE":
+                    self.folders.setdefault(names[1], [])
+                elif cmd == "APPEND":
+                    self.put(names[1], literals[0], {"\\Seen"} if "\\Seen" in rest else ())
+                elif cmd == "STORE" or cmd == "UID" and names[1] == "STORE":
+                    uid = cmd == "UID"
+                    flag = re.search(r"\((.*)\)", rest)[1]
+                    for m in self.wanted(box, names[2 if uid else 1], uid):
+                        (m[1].add if "+FLAGS" in rest else m[1].discard)(flag)
+                elif cmd == "EXPUNGE":
+                    box[:] = [m for m in box if "\\Deleted" not in m[1]]
+                elif cmd == "UID" and names[1] == "MOVE":
+                    if names[3] not in self.folders:
+                        how = "NO [TRYCREATE] no such folder"
+                    else:
+                        for m in self.wanted(box, names[2]):
+                            box.remove(m)
+                            self.put(names[3], m[2], m[1])
+                elif cmd == "UID" and names[1] == "SEARCH":
+                    found = [m for m in box if "\\Deleted" not in m[1]]
+                    if "TEXT" in rest:
+                        word = (literals[0].decode() if literals else names[-1]).lower()
+                        found = [m for m in found if word in self.words(m[2])]
+                    answer = ["* SEARCH" + "".join(f" {m[0]}" for m in found)]
+                elif cmd == "UID" and names[1] == "FETCH":
+                    out = b""
+                    for m in self.wanted(box, names[2]):
+                        out += f"* {box.index(m) + 1} FETCH (UID {m[0]} FLAGS ({' '.join(sorted(m[1]))})".encode()
+                        if "BODYSTRUCTURE" in rest:
+                            out += b' BODYSTRUCTURE (("TEXT" "PLAIN")' + (b'("IMAGE" "PNG" ("ATTACHMENT" NIL))' if b"attachment" in m[2] else b"") + b' "MIXED")'
+                        if "HEADER.FIELDS" in rest:
+                            head = m[2].split(b"\r\n\r\n")[0] + b"\r\n\r\n"
+                            out += b" BODY[HEADER.FIELDS (DATE FROM)] {%d}\r\n" % len(head) + head
+                        elif "BODY.PEEK[]" in rest:
+                            out += b" BODY[] {%d}\r\n" % len(m[2]) + m[2]
+                        out += b")\r\n"
+                    conn.sendall(out)
+                elif cmd == "LOGOUT":
+                    conn.sendall(f"* BYE\r\n{tag} OK bye\r\n".encode())
+                    return
+                else:
+                    how = "BAD no"
+            conn.sendall("".join(line + "\r\n" for line in answer + [f"{tag} {how}"]).encode())
+
+    @staticmethod
+    def words(raw):
+        message = email.message_from_bytes(raw, policy=email.policy.default)
+        body = message.get_body(("plain", "html"))
+        return f"{message['subject']} {message['from']} {body.get_content() if body else ''}".lower()
 
     def smtp(self, conn, lines):
         conn.sendall(b"220 ready\r\n")
@@ -3904,6 +3998,9 @@ class FakeMailServer:
             if cmd.startswith(("EHLO", "HELO")):
                 conn.sendall(b"250 ok\r\n")
             elif cmd == "DATA":
+                if self.refuse_sending:
+                    conn.sendall(b"554 not today\r\n")
+                    continue
                 conn.sendall(b"354 go\r\n")
                 body = b""
                 for part in lines:
@@ -3962,19 +4059,59 @@ def s_mail(work):
             store = seed(s, FakeMailServer.IMAP_PORT)
 
             # Fetching: it starts with a sync.
-            d = AppDriver(s, "mail")
+            server.put("INBOX", b"Date: Fri, 6 Nov 2026 01:00:00 +0900\r\nFrom: Bora <bora@example.com>\r\nTo: me@example.com\r\nCc: dana@example.com\r\n"
+                       b"Subject: A file\r\nMessage-ID: <2@x>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=q\r\n\r\n--q\r\n"
+                       b"Content-Type: text/html; charset=euc-kr\r\n\r\n<p>" + "토요일".encode("euc-kr") + b" <a href='https://example.org/x'>here</a></p>\r\n--q\r\n"
+                       b"Content-Type: text/plain\r\nContent-Disposition: attachment; filename=\"notes.txt\"\r\n\r\nfrom the mail\r\n--q--\r\n")
+            d = MouseDriver(s, "mail")
             wait_text(d, "안녕 Hello from IMAP", "a message from the server to be listed, its subject decoded")
-            wait_text(d, "1 messages", "the count")
+            wait_text(d, "2 messages", "the count")
+            wait_text(d, "Trash", "the server's folders")
             if not any("me" in login and "secret" in login for login in server.logins):
                 problems.append(f"the server saw no login: {server.logins}")
-            # Clicked, it opens.
-            mouse = Pointer()
-            mouse.click(700, 170)
-            mouse.close()
+
+            def box(name):
+                with server.lock:
+                    return {m[0]: set(m[1]) for m in server.folders[name]}
+
+            def wait_server(what, is_so):
+                try:
+                    wait_for(is_so, 10, what)
+                except Failed:
+                    problems.append(f"{what}: {dict((n, box(n)) for n in server.folders)} {server.told[-4:]} {status(d)[:200]}")
+
+            # Opened, it's read, here and there.
+            d.press("안녕 Hello from IMAP")
             wait_text(d, "The body of the message.", "a clicked message to open")
-            cached = os.path.join(store, "me", "INBOX", "7.eml")
-            if not os.path.exists(cached):
+            wait_server("the opened message to be marked read on the server", lambda: "\\Seen" in box("INBOX")[7])
+            d.press("Mark unread")
+            wait_server("it to be marked unread again", lambda: "\\Seen" not in box("INBOX")[7])
+            kept = glob.glob(os.path.join(store, "me", "kept", "INBOX-*", "7.eml"))
+            if not kept:
                 problems.append("the message wasn't kept on disk")
+
+            # A web page of a message, in an old Korean encoding, with a file.
+            d.press("A file")
+            wait_text(d, "토요일 here", "formatted mail to be shown as text")
+            d.press("Open")
+            wait_server("its file to be opened in an app", lambda: "[ui-dump]" in s.read_log("texteditor") or any("notes.txt" in line for line in s.read_log("compositor").splitlines()) or bool(glob.glob(os.path.join(store, "opened", "notes.txt"))))
+
+            # Away and back: to the Trash, and emptied after asking.
+            d.close()
+            d = MouseDriver(s, "mail")
+            wait_text(d, "A file", "the list")
+            d.press("A file")
+            wait_text(d, "토요일 here", "it to open from what was kept")
+            d.press("Delete")
+            wait_server("a deleted message to be in the Trash", lambda: list(box("INBOX")) == [7] and len(box("Deleted Messages")) == 1)
+            d.press("Trash")
+            wait_text(d, "Empty Trash", "the Trash")
+            d.press("Empty Trash")
+            wait_text(d, "gone for good", "the question before emptying")
+            if len(box("Deleted Messages")) != 1:
+                problems.append("the Trash was emptied before the answer")
+            d.ptr.click(*[(d.ox + x + 5, d.oy + y + 6) for x, y, t in d.screen() if t == "Empty Trash"][-1])
+            wait_server("the Trash to be emptied", lambda: not box("Deleted Messages"))
             d.close()
 
             # With the server gone: what it kept is there, and it says why it's stale.
@@ -3985,41 +4122,49 @@ def s_mail(work):
                 problems.append(f"a failed sync hid the kept messages: {status(d)[:300]}")
             d.close()
 
-            # Sending, with an attachment picked in the sandbox.
+            # Sending, with attachments picked in the sandbox. Refused, it's kept as a draft.
             server = FakeMailServer(cert)
+            server.refuse_sending = True
             with open(os.path.join(s.home, "att.bin"), "wb") as f:
                 f.write(b"attached bytes!")     # 15 bytes: base64 has no padding...
             with open(os.path.join(s.home, "att2.bin"), "wb") as f:
                 f.write(b"attached bytes")      # ...and 14 has "="
-            d = AppDriver(s, "mail", "--open", "mailto:bob@example.com")
+            d = MouseDriver(s, "mail", "--open", "mailto:bob@example.com?subject=Greetings&attach=/etc/passwd")
             wait_text(d, "Hello from IMAP", "the sync behind the compose form")
-            for _ in range(13):          # the buttons, folders and message, To, CC, to Subject
-                d.tab()
-            d.type("Greetings")
-            d.tab()                      # Attach…
             for index in (0, 1):
-                d.enter()
+                d.press("Attach…")
                 time.sleep(1.2 * TIME_SCALE)
                 for _ in range(index + 1):
                     d.tab()
                 d.enter()
                 d.enter()
                 time.sleep(1.2 * TIME_SCALE)
-            if "2 file(s)" not in d.texts():
+            if not ("att.bin  (15 bytes)" in d.texts() and "att2.bin  (14 bytes)" in d.texts()):
                 problems.append(f"attachments weren't taken: {status(d)[:300]}")
-            d.tab()                      # the message
+            d.press(lambda t: t.startswith("Write your message"))
             d.type("Hi Bob")
-            for _ in range(5):
-                d.tab(shift=True)        # back to Send
-            d.enter()
-            wait_text(d, "Sent!", "sending to report success")
+            wait_text(d, "Draft saved", "what's typed to be kept")
+            d.press("Send ➤")
+            wait_text(d, "Not sent", "a refused message to say so")
+            d.close()
+            server.refuse_sending = False
+            d = MouseDriver(s, "mail")
+            wait_text(d, "Hello from IMAP", "the sync")
+            d.press("Drafts")
+            wait_text(d, "Draft to bob@example.com", "the unsent message among the drafts")
+            d.press("Draft to bob@example.com")
+            wait_text(d, "att2.bin", "the draft to open with its files")
+            d.press("Send ➤")
+            wait_server("the message to be sent, with a copy in Sent", lambda: server.sent and len(box("Sent Messages")) == 1)
             mail = "".join(server.sent)
-            for want in ("To: bob@example.com", "Subject: Greetings", "Hi Bob",
+            for want in ("To: bob@example.com", "Subject: Greetings", "Message-ID: <", "Hi Bob",
                          'filename="att.bin"', "YXR0YWNoZWQgYnl0ZXMh", 'filename="att2.bin"', "YXR0YWNoZWQgYnl0ZXM="):
                 if want not in mail:
                     problems.append(f"the server didn't get {want!r}: {mail[:400]!r}")
-            if not [n for n in os.listdir(os.path.join(store, "me", "Sent")) if n.endswith(".eml")]:
-                problems.append("the sent message wasn't kept")
+            if "root:" in mail or "passwd" in mail:
+                problems.append("a link attached a file")
+            if glob.glob(os.path.join(store, "me", "drafts", "*")):
+                problems.append("the sent message is still a draft")
             d.close()
             server.close()
 
@@ -4053,17 +4198,14 @@ def s_mail(work):
 
             # Set up by hand: written down, for next time, privately.
             shutil.rmtree(store)
-            d = AppDriver(s, "mail")
-            for _ in range(7):           # Compose, the folders, Sync, + Add Account
-                d.tab()
-            d.enter()
-            time.sleep(0.8 * TIME_SCALE)
-            for value in ("Me", "typed@example.com", "imap.example.com", "993", "smtp.example.com", "587", "typed", "pw"):
-                d.tab()
+            d = MouseDriver(s, "mail")
+            d.press("+ Add Account")
+            time.sleep(0.8 * TIME_SCALE)          # "Your name" has the keyboard
+            for i, value in enumerate(("Me", "typed@example.com", "pw", "imap.example.com", "", "smtp.example.com", "", "typed")):
+                if i:
+                    d.tab()
                 d.type(value)
-            d.tab()                      # Cancel
-            d.tab()                      # Add Account
-            d.enter()
+            d.press("Add Account")
             time.sleep(1.0 * TIME_SCALE)
             accounts = os.path.join(store, "accounts")
             if not os.path.exists(accounts) or "typed@example.com" not in open(accounts).read():
