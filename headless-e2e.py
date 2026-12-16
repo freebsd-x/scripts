@@ -371,10 +371,22 @@ def session_pids(pattern, exact=False):
     mine = "XBUS_SOCKET=" + SOCK
     out = []
     for pid in r.stdout.split():
-        env = subprocess.run(["procstat", "-e", pid], capture_output=True, text=True).stdout
-        if mine in env.split():
+        env = subprocess.run(["procstat", "-e", pid], capture_output=True, text=True)
+        # (For about one process in 30 the kernel says ENOMEM for as long as it runs:
+        # then it's this run's if this script is what started it.)
+        if mine in env.stdout.split() or ("Cannot allocate memory" in env.stderr and started_by_us(pid)):
             out.append(pid)
     return out
+
+
+def started_by_us(pid):
+    rows = subprocess.run(["ps", "-ax", "-o", "pid=", "-o", "ppid="], capture_output=True, text=True).stdout.split("\n")
+    parent = dict(r.split() for r in rows if r.strip())
+    for _ in range(20):
+        if pid == str(os.getpid()):
+            return True
+        pid = parent.get(pid, "")
+    return False
 
 
 def kill_session(pattern, sig=signal.SIGTERM, exact=False):
@@ -1647,6 +1659,112 @@ def s_editor_tabs(work):
         ed.press("Don't Save")
         shows("int one;", "the tab left after closing the other")
         check("two한" not in ed.texts(), "the closed tab's text is still there")
+        ed.close()
+
+
+def s_app_settings(work):
+    """Apps remember their settings and where their windows were, over a restart of the
+    desktop too; each only its own; and Settings can reset them all."""
+    home = os.path.join(work, "app-settings", "home")
+    kept = os.path.join(home, ".config", "freebsd-x", "app-settings")
+    GET, SET, RESET = 1, 2, 3
+
+    def ctrl(d, code):
+        d.key(code, ctrl=True)
+        time.sleep(0.5 * TIME_SCALE)
+
+    def file_of(app):
+        try:
+            return dict(l.rstrip("\n").split("=", 1) for l in open(os.path.join(kept, app)))
+        except OSError:
+            return {}
+
+    def place(app):
+        return [int(v) for v in file_of(app).get("@window", "0 0 0 0 0").split()]
+
+    def super_q(d, bar=-12):
+        d.ptr.click(d.ox + 300, d.oy + bar)           # its title bar: in front
+        for state in (1, 0):
+            d.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 16, state, 8, 0)))
+        wait_for(lambda: d.p.poll() is not None, 8, f"{d.name} to close")
+        d.ptr.close()
+
+    def shows(d, part, what):
+        wait_for(lambda: any(part in t for t in d.texts()), 6, f"{what} ({part!r} in {d.texts()[:20]})")
+
+    ED = "com.freebsdx.texteditor"
+    with Session(work, "app-settings") as s:
+        s.shell()
+        ed = MouseDriver(s, "texteditor")
+        shows(ed, "100%", "the zoom to start at 100%")
+        first = (ed.ox, ed.oy)
+        for _ in range(3):
+            ctrl(ed, 13)                              # Ctrl+=
+        ed.press("Word wrap: on")
+        shows(ed, "Word wrap: off", "the wrap switch")
+        bigger = next(t for t in ed.texts() if "%" in t).split()[-1]
+        check(bigger != "100%", "Ctrl+= didn't zoom")
+        ed.move_by(-120)
+        wait_for(lambda: file_of(ED).get("word-wrap") == "0", 4, "the wrap switch saved")
+        other = MouseDriver(s, "texteditor")          # another, while the first is open
+        check((other.ox, other.oy) == first, f"a window of its own place moved: {first} {(other.ox, other.oy)}")
+        third = MouseDriver(s, "texteditor")
+        check((third.ox - other.ox, third.oy - other.oy) == (30, 30),
+              f"the second window in a place isn't beside the first: {(other.ox, other.oy)} {(third.ox, third.oy)}")
+        super_q(third)
+        super_q(other)
+        x, y, w, h, full = place(ED)
+        check((x, y) == first, f"the last one closed was at {first}, kept {(x, y)}")
+        super_q(ed)
+        check(place(ED)[:2] == [first[0] - 120, first[1]], f"moved by -120 from {first}, kept {place(ED)}")
+
+        # One that draws its own title bar comes back to its place too, each time.
+        was = None
+        for _ in range(3):
+            tm = MouseDriver(s, "terminal", env={"SHELL": "/bin/sh"})
+            now = (tm.ox, tm.oy)
+            super_q(tm, 34)
+            now += tuple(place("com.freebsdx.terminal"))
+            check(now[4] > 0, f"no place kept for Terminal: {os.listdir(kept)}")
+            check(was in (None, now), f"Terminal opened elsewhere: {was}, then {now}")
+            was = now
+
+        # A program that's no installed app has nothing, and can't reset anything.
+        r = call("com.freebsdx.AppSettings", GET, b"word-wrap".ljust(256, b"\0"))
+        check(r is None or struct.unpack_from("<I", r, 44 + 248)[0] == 0, "a stranger read an app's setting")
+        call("com.freebsdx.AppSettings", RESET)
+        check(file_of(ED).get("word-wrap") == "0", "a stranger reset the apps' settings")
+
+        cp = MouseDriver(s, "colorpicker")
+        cp.press("Copy Hex")
+        wait_for(lambda: file_of("com.freebsdx.colorpicker").get("recent", "").startswith("#"), 4, "the copied colour kept")
+        cp.ptr.close()                                # (open when the desktop stops)
+    check(place("com.freebsdx.colorpicker")[2] > 0, "no place kept for a window open at the end")
+
+    with Session(work, "app-settings") as s:          # the desktop again, the same user
+        s.shell()
+        ed = MouseDriver(s, "texteditor")
+        shows(ed, bigger, "the zoom remembered")
+        shows(ed, "Word wrap: off", "the wrap switch remembered")
+        shows(ed, "Line numbers: on", "the numbers as they were")
+        check([ed.ox, ed.oy] == [first[0] - 120, first[1]], f"reopened at {(ed.ox, ed.oy)}, not 120 left of {first}")
+        super_q(ed)
+
+        st = MouseDriver(s, "settings_app")
+        for _ in range(40):
+            if any(t == "Reset App Settings" and 60 < y < 600 for _, y, t in st.screen()):
+                break                                 # (room for the question under it)
+            st.ptr.wheel(st.ox + 600, st.oy + 400, 1)
+        st.press("Reset App Settings")
+        check(file_of(ED), "it was reset before the answer")
+        st.press("Reset Them")
+        wait_for(lambda: not os.listdir(kept), 5, "everything reset")
+        super_q(st)
+        check(not os.listdir(kept), f"a window open at the reset was kept: {os.listdir(kept)}")
+        ed = MouseDriver(s, "texteditor")
+        shows(ed, "100%", "the zoom after the reset")
+        shows(ed, "Word wrap: on", "the wrap switch after the reset")
+        check((ed.ox, ed.oy) == first, "the window isn't in the middle after the reset")
         ed.close()
 
 
@@ -3990,6 +4108,7 @@ SCENARIOS = {
     "app-tasks": s_app_tasks,
     "dnd-stays": s_dnd_stays,
     "editor-tabs": s_editor_tabs,
+    "app-settings": s_app_settings,
     "smoke-tools": s_smoke_tools,
 }
 
