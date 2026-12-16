@@ -1303,10 +1303,28 @@ def collapsed_count(text):
     return int(m.group(1)) if m else 0
 
 
+def no_margin(text):
+    m = re.search(r"\[layout-audit\] (\d+) text\(s\) without margin", text)
+    return int(m.group(1)) if m else None
+
+
 def s_layout_audit(work):
-    """No widget lays out absurdly large (the off-screen-content bug), and no
-    visible content is squeezed into a zero-size box (the 0 px Maps map)."""
+    """No widget lays out absurdly large (the off-screen-content bug), no
+    visible content is squeezed into a zero-size box (the 0 px Maps map), and
+    no text touches the window's side or its button's edge."""
     problems = []
+
+    def margins(name):
+        # (the audit's last line, so the app is done printing by then)
+        try:
+            wait_for(lambda: no_margin(s.read_log(name)) is not None, 8, f"{name}'s margins")
+        except Failed:
+            return
+        if no_margin(s.read_log(name)):
+            detail = [l.split("] ", 1)[1] for l in s.read_log(name).splitlines()
+                      if re.search(r"\] (spills|touches|runs) ", l)][:4]
+            problems.append(f"{name}: {no_margin(s.read_log(name))} without margin ({'; '.join(detail)})")
+
     with Session(work, "layout-audit") as s:
         s.start("xshell", [os.path.join(OUT, "xshell")], FBX_LAYOUT_AUDIT="1")
         wait_for(lambda: audit_count(s.read_log("xshell")) is not None, 20, "the shell's layout audit")
@@ -1317,12 +1335,15 @@ def s_layout_audit(work):
         if c > COLLAPSED_ALLOW.get("xshell", 0):
             detail = [l for l in s.read_log("xshell").splitlines() if "] collapsed " in l][:3]
             problems.append(f"shell: {c} collapsed ({'; '.join(detail)})")
+        margins("xshell")
         for name, path in built_apps():
             p = s.start(name, [path], FBX_LAYOUT_AUDIT="1")
             try:
                 wait_for(lambda: audit_count(s.read_log(name)) is not None, 8, f"{name}'s layout audit")
             except Failed:
                 pass   # an app that paints no frames (e.g. a GPU demo) has nothing to audit
+            else:
+                margins(name)
             try:
                 os.killpg(p.pid, signal.SIGTERM)
             except ProcessLookupError:
