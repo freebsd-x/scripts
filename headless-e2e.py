@@ -1518,6 +1518,45 @@ def s_title_bar(work):
         else: os.environ["SHELL"] = saved_shell
 
 
+def s_taskbar(work):
+    """A window has its button on the taskbar, with its title, from the time it opens; a
+    minimized one comes back, usable, when that's pressed."""
+    with Session(work, "taskbar") as s:
+        s.start("xshell", [os.path.join(OUT, "xshell")], FBX_UI_DUMP="1")
+        wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+        time.sleep(2.0 * TIME_SCALE)
+        shell = s.procs[-1]
+
+        def button():
+            """Where the taskbar says Calculator."""
+            before = s.read_log("xshell").count("[ui-dump] end")
+            os.kill(shell.pid, signal.SIGUSR1)
+            wait_for(lambda: s.read_log("xshell").count("[ui-dump] end") > before, 5, "the shell's screen")
+            block = s.read_log("xshell").rsplit("[ui-dump] begin", 1)[1].split("[ui-dump] end")[0]
+            at = re.findall(r"\[ui-dump\] (\d+),(\d+) Calculator$", block, re.M)
+            at = [(int(x), int(y)) for x, y in at if int(y) > 1000]
+            return at and at[0]
+
+        app = MouseDriver(s, "calculator")
+        green = (56, 128, 56)      # its = key
+        x, y = wait_for(button, 10, "the window's button on the taskbar")
+        wait_for(lambda: on_screen(s, green, "open") > 1000, 10, "the window on screen")
+        app.ptr.click(app.ox + 1200 - 115, app.oy - 14)
+        wait_for(lambda: on_screen(s, green, "minimized") == 0, 10, "the window to be minimized")
+        x, y = wait_for(button, 5, "the minimized window's button on the taskbar")
+        app.ptr.click(x + 5, y + 6)
+        wait_for(lambda: on_screen(s, green, "back") > 1000, 10, "the window to come back")
+        app.press("7")
+        wait_for(lambda: app.texts().count("7") > 1, 10, "the window to take a click again")
+        app.ptr.click(app.ox + 1200 - 23, app.oy - 14)
+        wait_for(lambda: not button(), 10, "the closed window's button to go")
+
+        app = MouseDriver(s, "calculator")
+        wait_for(button, 10, "a new window's button")
+        os.kill(app.p.pid, signal.SIGKILL)
+        wait_for(lambda: not button(), 10, "the button of an app that crashed to go")
+
+
 def s_shell_keyboard(work):
     """Super+Space search works from the keyboard over a focused app: typing
     goes into the search (not the app), Down + Enter opens a result, Esc
@@ -4455,6 +4494,7 @@ SCENARIOS = {
     "window-buttons": s_window_buttons,
     "taskbar-clicks": s_taskbar_clicks,
     "title-bar": s_title_bar,
+    "taskbar": s_taskbar,
     "persistence": s_persistence,
     "times-up": s_times_up,
     "shell-trust": s_shell_trust,
