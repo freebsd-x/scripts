@@ -2340,6 +2340,103 @@ def s_printing(work):
         os.environ["PATH"] = old_path
 
 
+def s_players(work):
+    """Music and Video Player read the folder each was given, and nothing else of it: songs by
+    album, one after the other, playlists and the place kept over a restart; subtitles, the
+    next video, full screen. Taken back in Settings, the folder is gone from a running app."""
+    home = os.path.join(work, "players", "home")
+    music, videos = os.path.join(home, "Music", "Tides"), os.path.join(home, "Videos")
+    for d in (music, videos, os.path.join(home, ".config", "freebsd-x")):
+        os.makedirs(d, exist_ok=True)
+
+    def make(args, out):
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *args, out], check=True, stdin=subprocess.DEVNULL)
+
+    for n, (title, secs) in enumerate((("First Tide", 4), ("Second Tide", 60), ("Third Tide", 60)), 1):
+        make(["-f", "lavfi", "-i", f"sine=f={200 * n}:d={secs}", "-metadata", f"title={title}", "-metadata", "artist=The Shore",
+              "-metadata", "album=Tides", "-metadata", f"track={n}"], os.path.join(music, f"{4 - n}.flac"))
+    for n in (1, 2, 10):
+        make(["-f", "lavfi", "-i", "color=c=0x2040A0:s=320x180:r=10:d=200", "-f", "lavfi", "-i", "sine=f=300:d=200", "-c:v", "libx264",
+              "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"], os.path.join(videos, f"Part {n}.mkv"))
+    smi = "<SAMI><BODY><SYNC Start=0><P Class=KRCC>\ubc14\ub2e4\uac00 \ubcf4\uc5ec\uc694<SYNC Start=190000><P Class=KRCC>&nbsp;</BODY></SAMI>"
+    with open(os.path.join(videos, "Part 1.smi"), "wb") as f:
+        f.write(smi.encode("cp949"))
+    kept = os.path.join(home, ".config", "freebsd-x", "media-folders")
+    with open(kept, "w") as f:
+        f.write(f"musicplayer\t{os.path.join(home, 'Music')}\nvideoplayer\t{videos}\n")
+
+    def shows(d, part, what, secs=8):
+        wait_for(lambda: any(part in t for t in d.texts()), secs, f"{what} ({part!r} in {d.texts()[:40]})")
+
+    with Session(work, "players") as s:
+        s.shell()
+        m = MouseDriver(s, "musicplayer")
+        shows(m, "3 songs", "the songs of the folder")
+        m.press("Albums")
+        shows(m, "The Shore", "the album's artist")
+        m.press("Tides")
+        shows(m, "1.  First Tide", "its songs, by their numbers")
+        m.press("1.  First Tide")
+        shows(m, "The Shore \u2014 Tides", "the song playing")
+        shows(m, "\u25b6  Second Tide", "the next one, by itself", 15)
+        m.key(106, ctrl=True)                                     # Ctrl+Right
+        shows(m, "\u25b6  Third Tide", "the one after")
+        m.press("Queue")
+        shows(m, "Clear the Queue", "the queue")
+        m.press("Playlists")
+        m.press("+ New Playlist")
+        time.sleep(0.5 * TIME_SCALE)
+        m.type("Mine")
+        m.enter()
+        shows(m, "Mine", "the playlist")
+        wait_for(lambda: "P Mine" in open(os.path.join(home, ".freebsdx-music", "playlists")).read(), 5, "the playlist saved")
+        time.sleep(11 * TIME_SCALE)                               # (where it is, is kept every ten seconds)
+        m.close()
+        left = open(os.path.join(home, ".freebsdx-music", "queue")).readline().split()
+        check(left[0] == "2" and int(left[1]) > 5000, f"the place it was at was kept: {left}")
+        m = MouseDriver(s, "musicplayer")
+        shows(m, "Third Tide", "the song it was at")
+        check(not any(t.startswith("0:00 /") for t in m.texts()), f"and how far into it: {m.texts()}")
+        check("\u25b6" in m.texts(), "it doesn't start by itself")
+
+        v = MouseDriver(s, "videoplayer")
+        shows(v, "Part 10.mkv", "the videos of the folder")
+        names = [t for t in v.texts() if t.startswith("Part")]
+        check(names == ["Part 1.mkv", "Part 2.mkv", "Part 10.mkv"], f"in their order: {names}")
+        v.press("Part 1.mkv")
+        shows(v, "\ubc14\ub2e4\uac00", "the old Korean subtitles")
+        for _ in range(4):
+            v.key(106)                                            # on by ten seconds
+            time.sleep(0.3 * TIME_SCALE)
+        wait_for(lambda: any(t.startswith("0:4") for t in v.texts()), 6, "forty seconds in")
+        v.press("Full Screen")
+        shows(v, "Leave", "the controls in full screen")
+        x = [x for x, _, t in v.screen() if t == "Leave"][0]
+        check(x > 1600, f"as wide as the screen: {x}")
+        wait_for(lambda: "Leave" not in v.texts(), 10, "the controls to go by themselves")
+        v.key(1)                                                  # Esc
+        shows(v, "Full Screen", "the window again")
+        v.key(49)                                                 # N
+        shows(v, "Part 2.mkv", "the next video")
+        v.key(48)                                                 # B
+        shows(v, "Going on from 0:4", "the first one where it was left")
+
+        st = MouseDriver(s, "settings_app")
+        st.press("System")
+        st.reveal("Take Back")
+        before = open(kept).read()
+        st.press("Take Back")
+        wait_for(lambda: open(kept).read() != before, 6, "a folder taken back")
+        gone = v if "videoplayer" not in open(kept).read() else m
+        shows(gone, "taken back in Settings", "the running app without its folder")
+        check(not any(t.startswith("Part 10") or t.startswith("Second") for t in gone.texts()), "and nothing of it shown")
+        for d in (st, v, m):
+            d.close()
+        for name in ("Music/Tides", "Videos"):
+            extra = [n for n in os.listdir(os.path.join(home, name)) if not re.fullmatch(r"([123]\.flac|Part \d+\.(mkv|smi))", n)]
+            check(not extra, f"nothing was written to {name}: {extra}")
+
+
 def s_own_data(work):
     """Notes, events and contacts: the files of earlier versions are read and left alone, long
     notes and repeating events are kept over a restart, and one of a series can be changed."""
@@ -5368,6 +5465,7 @@ SCENARIOS = {
     "editor-tabs": s_editor_tabs,
     "app-settings": s_app_settings,
     "own-data": s_own_data,
+    "players": s_players,
     "printing": s_printing,
     "smoke-tools": s_smoke_tools,
     "assistant-chat": s_assistant_chat,
