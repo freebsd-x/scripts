@@ -848,6 +848,83 @@ def s_root_asks(work):
         f.close()
 
 
+def s_drop_file(work):
+    """A click in Files opens the file; dragged onto Text Editor it opens there at once,
+    without the picker, and can be saved."""
+    with Session(work, "drop-file") as s:
+        note = os.path.join(s.home, "note.txt")
+        with open(note, "w") as f:
+            f.write("dropped words\n")
+        files = MouseDriver(s, "files")
+        files.press("note.txt")
+        wait_for(lambda: any(t.startswith("Opening with") or "No app can open" in t for t in files.texts()), 5,
+                 "a click to open the file")
+        files.move_by(-500)
+        ed = MouseDriver(s, "texteditor")
+        ed.move_by(500)
+        x, y = files.where("note.txt")
+        tx, ty = ed.ox + 250, ed.oy + 250
+        steps = 20
+        ed.ptr.drag(x, y, (tx - x) // steps * steps, (ty - y) // steps * steps, steps=steps)
+        wait_for(lambda: "dropped words" in ed.texts(), 5, "the dropped file in the editor")
+        check("FileChooser" not in s.read_log("compositor").split("[DnD] Drop")[-1], "the picker was asked for")
+        ed.ptr.click(ed.ox + 250, ed.oy + 250)
+        ed.type("x")
+        ed.key(31, ctrl=True)                           # Ctrl+S
+        wait_for(lambda: "x" in open(note).read(), 5, "the change saved to the file")
+        files.close()
+        ed.close()
+
+
+def s_camera(work):
+    """Camera with a stand-in: the preview moves, also while recording; a photo is saved
+    and shown small; switched off in Privacy, all of it ends."""
+    os.environ["FBX_TEST_CAMERA"] = "1"
+    try:
+        with Session(work, "camera") as s:
+            cam = MouseDriver(s, "camera")
+            def shot(name):
+                ppm = os.path.join(s.logs, name + ".ppm")
+                subprocess.run([os.path.join(OUT, "freebsdx-headless-capture"), ppm], env=s.env(), check=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+                return open(ppm, "rb").read()
+            def moves(what):
+                a = shot(what + "-1")
+                time.sleep(1.2)
+                b = shot(what + "-2")
+                check(len(a) == len(b) and sum(x != y for x, y in zip(a[::97], b[::97])) > 50, f"{what}: the picture stands still")
+            wait_for(lambda: not any("No " in t for t in cam.texts()), 10, "a camera")
+            time.sleep(2.0)
+            moves("preview")
+            cam.press("Capture")
+            photos = lambda: [f for f in os.listdir(os.path.join(s.home, "Pictures"))] if os.path.isdir(os.path.join(s.home, "Pictures")) else []
+            wait_for(lambda: any(t.endswith(".jpg") for t in cam.texts()), 25, "the photo")
+            check(len(photos()) == 1, f"photos: {photos()}")
+            time.sleep(1.5)
+            moves("after-photo")
+            cam.press("Record")
+            wait_for(lambda: "Stop" in cam.texts(), 10, "recording")
+            time.sleep(2.0)
+            moves("recording")
+            cam.press("Stop")
+            wait_for(lambda: any(t.endswith(".mp4") for t in cam.texts()), 15, "the recording")
+            videos = os.listdir(os.path.join(s.home, "Videos"))
+            check(len(videos) == 1, f"recordings: {videos}")
+            secs = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
+                                   os.path.join(s.home, "Videos", videos[0])], capture_output=True, text=True).stdout.strip()
+            check(secs and float(secs) > 1.5, f"the recording is {secs or 'unreadable'}")
+            running = lambda: subprocess.run(["pgrep", "-f", "testsrc=size=640x480"], capture_output=True, text=True).stdout.split()
+            wait_for(lambda: running(), 5, "the preview again")
+            c = connect()
+            c.send(xbus_msg("com.freebsdx.Privacy", 0x02, struct.pack("<I", 1) + b"\0" * 252))
+            wait_for(lambda: "The camera stopped" in cam.texts(), 5, "Privacy to end it")
+            check(not running(), "ffmpeg still has the camera")
+            c.close()
+            cam.close()
+    finally:
+        del os.environ["FBX_TEST_CAMERA"]
+
+
 def s_auto_sleep(work):
     """Settings > Sleep After: so long without input and the computer sleeps, once,
     not again and again until there is some. (Headless: it only says so.)"""
@@ -1289,6 +1366,44 @@ class AppDriver:
         except ProcessLookupError:
             pass
         self.p.wait()
+
+
+class MouseDriver(AppDriver):
+    """An AppDriver that is used with the mouse: `press` what it shows by its text."""
+
+    def __init__(self, session, name, *args, env=None, at=(960, 540)):
+        super().__init__(session, name, *args, env=env)
+        self.ptr = Pointer()
+        self.locate(at)
+
+    def locate(self, at):
+        """Where the window is, from where it says a pointer at `at` (over it) is."""
+        self.ptr.to(*at)
+        time.sleep(0.5 * TIME_SCALE)
+        self.screen()
+        m = re.findall(r"\[ui-dump\] pointer (\d+),(\d+)", self.s.read_log(self.name))
+        self.ox, self.oy = at[0] - int(m[-1][0]), at[1] - int(m[-1][1])
+
+    def where(self, what):
+        """The screen position of the first text that is `what` (or for which it's true)."""
+        is_it = what if callable(what) else (lambda t: t == what)
+        hits = [(x, y) for x, y, t in self.screen() if is_it(t)]
+        if not hits:
+            raise Failed(f"{self.name}: {what} isn't in view: {self.texts()[:30]}")
+        return self.ox + hits[0][0] + 5, self.oy + hits[0][1] + 6
+
+    def press(self, what):
+        self.ptr.click(*self.where(what))
+
+    def move_by(self, dx):
+        """Drag the window sideways by its title bar."""
+        x, y = self.ox + 200, self.oy - 12
+        self.ptr.drag(x, y, dx, 0)
+        self.locate((960 + dx, 540))
+
+    def close(self):
+        self.ptr.close()
+        super().close()
 
 
 def s_app_tasks(work):
@@ -3584,6 +3699,8 @@ SCENARIOS = {
     "hanja": s_hanja,
     "power": s_power,
     "tasks": s_tasks,
+    "drop-file": s_drop_file,
+    "camera": s_camera,
     "root-asks": s_root_asks,
     "auto-sleep": s_auto_sleep,
     "consent": s_consent,
