@@ -10,6 +10,10 @@ from fbxtest.target import CAPTURE, HEADLESS, UNLOCK, _plain_connect, check, e2e
 @test
 def desktop_appears(t):
     """The desktop starts and its screen isn't blank."""
+    t0 = time.time()     # (2 s after the shell's window; a slow machine draws it later)
+    while t.d.capture().colours() <= 20 and time.time() - t0 < 10:
+        time.sleep(0.1)
+    t.fact(f"first picture at most {t.d.started + 2 + time.time() - t0:.1f} s after the start")
     pic = t.shot()
     info = t.d.info()
     t.fact(f"up in {t.d.started:.2f} s, {pic.w}x{pic.h}")

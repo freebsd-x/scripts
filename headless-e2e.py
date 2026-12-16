@@ -2253,6 +2253,9 @@ h1{margin:20px 0;color:rgb(10,10,10)}img{display:block;margin-top:10px}</style>
 <div id=r></div><img src=dot.png><div id=linked></div><h1>Heading</h1><div id=b></div>""")
         p = s.start("xwebview", [os.path.join(OUT, "xwebview"), os.path.join(pagedir, "page.html")])
         wait_for(lambda: on_screen(s, (220, 40, 40), "red") > 1000, 20, "the page's first box on screen")
+        # (The page is shown before its picture is here, longer before on a busy machine.
+        # Every fourth pixel's counted: 1024 of the picture's 4096.)
+        wait_for(lambda: on_screen(s, (40, 200, 40), "green") >= 1000, 20, "the page's picture on screen")
         size = [0]
         def settled():
             now = on_screen(s, (220, 40, 40), "red")
