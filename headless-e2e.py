@@ -897,6 +897,220 @@ def s_drop_file(work):
         ed.close()
 
 
+def s_archive(work):
+    """Archive: a zip's folders are looked through, one file taken out, a taken name asked
+    about, a wrong and the right password, a new archive; Files packs and unpacks."""
+    home = os.path.join(work, "archive", "home")
+    os.makedirs(os.path.join(home, "trip", "photos"), exist_ok=True)
+    for name, text in (("trip/plan.txt", "leave at nine"), ("trip/photos/one.txt", "a picture"), ("trip/photos/two.txt", "another")):
+        with open(os.path.join(home, name), "w") as f:
+            f.write(text)
+    import zipfile
+    with zipfile.ZipFile(os.path.join(home, "Trip.zip"), "w") as z:
+        for name in ("plan.txt", "photos/one.txt", "photos/two.txt"):
+            z.write(os.path.join(home, "trip", name), name)
+    locked = os.path.join(home, "locked.zip")
+    subprocess.run(["bsdtar", "--format=zip", "--options", "zip:encryption=zipcrypt", "--passphrase", "apple", "-cf", locked, "plan.txt"],
+                   cwd=os.path.join(home, "trip"), check=True, stdin=subprocess.DEVNULL)
+
+    def read(*path):
+        try:
+            return open(os.path.join(home, *path)).read()
+        except OSError:
+            return None
+
+    def shows(d, part, what, secs=8):
+        wait_for(lambda: any(part in t for t in d.texts()), secs, f"{what} ({part!r} in {d.texts()[:40]})")
+
+    with Session(work, "archive") as s:
+        s.shell()
+        a = MouseDriver(s, "archive", "--open", os.path.join(home, "Trip.zip"))
+        shows(a, "photos", "the folder inside")
+        check(not any("one.txt" in t for t in a.texts()), "what's in a folder shows beside it")
+        x, y = a.where("photos")
+        a.ptr.click(x, y)
+        a.enter()
+        shows(a, "two.txt", "what's in the folder")
+        a.press("two.txt")
+        shows(a, "1 selected", "the choice")
+        a.press("Extract Here")
+        wait_for(lambda: any(n == "two.txt" for _, _, f in os.walk(home) for n in f if "trip" not in _), 8, "the file taken out")
+        check(not any(n == "one.txt" for d, _, f in os.walk(home) if "trip" not in d for n in f), "more than what was picked was taken out")
+        a.close()
+
+        before = read("trip", "plan.txt")
+        a = MouseDriver(s, "archive", "--open", locked)
+        shows(a, "plan.txt", "a locked archive's list")
+        a.press("Extract Here")
+        shows(a, "It needs a password", "the question")
+        a.type("pear")
+        a.enter()
+        shows(a, "That isn't its password", "the wrong password refused")
+        a.type("apple")
+        a.enter()
+        wait_for(lambda: read("locked", "plan.txt") == "leave at nine" or read("plan.txt") == "leave at nine", 8, "the file taken out with its password")
+        a.close()
+        check(read("trip", "plan.txt") == before, "a file elsewhere was changed")
+
+        a = AppDriver(s, "archive", "--open", os.path.join(home, "trip", "plan.txt"))
+        shows(a, "isn't an archive", "what a text file is")
+        a.close()
+
+        f = MouseDriver(s, "files")
+        shows(f, "trip", "the home folder")
+        x, y = f.where("trip")
+        f.ptr.to(x, y)
+        time.sleep(0.2)
+        for down in (1, 0):
+            f.ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, INPUT_MOUSE_BUTTON, 273, down, 0, 0)))
+            time.sleep(0.1)
+        shows(f, "Compress", "the menu")
+        f.press("Compress")
+        wait_for(lambda: os.path.exists(os.path.join(home, "trip.zip")), 10, "the new zip")
+        shows(f, "trip.zip", "the new zip in the list")
+        f.close()
+        with zipfile.ZipFile(os.path.join(home, "trip.zip")) as z:
+            check(z.testzip() is None and "trip/photos/one.txt" in z.namelist(), f"the new zip holds {z.namelist()}")
+        check(not [n for d, ds, fs in os.walk(home) for n in ds + fs if n.startswith(".fbx-")], "something half done was left behind")
+
+
+def s_weather(work):
+    """Weather shows the last report of a place it can't ask about now, hours, days and either
+    unit. (From a made-up report on the disk: nothing is asked of the weather service.)"""
+    home = os.path.join(work, "weather", "home")
+    kept, settings = os.path.join(home, ".freebsdx", "weather"), os.path.join(home, ".config", "freebsd-x", "app-settings")
+    for d in (kept, settings):
+        os.makedirs(d, exist_ok=True)
+    maker = os.path.join(ROOT, "apps", "Weather.xapp", "tests", "make_report.py")
+    now = int(time.time())
+    for place, hours in (("Testville", 9), ("Faraway", -5)):
+        h = 1469598103934665603
+        for b in place.encode():
+            h = ((h ^ b) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+        report = subprocess.run([sys.executable, "-I", maker, str(now), str(hours), place], capture_output=True, text=True).stdout
+        with open(os.path.join(kept, f"{h:016x}"), "w") as f:
+            f.write(f"{now} {place}\n{report}")
+    with open(os.path.join(settings, "weather"), "w") as f:
+        f.write("places=Testville|Faraway\n")
+
+    with Session(work, "weather") as s:
+        w = MouseDriver(s, "weather")
+
+        def shows(part, what):
+            wait_for(lambda: any(part in t for t in w.texts()), 8, f"{what} ({part!r} in {w.texts()[:60]})")
+
+        shows("Testville", "the first place")
+        shows("Faraway", "the second place")
+        w.press("Testville")
+        shows("Feels like", "its weather")
+        for part, what in (("Next hours", "the hours"), ("Sunrise", "the sun"), ("Rain", "the rain"), ("Today", "the days")):
+            shows(part, what)
+        shows("3°", "degrees Celsius")
+        w.press("In °C")
+        shows("In °F", "the other unit")
+        shows("37°", "degrees Fahrenheit")
+        w.press("Faraway")
+        w.press("Remove")
+        wait_for(lambda: "Faraway" not in w.texts(), 5, "the place gone")
+        wait_for(lambda: "places=Testville" in open(os.path.join(settings, "weather")).read().splitlines(), 5, "that saved")
+        w.close()
+
+
+def s_clock(work):
+    """Clock: a timer rings over the desktop with the app closed and is stopped there; an alarm
+    is made, kept and missed while the desktop was off; one rings on the lock screen."""
+    home = os.path.join(work, "clock", "home")
+    os.makedirs(os.path.join(home, ".freebsdx"), exist_ok=True)
+    data = os.path.join(home, ".freebsdx", "clock")
+
+    def saved():
+        try:
+            return open(data).read()
+        except OSError:
+            return ""
+
+    def shows(d, part, what, secs=8):
+        wait_for(lambda: any(part in t for t in d.texts()), secs, f"{what} ({part!r} in {d.texts()[:40]})")
+
+    with Session(work, "clock") as s:
+        desk = MouseDriver(s, "xshell")
+        c = MouseDriver(s, "clock")
+        c.press("Add a city")
+        c.type("lond")
+        c.press("London, United Kingdom")
+        shows(c, "United Kingdom  ·", "London's time")
+        c.press("Alarms")
+        c.press("New Alarm")
+        shows(c, "Once", "the new alarm")
+        c.press("Save")
+        shows(c, "Once  ·  in ", "the alarm, and how long it is until then")
+        c.press("Stopwatch")
+        c.press("Start")
+        time.sleep(1)
+        c.press("Lap")
+        shows(c, "Lap 1", "the lap")
+        c.press("Timers")
+        c.press("Minutes, or 1:30")
+        c.type("0:06")
+        c.press("What for (if you like)")
+        c.type("Tea")
+        c.enter()
+        shows(c, "Tea", "the timer")
+        c.close()
+        wait_for(lambda: s.read_log("compositor").count("rings") == 1, 15, "the timer to ring with the app closed")
+        shows(desk, "Tea", "what rings, over the desktop")
+        shows(desk, "Snooze", "its buttons")
+        hits = [(y, x) for x, y, t in desk.screen() if t == "Stop"]
+        check(hits, f"no Stop button: {desk.texts()[:40]}")
+        desk.ptr.click(desk.ox + hits[0][1] + 5, desk.oy + hits[0][0] + 6)
+        wait_for(lambda: not any(t == "Stop" for t in desk.texts()), 5, "it to stop")
+
+        # Another app can't make, read or end one.
+        check(call("com.freebsdx.Clock", 1) is None, "the alarms were told to another program")
+        desk.close()
+
+    # Kept over a restart; one that was to ring while the desktop was off is said to be missed.
+    now = int(time.time())
+    lines = saved().splitlines()
+    check(len(lines) == 3, f"an alarm and a timer should be saved: {lines}")
+    with open(data, "a") as f:
+        f.write(f"90 0 1 0 1 1 1 0 {now - 3600} Gone by\n")
+    with Session(work, "clock") as s:
+        s.shell()
+        wait_for(lambda: "alarm 90 was missed" in s.read_log("compositor"), 8, "the missed alarm")
+        c = MouseDriver(s, "clock")
+        shows(c, "United Kingdom  ·", "the city after a restart")
+        c.close()
+
+    # On the lock screen.
+    with open(data, "w") as f:
+        f.write(f"clock 1\n7 0 1 0 1 1 1 0 {int(time.time()) + 22} Wake up\n")
+    os.environ["FBX_UI_DUMP"] = "1"                        # (the desktop starts the lock screen)
+    try:
+        with Session(work, "clock", strict=True, config="screenlock.enabled=1\nscreenlock.timeout=6\n") as s:
+            log = lambda: s.read_log("compositor")
+            wait_for(lambda: "Lock screen registered" in log(), 20, "the lock screen")
+            wait_for(lambda: "alarm 7 rings" in log(), 25, "the alarm, locked")
+            time.sleep(1.5 * TIME_SCALE)
+
+            def locked_texts():
+                n = log().count("[ui-dump] end")
+                kill_session(re.escape(os.path.basename(OUT)) + "/lockscreen|^lockscreen", signal.SIGUSR1)
+                wait_for(lambda: log().count("[ui-dump] end") > n, 5, "what the lock screen shows")
+                block = log().rsplit("[ui-dump] begin", 1)[1].split("[ui-dump] end")[0]
+                return {m.group(3): (int(m.group(1)), int(m.group(2))) for m in re.finditer(r"\[ui-dump\] (-?\d+),(-?\d+) (.*)", block)}
+
+            t = locked_texts()
+            check("Wake up" in t and "Stop" in t, f"the lock screen doesn't say what rings: {list(t)[:20]}")
+            p = Pointer()
+            p.click(t["Stop"][0] + 5, t["Stop"][1] + 6)
+            wait_for(lambda: "Stop" not in locked_texts(), 5, "it to stop")
+            check("Screen unlocked" not in log(), "stopping the alarm unlocked the screen")
+            p.close()
+    finally:
+        del os.environ["FBX_UI_DUMP"]
+
+
 def s_files_manage(work):
     """Files: new folder, rename, pick several, copy, cut, paste, a taken name, the Trash
     and back, a copy stopped halfway, a folder of thousands, names and paths of any
@@ -2893,6 +3107,7 @@ def s_app_tasks(work):
         term.close()
 
         weather = AppDriver(s, "weather")
+        weather.tab()
         weather.type("Seoul")
         t = weather.texts()
         if "Seoul" not in t:
@@ -4480,15 +4695,10 @@ def s_app_paths(work):
         refused("Files.List", "com.freebsdx.Files", 0x01, b"")
         refused("Files.ListTrash", "com.freebsdx.Files", 0x02, b"")
         refused("Files.Start", "com.freebsdx.Files", 0x06, struct.pack("<I", 5))
-        # Archives
-        out = os.path.join(home, "stolen.tar")
-        refused("Archive.Create", "com.freebsdx.Archive", 0x03, Q(out, 128) + Q(ssh, 128),
-                lambda: os.path.exists(out))
-        dest = os.path.join(home, "dest")
-        os.makedirs(dest, exist_ok=True)
-        refused("Archive.Extract", "com.freebsdx.Archive", 0x02, Q(tar, 128) + Q(dest, 128),
-                lambda: os.listdir(dest))
-        refused("Archive.List", "com.freebsdx.Archive", 0x01, b"\0" * 8 + Q(tar, 248))
+        # Archives: Files packs, unpacks and lists them now.
+        refused("Files.ArchiveList", "com.freebsdx.Files", 0x0b, b"")
+        refused("Files.Start to pack", "com.freebsdx.Files", 0x06, struct.pack("<I", 7))
+        refused("Files.Start to unpack", "com.freebsdx.Files", 0x06, struct.pack("<I", 8))
         # The screen, and overwriting a file with it
         before = open(victim, "rb").read()
         refused("Screenshot.Capture over a file", "com.freebsdx.Screenshot", 0x01,
@@ -4541,7 +4751,7 @@ def s_app_paths(work):
         arch.close()
         # (only that app may ask, so this is where a failed list's reply is checked)
         arch = AppDriver(s, "archive", "--open", "/nonexistent.zip")
-        wait_for(lambda: any("Cannot open archive" in x for x in arch.texts()), 10, "Archive to report a missing file")
+        wait_for(lambda: any("can't be opened" in x for x in arch.texts()), 10, "Archive to report a missing file")
         arch.close()
         people = AppDriver(s, "contacts", "--open", vcf)
         wait_for(lambda: any("Planted" in x for x in people.texts()), 10, "Contacts to import its file")
@@ -5580,6 +5790,9 @@ SCENARIOS = {
     "own-data": s_own_data,
     "players": s_players,
     "viewers": s_viewers,
+    "archive": s_archive,
+    "weather": s_weather,
+    "clock": s_clock,
     "printing": s_printing,
     "smoke-tools": s_smoke_tools,
     "assistant-chat": s_assistant_chat,
