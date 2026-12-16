@@ -2437,6 +2437,115 @@ def s_players(work):
             check(not extra, f"nothing was written to {name}: {extra}")
 
 
+def s_viewers(work):
+    """Image Viewer reads the folder it was given, and only reads it: a turned and cropped
+    picture is saved as a copy, and one opened as a file is replaced only after a yes. PDF
+    Viewer shows text in fonts the file doesn't have, finds it, and opens where it was left."""
+    home = os.path.join(work, "viewers", "home")
+    pictures = os.path.join(home, "Pictures")
+    for d in (pictures, os.path.join(home, ".config", "freebsd-x")):
+        os.makedirs(d, exist_ok=True)
+    for n, colour in ((1, RED), (2, GREEN), (10, (40, 60, 200))):
+        write_png(os.path.join(pictures, f"Beach {n}.png"), 160, 80, colour)
+    own = os.path.join(home, "own.png")
+    write_png(own, 160, 80, GREEN)
+    with open(os.path.join(home, ".config", "freebsd-x", "media-folders"), "w") as f:
+        f.write(f"imageviewer\t{pictures}\n")
+
+    objects = ["<</Type/Catalog/Pages 2 0 R/Outlines 4 0 R>>", "<</Type/Pages/Count 4/Kids[6 0 R 8 0 R 10 0 R 12 0 R]>>",
+               "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>", "<</Type/Outlines/First 5 0 R/Last 5 0 R/Count 1>>",
+               "<</Title(The last part)/Parent 4 0 R/Dest[12 0 R/Fit]>>"]
+    for n in range(1, 5):
+        text = f"BT /F1 60 Tf 40 600 Td (Garden gate {n}) Tj ET"
+        objects += [f"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents {5 + 2 * n} 0 R/Resources<</Font<</F1 3 0 R>>>>>>",
+                    f"<</Length {len(text)}>>stream\n{text}\nendstream"]
+    out, at = "%PDF-1.5\n", []
+    for n, o in enumerate(objects, 1):
+        at.append(len(out))
+        out += f"{n} 0 obj\n{o}\nendobj\n"
+    end = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n" + "".join(f"{a:010d} 00000 n \n" for a in at)
+    out += f"trailer<</Size {len(objects) + 1}/Root 1 0 R>>\nstartxref\n{end}\n%%EOF\n"
+    pdf = os.path.join(home, "garden.pdf")
+    with open(pdf, "w") as f:
+        f.write(out)
+
+    def size(path):
+        return subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", path],
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout.strip()
+
+    with Session(work, "viewers") as s:
+        desk = MouseDriver(s, "xshell")
+
+        def shows(d, part, what, secs=8):
+            wait_for(lambda: any(part in t for t in d.texts()), secs, f"{what} ({part!r} in {d.texts()[:40]})")
+
+        def titled(name):
+            wait_for(lambda: (re.findall(r"(?:Image|PDF) Viewer — ([^\n\"']+?\.(?:png|pdf))", s.read_log("compositor")) or [""])[-1] == name, 10, f"{name} in the title")
+
+        before = {n: open(os.path.join(pictures, n), "rb").read() for n in os.listdir(pictures)}
+        v = MouseDriver(s, "imageviewer")
+        titled("Beach 1.png")
+        check(on_screen(s, RED, "first") > 5000, "the folder's first picture isn't on screen")
+        v.key(106)                                                # Right
+        titled("Beach 2.png")
+        v.key(106)
+        titled("Beach 10.png")                                    # (as people count)
+        v.key(105)
+        titled("Beach 2.png")
+        v.press("Edit")
+        shows(v, "Save a Copy", "what can be done")
+        v.press("⟳")
+        time.sleep(0.5 * TIME_SCALE)
+        v.press("Crop…")
+        v.press("1:1")
+        v.key(28)                                                 # Enter
+        shows(v, "Brightness", "the crop done")
+        v.key(31, ctrl=True)                                      # Ctrl+S: a file of the folder can't be written
+        shows(desk, "Beach 2 edited.png", "the name to suggest")
+        hits = [(y, x) for x, y, t in desk.screen() if t == "Save"]
+        check(hits, f"no Save button: {desk.texts()[:40]}")
+        desk.ptr.click(desk.ox + max(hits)[1] + 5, desk.oy + max(hits)[0] + 6)
+        copy = os.path.join(pictures, "Beach 2 edited.png")
+        wait_for(lambda: size(copy) == "80x80", 10, "the copy, turned and cropped")
+        check({n: open(os.path.join(pictures, n), "rb").read() for n in before} == before, "a picture of the folder was changed")
+        v.close()
+
+        v = MouseDriver(s, "imageviewer", "--open", own)
+        titled("own.png")
+        was = open(own, "rb").read()
+        v.key(19)                                                 # R
+        time.sleep(0.5 * TIME_SCALE)
+        v.key(31, ctrl=True)
+        shows(v, "Replace own.png?", "the question")
+        v.press("Cancel")
+        time.sleep(0.7 * TIME_SCALE)
+        check(open(own, "rb").read() == was, "replaced without a yes")
+        v.key(31, ctrl=True)
+        shows(v, "Replace own.png?", "the question again")
+        v.press("Replace")
+        wait_for(lambda: size(own) == "80x160", 10, "the picture turned")
+        v.close()
+
+        p = MouseDriver(s, "pdfviewer", "--open", pdf)
+        titled("garden.pdf")
+        shows(p, "1 / 4", "its pages")
+        check(on_screen(s, (0, 0, 0), "letters") > 300, "no letters on the page: the fonts aren't found")
+        p.key(33, ctrl=True)                                      # Ctrl+F
+        time.sleep(0.3 * TIME_SCALE)
+        p.type("gate 3")
+        p.enter()
+        shows(p, "1 / 1", "what was found")
+        shows(p, "3 / 4", "its page")
+        p.key(1)
+        time.sleep(0.8 * TIME_SCALE)
+        p.close()
+        p = MouseDriver(s, "pdfviewer", "--open", pdf)
+        shows(p, "from page 3", "where it was left")
+        p.close()
+        desk.close()
+
+
 def s_own_data(work):
     """Notes, events and contacts: the files of earlier versions are read and left alone, long
     notes and repeating events are kept over a restart, and one of a series can be changed."""
@@ -3795,6 +3904,9 @@ def s_media(work):
             w.setframerate(8000)
             w.writeframes(b"\0\0" * 8000 * 60)
 
+        def titled():
+            return (re.findall(r"(?:Image|PDF) Viewer — ([^\n\"']+?\.(?:png|jpg|pdf))", s.read_log("compositor")) or [""])[-1]
+
         # Image Viewer, started on a JPEG: the picture, then its folder through
         # what it was allowed to keep.
         d = AppDriver(s, "imageviewer", "--open", fixture("a_red.jpg"))
@@ -3802,10 +3914,11 @@ def s_media(work):
             problems.append("viewer: a red JPEG isn't red on screen")
         if on_screen(s, (RED[2], RED[1], RED[0]), "jpeg") > 500:
             problems.append("viewer: red and blue are swapped")
-        d.tab(); d.tab(); d.tab()   # Open…, ←, →
+        for _ in range(5):          # Open…, See the Folder…, Print, ◀, ▶
+            d.tab()
         d.enter()
         time.sleep(1.0 * TIME_SCALE)
-        if "b_green.png" not in d.texts() or on_screen(s, GREEN, "next") < 5000:
+        if titled() != "b_green.png" or on_screen(s, GREEN, "next") < 5000:
             problems.append(f"viewer: next file in the folder doesn't show: {d.texts()[:6]}")
         d.enter()
         time.sleep(1.0 * TIME_SCALE)
@@ -3839,10 +3952,10 @@ def s_media(work):
         # Started empty: only the picker can give it anything.
         d = AppDriver(s, "imageviewer")
         pick(d, 1)
-        if "b_green.png" not in d.texts() or on_screen(s, GREEN, "picked") < 5000:
+        if titled() != "b_green.png" or on_screen(s, GREEN, "picked") < 5000:
             problems.append(f"viewer: a picked PNG doesn't show: {d.texts()[:6]}")
         pick(d, 0, again=True)
-        if "a_red.jpg" not in d.texts() or on_screen(s, RED, "picked2") < 5000:
+        if titled() != "a_red.jpg" or on_screen(s, RED, "picked2") < 5000:
             problems.append(f"viewer: a picked JPEG doesn't show: {d.texts()[:6]}")
         d.close()
 
@@ -3871,13 +3984,13 @@ def s_media(work):
         # PDF: opened in the sandbox. A blank page, drawn white, in a window of grey.
         d = AppDriver(s, "pdfviewer")
         pick(d, 4)
-        if "doc.pdf" not in d.texts() or "1 / 1" not in d.texts():
+        if titled() != "doc.pdf" or "1 / 1" not in d.texts():
             problems.append(f"pdf: a picked file doesn't open: {d.texts()[:6]}")
         if on_screen(s, (255, 255, 255), "pdf") < 3000:
             problems.append("pdf: no page on screen")
         pick(d, 2, again=True)
-        if "doc.pdf" in d.texts() or not any("isn't a readable PDF" in t for t in d.texts()):
-            problems.append(f"pdf: a bad file gives no message: {d.texts()[:6]}")
+        if not any("isn't a readable PDF" in t for t in d.texts()) or "1 / 1" not in d.texts():
+            problems.append(f"pdf: a bad file gives no message, or takes the good one away: {d.texts()[:6]}")
         d.close()
 
     check(not problems, "; ".join(problems))
@@ -5466,6 +5579,7 @@ SCENARIOS = {
     "app-settings": s_app_settings,
     "own-data": s_own_data,
     "players": s_players,
+    "viewers": s_viewers,
     "printing": s_printing,
     "smoke-tools": s_smoke_tools,
     "assistant-chat": s_assistant_chat,
