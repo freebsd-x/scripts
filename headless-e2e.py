@@ -33,6 +33,7 @@ import re
 import shutil
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -2076,7 +2077,7 @@ def started(pid):
 
 def s_shell_keyboard(work):
     """Super+Space search works from the keyboard over a focused app: typing
-    goes into the search (not the app), Down + Enter opens a result, Esc
+    goes into the search (not the app), the arrows and Enter open a result, Esc
     closes it."""
     def procs(name):
         return len(session_pids(name, exact=True))
@@ -2104,7 +2105,8 @@ def s_shell_keyboard(work):
         for code, ch in ((46, "c"), (30, "a"), (38, "l"), (46, "c")):
             key(c, code, ch)
         pause(1.5)
-        key(c, 108)                                 # Down → the first result
+        key(c, 108)                                 # Down, and back up to the best match
+        key(c, 103)
         key(c, 28)                                  # Enter → open it
         wait_for(lambda: procs("calculator") == 2, 10, "the search result to open")
         check("calc" not in s.read_log("calculator"), "the typing went to the app")
@@ -2844,6 +2846,161 @@ def s_viewers(work):
         shows(p, "from page 3", "where it was left")
         p.close()
         desk.close()
+
+
+def s_notices(work):
+    """Notifications: a card in the corner that goes by itself, and the list that keeps them,
+    over a restart too; clicking one opens what it's about, and muting is remembered. Other
+    programs neither see them nor touch them."""
+    N = "com.freebsdx.Notification"
+    POST, DISMISS, MUTE, GET_MUTED, SET_OPENS, LIST, CLEAR, SNOOZE = 1, 2, 3, 5, 7, 8, 9, 10
+
+    def post(app, title, message, ms=0):
+        r = call(N, POST, struct.pack("<II48s156s44s", 0, ms, title.encode(), message.encode(), app.encode()))
+        check(r is not None, "Post wasn't answered")
+        return first_word(r)
+
+    def first_word(reply):
+        return struct.unpack_from("<I", struct.unpack(XBUS_FMT, reply[:struct.calcsize(XBUS_FMT)])[4])[0]
+
+    home = os.path.join(work, "notices", "home")
+    os.makedirs(home, exist_ok=True)
+    today = time.localtime()
+    with open(os.path.join(home, ".freebsdx-calendar"), "w") as f:
+        f.write(f"# FreeBSD-X Calendar\n5|{today.tm_year}|{today.tm_mon}|{today.tm_mday}|23|58|0|0|0|0|Night walk|bring a lamp|Park\n")
+    kept = os.path.join(home, ".freebsdx", "notifications")
+    saved = lambda: open(kept).read() if os.path.exists(kept) else ""
+    long = "This one says rather more than fits on a line, so it goes on over the next ones until the very last word"
+
+    with Session(work, "notices") as s:
+        d = MouseDriver(s, "xshell")
+        def shows(what, secs=8):
+            wait_for(lambda: any(what in t for t in d.texts()), secs, f"{what!r} in {d.texts()[:40]}")
+        def gone(what, secs=10):
+            wait_for(lambda: not any(what in t for t in d.texts()), secs, f"{what!r} to go")
+        def panel():
+            d.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 7, 0, 0, 0, 0)))
+            time.sleep(1.0 * TIME_SCALE)
+
+        # Another program listening hears nothing of it, and can't clear or mute.
+        other = connect()
+        other.settimeout(0.3)
+        first = post("Testing", "A first notice", long, 3000)
+        shows("A first notice")
+        shows("very last word")                             # (on a later line of the card)
+        heard = b""
+        try:
+            while True:
+                heard += other.recv(4096)
+        except (socket.timeout, TimeoutError):
+            pass
+        check(b"A first notice" not in heard, "another program was sent the notice")
+        call(N, DISMISS, struct.pack("<I252x", first))
+        call(N, CLEAR, struct.pack("<I44s208x", 0, b""))
+        call(N, MUTE, struct.pack("44s212x", b"Testing"))
+        r = call(N, LIST)
+        check(r is not None and first_word(r) == 0, "another program was given the list")
+        other.close()
+        check("title=A first notice" in saved(), f"another program cleared it: {saved()!r}")
+        check("muted=" not in saved(), "another program muted an app")
+
+        gone("A first notice")                              # the card, by itself
+        post("Others", "From elsewhere", "Second")
+        panel()
+        for what in ("A first notice", "From elsewhere", "Testing", "Others"):
+            shows(what)
+        check(stat.S_IMODE(os.stat(kept).st_mode) == 0o600, "others can read the list")
+
+        # Put off: away for now.
+        rows = d.screen()
+        y = next(y for x, y, t in rows if t == "From elsewhere")
+        x, y = min(((x, yy) for x, yy, t in rows if t == "5 min" and yy > y), key=lambda p: p[1])
+        d.ptr.click(d.ox + x + 5, d.oy + y + 6)
+        gone("From elsewhere")
+        check("until=" in saved(), "putting it off wasn't kept")
+        d.press("Mute")
+        wait_for(lambda: "muted=Testing" in saved(), 5, "the muted app to be kept")
+        check(post("Testing", "Not wanted", "") == 0, "a muted app's notice was taken")
+
+    with Session(work, "notices") as s:
+        d = MouseDriver(s, "xshell")
+        panel()
+        shows("A first notice")                             # after the restart
+        check(post("Testing", "Not wanted", "") == 0, "muting was forgotten")
+        d.press("Clear")
+        gone("A first notice")
+        check("title=A first notice" not in saved(), "it wasn't cleared on the disk")
+        panel()
+
+        # A file that's come down: clicked, it opens.
+        downloads = os.path.join(s.home, "Downloads")
+        os.makedirs(downloads, exist_ok=True)
+        part = os.path.join(downloads, "letter.txt.part")
+        with open(part, "w") as f:
+            f.write("Dear reader\n")
+        time.sleep(7 * TIME_SCALE)
+        os.rename(part, os.path.join(downloads, "letter.txt"))
+        shows("Download finished", 12)
+        d.press("Download finished")
+        wait_for(lambda: session_pids("texteditor", exact=True), 10, "the download to open")
+        wait_for(lambda: "Download finished" not in saved(), 5, "the notice to be done with")
+
+
+def s_search(work):
+    """The search window finds apps, settings, notes, people, events and files anywhere in the
+    home folder, works out sums and units, and opens the very thing."""
+    home = os.path.join(work, "search", "home")
+    deep = os.path.join(home, "one", "two", "three", "four", "five", "six", "seven")
+    os.makedirs(deep, exist_ok=True)
+    with open(os.path.join(deep, "zebra-crossing.txt"), "w") as f:
+        f.write("stripes\n")
+    today = time.localtime()
+    for name, text in {".freebsdx-notes": "# FreeBSD-X Notes v1\n3|100|200|1|2|Quokka facts|they smile\n",
+                       ".freebsdx-contacts": "1|Wilhelmina|Example|w@example.org|555 0199|Example|short\n",
+                       ".freebsdx-calendar": f"# FreeBSD-X Calendar\n5|{today.tm_year}|{today.tm_mon}|{today.tm_mday}|18|30|20|0|0|0|Juggling practice|bring balls|Hall\n"}.items():
+        with open(os.path.join(home, name), "w") as f:
+            f.write(text)
+    letters = dict(zip("qwertyuiopasdfghjklzxcvbnm", [*range(16, 26), *range(30, 39), *range(44, 51)]))
+
+    with Session(work, "search") as s:
+        d = MouseDriver(s, "xshell")
+        def shows(what, secs=10):
+            wait_for(lambda: any(what in t for t in d.texts()), secs, f"{what!r} in {d.texts()[:40]}")
+        def search(text):
+            d.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 6, 0, 0, 0, 0)))
+            time.sleep(1.0 * TIME_SCALE)
+            for ch in text:
+                d.key(letters.get(ch, d.KEYCODE.get(ch, 57)), ch, shift=ch in "+*^")
+            time.sleep(0.5 * TIME_SCALE)
+        def escape():
+            d.key(1)
+            time.sleep(0.5 * TIME_SCALE)
+
+        for typed, want in (("-2^2", "-2^2 = -4"), ("5 km in miles", "5 km = 3.10685596"), ("volume", "Sound"), ("555 0199", "Wilhelmina Example"),
+                            ("zebra", "zebra-crossing.txt"), ("juggling", "Juggling practice"), ("smile", "Quokka facts")):
+            search(typed)
+            shows(want)
+            escape()
+
+        # Enter: the best match, in its app.
+        search("quokka")
+        shows("Quokka facts")
+        d.enter()
+        wait_for(lambda: session_pids("notes", exact=True), 10, "Notes to start")
+        notes = re.findall(r"Launching: .*", s.read_log("xshell"))
+        check(notes and notes[-1].endswith("--open note:3"), f"not the note: {notes[-1:]}")
+        # The app is there already: no second one.
+        search("quokka")
+        shows("Quokka facts")
+        d.enter()
+        time.sleep(2 * TIME_SCALE)
+        check(len(session_pids("notes", exact=True)) == 1, "another Notes was started for a note")
+        search("sound")
+        shows("Sound")
+        d.enter()
+        wait_for(lambda: session_pids("settings", exact=True), 10, "Settings to start")
+        opened = re.findall(r"Launching: .*", s.read_log("xshell"))
+        check(opened[-1].endswith("--open sound"), f"not the section: {opened[-1:]}")
 
 
 def s_own_data(work):
@@ -5825,6 +5982,8 @@ SCENARIOS = {
     "file-open": s_file_open,
     "media": s_media,
     "mail": s_mail,
+    "notices": s_notices,
+    "search": s_search,
     "sandbox-audit": s_sandbox_audit,
     "app-paths": s_app_paths,
     "browser": s_browser,
