@@ -3806,6 +3806,92 @@ addEventListener("mousedown", e => document.body.style.background =
              5, "the Wayland bridge to exit with the compositor")
 
 
+def s_sharp(work):
+    """At a larger display scale an outside program (Chromium) draws at the screen's own
+    pixels: one-pixel stripes stay black and white, and clicks land where they should.
+    The same after the scale changes with its window open, also to a fraction."""
+    engine = "/usr/local/bin/chrome"
+    if not os.access(engine, os.X_OK):
+        print("  (chromium isn't installed: nothing to check)")
+        return
+    # Columns of one device pixel, black and white by turns; a click paints the page with
+    # where it was. The first 8 rows are red, to find the page by.
+    page_text = """<!doctype html><title>Stripes</title><body style="margin:0;overflow:hidden;background:#808080">
+<canvas id=c style="display:block"></canvas><script>
+let drawn = "";
+function draw() {
+  const now = [innerWidth, innerHeight, devicePixelRatio].join();
+  if (now == drawn) return;
+  drawn = now;
+  const r = devicePixelRatio, w = Math.round(innerWidth * r), h = Math.round(innerHeight * r);
+  c.width = w; c.height = h; c.style.width = w / r + "px"; c.style.height = h / r + "px";
+  const g = c.getContext("2d");
+  g.fillStyle = "#fff"; g.fillRect(0, 0, w, h);
+  g.fillStyle = "#000"; for (let x = 0; x < w; x += 2) g.fillRect(x, 0, 1, h);
+  g.fillStyle = "#dc2828"; g.fillRect(0, 0, w, 8);
+}
+setInterval(draw, 100); draw();
+addEventListener("mousedown", e => { c.remove();
+  document.body.style.background = `rgb(${e.clientX >> 8},${e.clientX & 255},${e.clientY & 255})`; });
+</script>"""
+
+    def look(s, tag):
+        """The page on screen: (left, top, width, share of neighbours that are black and white)."""
+        ppm = os.path.join(s.logs, tag + ".ppm")
+        subprocess.run([os.path.join(OUT, "freebsdx-headless-capture"), ppm], capture_output=True, timeout=15 * TIME_SCALE)
+        parts = open(ppm, "rb").read().split(b"\n", 3)
+        w, h = map(int, parts[1].split())
+        pix = parts[3]
+        red = lambda x, y: abs(pix[(y * w + x) * 3] - 220) < 12 and abs(pix[(y * w + x) * 3 + 1] - 40) < 12 and abs(pix[(y * w + x) * 3 + 2] - 40) < 12
+        rows = [y for y in range(h) if sum(red(x, y) for x in range(0, w, 8)) > w // 40]
+        if len(rows) < 6:
+            return None
+        cols = [x for x in range(w) if red(x, rows[2])]
+        left, right, y = cols[0], cols[-1], rows[-1] + 60
+        line = [pix[(y * w + x) * 3 + 1] for x in range(left, right + 1)]
+        crisp = sum(abs(a - b) > 200 for a, b in zip(line, line[1:]))
+        return left, rows[0], right - left + 1, crisp / max(1, len(line) - 1)
+
+    with Session(work, "sharp", config="display.scale_pct=200\n", browser_engine=engine) as s:
+        page = os.path.join(s.home, "stripes.html")
+        with open(page, "w") as f:
+            f.write(page_text)
+        c = connect()
+        c.send(render_msg(999, SHELL_SURFACE_CREATED))       # (what may change the scale)
+        time.sleep(0.5)
+
+        for percent in (200, 100, 150):
+            if percent != 200:
+                c.send(xbus_msg("com.freebsdx.Display", 0x05, struct.pack("<If", 0, percent / 100)))
+                time.sleep(1)
+            if percent in (200, 150):
+                # A fresh one (the click below ends the stripes), or the first.
+                s.start(f"chromium-{percent}", [os.path.join(OUT, "browser"), "chromium:" + page])
+            seen = [None]
+            def crisp():
+                before, seen[0] = seen[0], look(s, f"stripes-{percent}")
+                return seen[0] and before == seen[0] and seen[0][3] > 0.95
+            try:
+                wait_for(crisp, 60 if percent != 100 else 20, "the stripes")
+            except Failed:
+                check(False, f"at {percent}% the page isn't sharp: {seen[0]} (left, top, width, share of crisp pixels)")
+            left, top, width, share = seen[0]
+            print(f"    {percent}%: {width} pixels wide, {share * 100:.1f}% crisp")
+            check(left + width <= 1920, f"at {percent}% the window runs off the screen")
+            if percent == 200:
+                continue                                     # (kept open: the scale changes under it)
+            # 300, 150 from the page's corner, in its own pixels.
+            factor = percent / 100
+            mouse = Pointer()
+            mouse.click(round((left + 300 * factor) / factor), round((top + 150 * factor) / factor))
+            mouse.close()
+            # (The pointer moves in whole logical pixels: one either way.)
+            near = [(x >> 8, x & 255, y) for x in (299, 300, 301) for y in (149, 150, 151)]
+            wait_for(lambda: any(on_screen(s, rgb, f"hit-{percent}") > 5000 for rgb in near), 10,
+                     f"a click at {percent}% to land where it was made")
+        c.close()
+
+
 def s_persistence(work):
     """What you save is still there: Text Editor saves and opens through the
     powerbox (the user picks in the shell, the app gets one descriptor; apps can
@@ -4218,6 +4304,7 @@ def s_window_resize(work):
 
 SCENARIOS = {
     "window-resize": s_window_resize,
+    "sharp": s_sharp,
     "webbusy": s_webbusy,
     "webhover": s_webhover,
     "idle-lock": s_idle_lock,
