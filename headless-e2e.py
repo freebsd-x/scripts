@@ -1496,6 +1496,79 @@ class MouseDriver(AppDriver):
         super().close()
 
 
+def s_editor_tabs(work):
+    """Text Editor's tabs: each file keeps its own text, undo and colours; closing a
+    changed one asks, and so does closing the window, about each. Korean half typed
+    stays in the tab it was typed in. The switches for wrapping and numbers work."""
+    with Session(work, "editor-tabs") as s:
+        s.shell()
+        ed = MouseDriver(s, "texteditor")
+
+        def ctrl(code, **mods):
+            ed.key(code, ctrl=True, **mods)
+            time.sleep(0.8 * TIME_SCALE)
+
+        def shows(text, what):
+            wait_for(lambda: text in ed.texts(), 6, f"{what} ({text!r} in {ed.texts()[:25]})")
+
+        code = os.path.join(s.home, "one.c")
+        ed.type("int one;")
+        ctrl(31)                                      # Ctrl+S: Save As, the first time
+        ed.type("one.c")
+        ed.enter()
+        wait_for(lambda: os.path.exists(code) and open(code).read() == "int one;", 6, "one.c saved")
+        shows("C/C++", "its language")
+        ctrl(49)                                      # Ctrl+N: a second tab
+        shows("Plain text", "a new tab")
+        check("int one;" not in ed.texts(), "the new tab shows the old text")
+        ed.type("two")
+        shows("* Untitled", "the second tab marked as changed")
+
+        ctrl(15)                                      # Ctrl+Tab: the first again
+        shows("int one;", "the first tab")
+        ed.type("x")                                  # (its caret is where it was: the end)
+        shows("int one;x", "typing in the first tab")
+        ctrl(44)                                      # Ctrl+Z
+        shows("int one;", "undo in the first tab")
+        check("* one.c" not in ed.texts(), "undone back to what's saved, it's still marked as changed")
+        ctrl(15)
+        shows("two", "the second tab's text after undo in the first")
+
+        ed.key(122)                                   # the Hangul key
+        for c, ch in ((34, "g"), (37, "k"), (31, "s")):
+            ed.key(c, ch)
+        time.sleep(0.5 * TIME_SCALE)
+        ctrl(15)                                      # half a word, then away
+        check(not any("한" in x for x in ed.texts()), f"the syllable came along: {ed.texts()}")
+        ctrl(15)
+        shows("two한", "the syllable in its own tab")
+        check(open(code).read() == "int one;", "one.c changed on disk")
+        ed.key(122)
+
+        ed.press("Word wrap: on")
+        shows("Word wrap: off", "the wrap switch")
+        ed.press("Line numbers: on")
+        shows("Line numbers: off", "the numbers switch")
+
+        ctrl(17)                                      # Ctrl+W, changed: it asks
+        shows("Save changes to Untitled?", "the question before closing a tab")
+        ed.press("Cancel")
+        time.sleep(0.5 * TIME_SCALE)
+        shows("two한", "the tab after Cancel")
+
+        red = (ed.ox + 1200 - 23, ed.oy - 14)                # the window's close button
+        ed.ptr.click(*red)
+        shows("Save changes to Untitled?", "the question before closing the window")
+        ed.press("Cancel")
+        time.sleep(0.5 * TIME_SCALE)
+        shows("two한", "the window after Cancel")
+        ctrl(17)
+        ed.press("Don't Save")
+        shows("int one;", "the tab left after closing the other")
+        check("two한" not in ed.texts(), "the closed tab's text is still there")
+        ed.close()
+
+
 def s_dnd_stays(work):
     """Do Not Disturb in Quick Settings stays on past the shell's minute-by-minute
     look at its schedule (which turned it off when there was none)."""
@@ -3440,6 +3513,7 @@ def s_persistence(work):
         t = ed.texts()
         if "first draft more" not in t or "note.txt" not in t:
             problems.append(f"editor: opening note.txt shows {t[:6]}")
+        ctrl(ed, 107)                                 # Ctrl+End: a file opens at its top
         ed.type("!")
         ctrl(ed, 31)
         wait_body(note, "first draft more!", "save to an opened file")
@@ -3831,6 +3905,7 @@ SCENARIOS = {
     "contrast": s_contrast,
     "app-tasks": s_app_tasks,
     "dnd-stays": s_dnd_stays,
+    "editor-tabs": s_editor_tabs,
     "smoke-tools": s_smoke_tools,
 }
 
