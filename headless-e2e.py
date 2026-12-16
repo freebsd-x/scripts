@@ -888,6 +888,159 @@ def s_drop_file(work):
         ed.close()
 
 
+def s_files_manage(work):
+    """Files: new folder, rename, pick several, copy, cut, paste, a taken name, the Trash
+    and back, a copy stopped halfway, a folder of thousands, names and paths of any
+    length. Only in the session's own home."""
+    with Session(work, "files-manage") as s:
+        s.shell()
+        def put(path, text):
+            path = os.path.join(s.home, path)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write(text)
+        def has(*path): return os.path.exists(os.path.join(s.home, *path))
+        def got(*path): return open(os.path.join(s.home, *path)).read()
+        for n in ("a.txt", "b.txt", "c.txt"):
+            put(n, n)
+        put("inbox/a.txt", "the old a")
+        long_name = "아주 긴 이름 " * 8 + ".txt"
+        put(long_name, "long")
+        deep = "/".join(["a folder in a folder in a folder"] * 7)
+        put(f"deep/{deep}/far.txt", "far away words")
+        for i in range(4000):
+            put(f"many/file {i:04}", "")
+        with open(os.path.join(s.home, "big"), "wb") as f:
+            for _ in range(600):
+                f.write(os.urandom(1 << 20))
+
+        f = MouseDriver(s, "files")
+        def shows(what, why=None):
+            wait_for(lambda: any(what in t for t in f.texts()), 8, why or f"Files to show {what!r}: {f.texts()[:40]}")
+        def click(what, mods=0, button=BTN_LEFT):
+            x, y = f.where(what)
+            f.ptr.to(x, y)
+            time.sleep(0.2)
+            for down in (1, 0):
+                f.ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT,
+                                      struct.pack(INPUT_FMT, INPUT_MOUSE_BUTTON, button, down, mods, 0)))
+                time.sleep(0.1)
+            time.sleep(0.4 * TIME_SCALE)
+        CTRL, SHIFT, RIGHT = 2, 1, 273
+        shows("a.txt")
+        check(sum(t.startswith("아주 긴") and t.endswith(".txt") for t in f.texts()) == 1, f"the long name: {f.texts()}")
+
+        f.press("New Folder")                             # what's typed takes the place of the name
+        f.type("work")
+        f.enter()
+        wait_for(lambda: has("work"), 5, "the new folder")
+        shows("work")
+        click("c.txt", button=RIGHT)
+        f.press("Rename…")
+        f.type("notes")
+        f.enter()
+        wait_for(lambda: has("notes") and not has("c.txt"), 5, "the new name")
+
+        click("a.txt", CTRL)                              # two of them, copied
+        click("b.txt", SHIFT)
+        shows("2 selected")
+        f.key(46, "c", ctrl=True)
+        shows("2 items copied. Paste")
+        f.press("inbox")
+        shows("1 item")
+        f.key(47, "v", ctrl=True)
+        shows("That name is taken")
+        f.press("Keep Both")
+        shows("2 items copied.")
+        check(got("inbox/a.txt") == "the old a" and got("inbox/a (2).txt") == "a.txt" and got("inbox/b.txt") == "b.txt",
+              f"pasted: {os.listdir(os.path.join(s.home, 'inbox'))}")
+
+        click("a (2).txt", button=RIGHT)                  # cut, pasted over one that's there
+        f.press("Cut")
+        f.press("Home")
+        shows("notes")
+        f.press("Paste")
+        shows("1 item moved.")
+        check(has("a (2).txt") and not has("inbox/a (2).txt"), "it wasn't moved")
+        click("a.txt", button=RIGHT)
+        f.press("Copy")
+        f.press("inbox")
+        shows("b.txt")
+        f.press("Paste")
+        shows("That name is taken")
+        f.press("Replace")
+        shows("1 item copied.")
+        check(got("inbox/a.txt") == "a.txt", "it wasn't replaced")
+
+        f.press("Trash")                                  # the old one's there, and comes back
+        shows("from ~/inbox")
+        f.press("a.txt")
+        shows("Put it back to open it")
+        click("a.txt", CTRL)
+        f.press("Put Back")
+        shows("That name is taken")
+        f.press("Keep Both")
+        wait_for(lambda: has("inbox/a (2).txt"), 5, "it back in its folder")
+        check(got("inbox/a (2).txt") == "the old a", "something else came back")
+        shows("(nothing in the Trash)")
+
+        f.press("Home")
+        shows("notes")
+        f.press("notes")                                  # (a click makes it the one the keys are on)
+        f.key(111)                                        # Delete
+        wait_for(lambda: not has("notes"), 5, "notes in the Trash")
+        f.press("Trash")
+        shows("notes")
+        f.press("Empty Trash")
+        shows("This can't be undone")
+        f.press("Cancel")
+        check(has(".local/share/Trash/files/notes"), "emptied without a yes")
+        f.press("Empty Trash")
+        shows("This can't be undone")
+        x, y = [(x, y) for x, y, t in f.screen() if t == "Empty Trash"][-1]
+        f.ptr.click(f.ox + x + 5, f.oy + y + 6)
+        shows("(nothing in the Trash)")
+        check(not os.listdir(os.path.join(s.home, ".local/share/Trash/files")), "the Trash isn't empty")
+        check(has("a.txt") and has("inbox/a.txt"), "more than the Trash was deleted")
+
+        f.press("Home")                                   # a big copy, stopped
+        shows("big")
+        click("big", button=RIGHT)
+        f.press("Copy")
+        f.press("work")
+        shows("(empty)")
+        f.press("Paste")
+        try:
+            wait_for(lambda: "Cancel" in f.texts() and any(" of " in t for t in f.texts()), 4, "how far the copy is")
+        except Failed:
+            check(has("work/big"), "neither a copy under way nor one done")   # (a quick disk)
+        else:
+            f.press("Cancel")
+            shows("Stopped.")
+            check(os.listdir(os.path.join(s.home, "work")) == [], f"left over: {os.listdir(os.path.join(s.home, 'work'))}")
+
+        f.press("Home")
+        shows("many")
+        f.press("many")
+        shows("4000 items")
+        t0 = time.time()
+        f.key(107)                                        # End
+        shows("file 3999")
+        check(time.time() - t0 < 5 * TIME_SCALE, "a long folder is slow")
+
+        f.press("Home")
+        shows("deep")
+        for part in ["deep"] + deep.split("/"):
+            before = f.texts()
+            f.press(lambda t: t == part)
+            wait_for(lambda: f.texts() != before, 5, f"the folder {part}")
+        shows("far.txt")
+        f.press("far.txt")
+        shows("Opening with")                             # (the shell gets the whole path)
+        wait_for(lambda: "far.txt" in s.read_log("xshell"), 10, "the shell to open it")
+        f.close()
+
+
 def s_camera(work):
     """Camera with a stand-in: the preview moves, also while recording; a photo is saved
     and shown small; switched off in Privacy, all of it ends."""
@@ -1858,10 +2011,10 @@ def s_app_tasks(work):
             open(path, "w").write("x\n")
         files = AppDriver(s, "files")
         rows = files.screen()
-        names = [(x, t.strip()) for x, _, t in rows if t.strip() in ("alpha.txt", "/ docs")]
+        names = [(x, t.strip()) for x, _, t in rows if t.strip() in ("alpha.txt", "docs")]
         if len(names) != 2 or any(x > 100 for x, _ in names):
             problems.append(f"files: names not listed at the left ({rows[:6]})")
-        files.tab(); files.tab(); files.tab(); files.enter()   # Up, Snapshots, then the docs row
+        files.key(108); files.enter()                      # Down: the first row, docs
         time.sleep(0.7 * TIME_SCALE)
         t = [x.strip() for x in files.texts()]
         if "inner.txt" not in t or "1 item" not in t:
@@ -3335,6 +3488,9 @@ def s_app_paths(work):
         refused("Portal.ListDir", "com.freebsdx.Portal", 0x05, Q(ssh, 252))
         refused("Portal.ZfsSnapshot", "com.freebsdx.Portal", 0x07, Q(home, 252))
         refused("Portal.ZfsRollback", "com.freebsdx.Portal", 0x06, Q(home + "/.zfs/snapshot/x", 252))
+        refused("Files.List", "com.freebsdx.Files", 0x01, b"")
+        refused("Files.ListTrash", "com.freebsdx.Files", 0x02, b"")
+        refused("Files.Start", "com.freebsdx.Files", 0x06, struct.pack("<I", 5))
         # Archives
         out = os.path.join(home, "stolen.tar")
         refused("Archive.Create", "com.freebsdx.Archive", 0x03, Q(out, 128) + Q(ssh, 128),
@@ -4095,6 +4251,7 @@ SCENARIOS = {
     "power": s_power,
     "tasks": s_tasks,
     "drop-file": s_drop_file,
+    "files-manage": s_files_manage,
     "camera": s_camera,
     "root-asks": s_root_asks,
     "auto-sleep": s_auto_sleep,
