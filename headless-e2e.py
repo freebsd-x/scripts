@@ -39,7 +39,7 @@ import traceback
 import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, "out")
+OUT = os.path.join(ROOT, os.environ.get("FBX_OUT", "out"))   # (another build: FBX_OUT=out-opt)
 # Its own XBus socket (the compositor and everything it starts take $XBUS_SOCKET), so
 # it runs beside a live desktop without touching it.
 SOCK = os.environ.get("FBX_E2E_SOCK") or f"/tmp/fbx-e2e-{os.getpid()}.sock"
