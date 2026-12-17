@@ -20,6 +20,7 @@ Standard library only. Uses netpbm (pnmtopng, pnmcut, pnmscale, pnmcat) for
 --shots only.
 """
 
+import datetime
 import argparse
 import base64
 import wave
@@ -2464,6 +2465,16 @@ def s_app_tasks(work):
         grid_y = [y for _, y, t in cal.screen() if t == "Sun"]
         if not grid_y or grid_y[0] > 150:
             problems.append(f"calendar: the month grid starts at y={grid_y} (toolbars took the window)")
+        # The 1st under its weekday (the blank cells before it had no width: it was under Sunday).
+        seen = cal.screen()
+        days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        heads = sorted((x, t) for x, _, t in seen if t in days)
+        first = [x for x, y, t in seen if t == "1" and grid_y and y > grid_y[0]]
+        today = datetime.date.today()
+        want = days[(datetime.date(today.year, today.month, 1).weekday() + 1) % 7]
+        under = [t for x, t in heads if first and x <= first[0]]
+        if len(heads) != 7 or not first or not under or under[-1] != want:
+            problems.append(f"calendar: the 1st is under {under[-1:] or '?'}, not {want}")
         cal.close()
     if saved_shell is None:
         del os.environ["SHELL"]
