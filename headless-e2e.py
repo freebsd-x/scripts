@@ -53,6 +53,7 @@ RENDER_MSG_SIZE = 56
 # Protocol constants (include/shared/protocol.h).
 SURFACE_CREATED, SURFACE_CLOSED, SHELL_SURFACE_CREATED = 0, 2, 3
 INPUT_MOUSE_MOVE, INPUT_MOUSE_BUTTON, INPUT_MOUSE_WHEEL = 0, 1, 3
+WHEEL_NOTCH = 15   # a notch of a mouse's wheel, as libinput says (shared::kWheelNotch)
 BTN_LEFT = 272
 HEADLESS_INJECT = 3
 SHELL_LAUNCH_WITH_FILE = 5
@@ -760,7 +761,7 @@ def s_power(work):
         for _ in range(40):
             if find("Restart", 620):     # (room for the question under it)
                 break
-            ptr.wheel(960, 540, 1)
+            ptr.wheel(960, 540, WHEEL_NOTCH)
         done = lambda what: s.read_log("compositor").count(f"headless: not {what}")
         for button, yes, what in (("Restart", "Restart Now", "restarting"), ("Shut Down", "Shut Down Now", "powering off")):
             press(button)
@@ -1710,10 +1711,10 @@ def s_fetch(work):
         mouse.drag(X, Y, 200, 150)
         now = pin(X + 200, Y + 150)
         check(same(was, now), f"dragged, the map didn't come along: {was} is now {now}")
-        mouse.wheel(X, Y, -15)
+        mouse.wheel(X, Y, -WHEEL_NOTCH)
         check("z13" in maps.texts(), f"the wheel doesn't zoom: {maps.texts()}")
         here = pin(X, Y)
-        mouse.wheel(X, Y, 15)
+        mouse.wheel(X, Y, WHEEL_NOTCH)
         check("z12" in maps.texts(), f"the wheel doesn't zoom back: {maps.texts()}")
         check(same(here, pin(X, Y)), "the map didn't zoom about the pointer")
         mouse.close()
@@ -2088,7 +2089,7 @@ def s_app_settings(work):
         for _ in range(40):
             if any(t == "Reset App Settings" and 60 < y < 600 for _, y, t in st.screen()):
                 break                                 # (room for the question under it)
-            st.ptr.wheel(st.ox + 600, st.oy + 400, 1)
+            st.ptr.wheel(st.ox + 600, st.oy + 400, WHEEL_NOTCH)
         st.press("Reset App Settings")
         check(file_of(ED), "it was reset before the answer")
         st.press("Reset Them")
@@ -2349,7 +2350,7 @@ h1{margin:20px 0;color:rgb(10,10,10)}img{display:block;margin-top:10px}</style>
         mouse._inject(INPUT_MOUSE_MOVE, -10000, -10000)
         mouse._inject(INPUT_MOUSE_MOVE, left + 400, red[1] + 200)
         def scroll_on():
-            mouse._inject(INPUT_MOUSE_WHEEL, 0, 3)
+            mouse._inject(INPUT_MOUSE_WHEEL, 0, WHEEL_NOTCH)
             return on_screen(s, (40, 40, 220), "scrolled") > 100
         wait_for(scroll_on, 60, "the far box to scroll into view")
         mouse.close()
@@ -3268,7 +3269,7 @@ def s_media(work):
         seen = lambda tag: (on_screen(s, RED, tag + "-r"), on_screen(s, GREEN, tag + "-g"))
         r0, g0 = seen("two")
         mouse = Pointer()
-        mouse.wheel(960, 520, -15, 4)
+        mouse.wheel(960, 520, -WHEEL_NOTCH, 4)
         r1, g1 = seen("zoomed")
         if not (r1 > r0 * 1.1 and g1 > g0 * 1.1 and abs(r1 - g1) < r1 * 0.1):
             problems.append(f"viewer: the wheel doesn't zoom: {r0},{g0} then {r1},{g1}")
@@ -3276,7 +3277,7 @@ def s_media(work):
         r2, g2 = seen("dragged")
         if not (r2 > r1 * 1.2 and g2 < g1 * 0.8):
             problems.append(f"viewer: a picture can't be dragged: {r1},{g1} then {r2},{g2}")
-        mouse.wheel(960, 520, 15, 12)
+        mouse.wheel(960, 520, WHEEL_NOTCH, 12)
         r3, g3 = seen("small")
         if not (r3 < r0 / 2 and abs(r3 - g3) < r3 * 0.2):
             problems.append(f"viewer: zoomed out, it isn't small and in the middle: {r3},{g3}")
@@ -4405,8 +4406,8 @@ def s_webbusy(work):
         ptr._inject(INPUT_MOUSE_MOVE, OX + 300, OY + 300)
         wait_for(lambda: said("busy;"), 10, "the script to start")
         time.sleep(0.3)
-        for _ in range(4):
-            ptr._inject(INPUT_MOUSE_WHEEL, 0, 3)
+        for _ in range(8):                                # 8 notches, ~960 px: the click below lands in #low
+            ptr._inject(INPUT_MOUSE_WHEEL, 0, WHEEL_NOTCH)
             time.sleep(0.05)
         wait_for(lambda: on_screen(s, BLUE, "busy1") > 2000, 5, "it to scroll while its script runs")
         check(not said("free"), "the script was still running")
