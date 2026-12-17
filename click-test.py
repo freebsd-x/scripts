@@ -23,6 +23,9 @@ spec.loader.exec_module(e2e)
 HELD = {"settings", "taskmanager", "appmanager", "diskmanager", "fontmanager"}
 # The web's pages aren't controls of ours; the demos have none.
 SKIP = {"browser", "demoapp", "gpudemo", "xweb_browser"}
+# An app of many pages: each by itself, as "settings_app@power".
+PAGES = {"settings": ["network", "display", "appearance", "sound", "notifications", "power", "lock", "mouse", "keyboard", "time", "apps",
+                      "permissions", "storage", "accessibility", "remote", "system"]}
 MAX_PRESSES, MAX_STARTS = 90, 12
 MAX_SECONDS = 480          # (a list that keeps changing, as of processes, has no end)
 # (app, control) that rightly does nothing here, and why.
@@ -68,7 +71,7 @@ PANELS = {"taskbar": None, "search": 6, "notifications": 7, "clipboard": 37, "co
           "shortcuts": 44, "quick note": 45, "quick settings": "🔊", "launcher": 0, "calendar": -1, "keyboard": "⌨"}
 MAX_PANEL_PRESSES = 500
 
-base = lambda name: name[:-4] if name.endswith("_app") else name
+base = lambda name: name.split("@")[0].removesuffix("_app")
 
 
 class Gone(Exception):
@@ -406,6 +409,8 @@ def prepare(s, name):
                         "-f", "lavfi", "-i", "sine", "-t", "20", "-pix_fmt", "yuv420p", os.path.join(home, "clip.mp4")], check=False)
         subprocess.run(["ffmpeg", "-loglevel", "error", "-nostdin", "-f", "lavfi", "-i", "sine", "-t", "20",
                         os.path.join(home, "tone.flac")], check=False)
+    if "@" in name:
+        return ["--open", name.split("@")[1]]
     return [os.path.join(home, f) for f in {"texteditor": ["note.txt"], "imageviewer": ["red.png"], "archive": ["things.tar"],
                                             "videoplayer": ["clip.mp4"], "musicplayer": ["tone.flac"]}.get(base(name), [])]
 
@@ -448,8 +453,9 @@ def main():
                 prepare(s, "desktop")
                 done, found = walk_desktop(s, panel)
             report("desktop: " + panel, done, found, t0)
-        for name, path in e2e.built_apps():
-            if base(name) in SKIP or (a.apps and base(name) not in a.apps and name not in a.apps):
+        started = [(n + p, path) for n, path in e2e.built_apps() for p in (["@" + x for x in PAGES[base(n)]] if base(n) in PAGES else [""])]
+        for name, path in started:
+            if base(name) in SKIP or (a.apps and base(name) not in a.apps and name not in a.apps and name.split("@")[0] not in a.apps):
                 continue
             t0 = time.time()
             granted = os.path.join(work, name, "home", ".freebsdx", "app-permissions")

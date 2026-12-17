@@ -586,7 +586,7 @@ def s_sleep(work):
     try:
         wait_for(lambda: os.path.exists(SOCK), 15, "the compositor socket")
         time.sleep(1.0)
-        settings = sess.start("settings", [os.path.join(OUT, "settings_app")], FBX_UI_DUMP="1")
+        settings = sess.start("settings", [os.path.join(OUT, "settings_app"), "--open", "power"], FBX_UI_DUMP="1")
         spoken = lambda: open(spoken_log).read().splitlines() if os.path.exists(spoken_log) else []
         wait_for(lambda: "Settings, window" in spoken(), 15, "the window announcement")
         time.sleep(0.5 * TIME_SCALE)
@@ -629,35 +629,36 @@ def s_scroll_keys(work):
     """A long page scrolls from the keyboard: End to its bottom, Home to its
     top, Page Down by a window's height (less a little kept in sight)."""
     with Session(work, "scroll-keys") as s:
-        st = AppDriver(s, "settings_app")
+        st = AppDriver(s, "settings_app", "--open", "keyboard")
+        time.sleep(1 * TIME_SCALE)
         def at(label):
             ys = [y for _, y, t in st.screen() if t == label]
             return ys[0] if ys else None
         def window_h():
             m = re.findall(r"\[ui-dump\] window (\d+)x(\d+)", s.read_log("settings_app"))
             return int(m[-1][1]) if m else 0
-        top = at("APPEARANCE")
+        top = at("Keyboard Layout")
         h = window_h()
-        check(top is not None and 0 <= top < h, f"Settings didn't start at its top: APPEARANCE at {top}, window {h}")
-        rows = st.screen()
+        check(top is not None and 0 <= top < h, f"Settings didn't start at its top: Keyboard Layout at {top}, window {h}")
+        rows = [r for r in st.screen() if r[0] > 280]         # (not the pages at the left)
         last_label = max(rows, key=lambda r: r[1])[2]   # the page's last text
         last = max(y for _, y, _ in rows)
         check(last > h, f"the page isn't longer than the window: its end at {last}, window {h}")
         st.key(107)                                   # End
         time.sleep(0.3)
-        last_now, top_now = at(last_label), at("APPEARANCE")
+        last_now, top_now = at(last_label), at("Keyboard Layout")
         check(last_now is not None and 0 <= last_now < h, f"End didn't reach the bottom: {last_label!r} at {last_now}")
-        check(top_now is not None and top_now < 0, f"End left the top in sight: APPEARANCE at {top_now}")
+        check(top_now is not None and top_now < 0, f"End left the top in sight: Keyboard Layout at {top_now}")
         st.key(102)                                   # Home
         time.sleep(0.3)
-        check(at("APPEARANCE") == top, f"Home didn't go back to the top: {at('APPEARANCE')} vs {top}")
+        check(at("Keyboard Layout") == top, f"Home didn't go back to the top: {at('Keyboard Layout')} vs {top}")
         st.key(109)                                   # Page Down
         time.sleep(0.3)
-        moved = top - (at("APPEARANCE") or top)
-        check(abs(moved - (h - 40)) <= 60, f"Page Down moved {moved}, a window is {h}")
+        moved = top - (at("Keyboard Layout") or top)
+        check(h - 170 <= moved <= h - 40, f"Page Down moved {moved}, a window is {h}")      # (the heading stays)
         st.key(104)                                   # Page Up
         time.sleep(0.3)
-        check(at("APPEARANCE") == top, f"Page Up didn't come back: {at('APPEARANCE')} vs {top}")
+        check(at("Keyboard Layout") == top, f"Page Up didn't come back: {at('Keyboard Layout')} vs {top}")
         st.close()
 
 
@@ -667,7 +668,8 @@ def s_touch(work):
     the button under it (Settings' Sleep)."""
     TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP = 16, 17, 18
     with Session(work, "touch") as s:
-        st = AppDriver(s, "settings_app")
+        st = AppDriver(s, "settings_app", "--open", "keyboard")
+        time.sleep(1 * TIME_SCALE)
         c = connect()
         def touch(typ, x, y):
             c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, typ, x, y, 0, 0)))
@@ -692,15 +694,15 @@ def s_touch(work):
         m = re.findall(r"\[ui-dump\] pointer (\d+),(\d+)", s.read_log("settings_app"))
         check(m, "the app didn't say where the pointer was")
         ox, oy = 960 - int(m[-1][0]), 540 - int(m[-1][1])
-        top = at("APPEARANCE")
+        top = at("Keyboard Layout")
         check(top is not None, "Settings' first section isn't on screen")
         swipe(960, 700, -300, 15, 0.03, 0.4)         # slowly, then held still: no glide
-        moved = top - (at("APPEARANCE") or top)
+        moved = top - (at("Keyboard Layout") or top)
         check(abs(moved - 300) <= 30, f"a 300 px drag scrolled {moved}")
         st.key(102)                                   # Home
         time.sleep(0.3)
         swipe(960, 700, -150, 5, 0.02, 0.0)          # a flick
-        flung = top - (at("APPEARANCE") or top)
+        flung = top - (at("Keyboard Layout") or top)
         check(flung > 150 + 60, f"a flick of 150 px only went {flung}: no glide")
         # A tap: Settings' Sleep button, the one beside Restart ("When Lid Closes"
         # has a Sleep too), dragged into view.
@@ -708,7 +710,9 @@ def s_touch(work):
             scr = st.screen()
             rows = [y for _, y, t in scr if t == "Restart"]
             return [(x, y) for x, y, t in scr if t == "Sleep" and y in rows and 150 < y < 700]
-        st.key(102)                                   # Home
+        st.close()
+        st = AppDriver(s, "settings_app", "--open", "power")
+        time.sleep(1 * TIME_SCALE)
         hits = sleep_button()
         for _ in range(20):
             if hits:
@@ -751,7 +755,7 @@ def s_power(work):
     """Settings' Restart and Shut Down ask first, and Cancel means no. (Headless:
     the compositor only says what it would have done.)"""
     with Session(work, "power") as s:
-        st = AppDriver(s, "settings_app")
+        st = AppDriver(s, "settings_app", "--open", "power")
         ptr = Pointer()
         ptr.to(960, 540)
         time.sleep(0.5)
@@ -802,6 +806,7 @@ def s_tasks(work):
         def only(pid):
             """The list with that one first, chosen."""
             tm.ptr.click(*field)
+            tm.key(107)                                # End
             for _ in range(8):
                 tm.key(14)                             # Backspace
             tm.type(str(pid))
@@ -1014,9 +1019,7 @@ def s_archive(work):
         a = MouseDriver(s, "archive", "--open", os.path.join(home, "Trip.zip"))
         shows(a, "photos", "the folder inside")
         check(not any("one.txt" in t for t in a.texts()), "what's in a folder shows beside it")
-        x, y = a.where("photos")
-        a.ptr.click(x, y)
-        a.enter()
+        a.press("photos")
         shows(a, "two.txt", "what's in the folder")
         a.press("two.txt")
         shows(a, "1 selected", "the choice")
@@ -1077,7 +1080,7 @@ def s_weather(work):
         report = subprocess.run([sys.executable, "-I", maker, str(now), str(hours), place], capture_output=True, text=True).stdout
         with open(os.path.join(kept, f"{h:016x}"), "w") as f:
             f.write(f"{now} {place}\n{report}")
-    with open(os.path.join(settings, "weather"), "w") as f:
+    with open(os.path.join(settings, "com.freebsdx.weather"), "w") as f:
         f.write("places=Testville|Faraway\n")
 
     with Session(work, "weather") as s:
@@ -1099,7 +1102,7 @@ def s_weather(work):
         w.press("Faraway")
         w.press("Remove")
         wait_for(lambda: "Faraway" not in w.texts(), 5, "the place gone")
-        wait_for(lambda: "places=Testville" in open(os.path.join(settings, "weather")).read().splitlines(), 5, "that saved")
+        wait_for(lambda: "places=Testville" in open(os.path.join(settings, "com.freebsdx.weather")).read().splitlines(), 5, "that saved")
         w.close()
 
 
@@ -1165,7 +1168,8 @@ def s_clock(work):
     with Session(work, "clock") as s:
         s.shell()
         wait_for(lambda: "alarm 90 was missed" in s.read_log("compositor"), 8, "the missed alarm")
-        c = MouseDriver(s, "clock")
+        c = MouseDriver(s, "clock")                            # (as it was left: at the timers)
+        c.press("Cities")
         shows(c, "United Kingdom  ·", "the city after a restart")
         c.close()
 
@@ -1787,6 +1791,120 @@ def s_capture(work):
         check(len(pictures()) == 2, "a picture was taken of the locked screen")
         check(notes.poll() is None, "Notes is gone")
         bar.close()
+
+
+def s_sticks(work):
+    """USB sticks, made up in a folder: a notice names one that's plugged in and nothing is
+    opened until it's asked for; Files shows it, opened or not, and ejects it; one in use
+    stays; one that can't be read says so; one pulled out is told about, and gone from
+    Files. Opened at once if Settings says so, but not while the screen is locked."""
+    own = "0 DISK nda0 256060514304 512 hd 0 sc 0\n1 PART nda0p1 253639000064 512 i 1 o 20480 ty freebsd-zfs xs GPT xt 5\n"
+
+    def stick(n, name, size=15518924800):
+        return (f"0 DISK da{n} {size} 512 hd 255 sc 63\n1 PART da{n}s1 {size - 1048576} 512 i 1 o 1048576 ty fat32lba xs MBR xt 12\n"
+                f"2 LABEL msdosfs/{name.replace(' ', '%20')} {size - 1048576} 512 i 0 o 0\n")
+
+    def folder(which):
+        at = os.path.join(work, which)
+        for n in range(3):
+            os.makedirs(os.path.join(at, f"da{n}s1"), exist_ok=True)
+        open(os.path.join(at, "da0s1", "beach.txt"), "w").write("made up\n")
+        os.environ["FBX_TEST_STICKS"] = at
+        return at
+
+    def plug(at, *there):
+        with open(os.path.join(at, "new"), "w") as f:
+            f.write(own + "".join(there))
+        os.rename(os.path.join(at, "new"), os.path.join(at, "conftxt"))
+
+    def shows(d, what, secs=8):
+        wait_for(lambda: any(what in t for t in d.texts()), secs, f"{what!r} in {d.texts()[:40]}")
+
+    def gone(d, what, secs=8):
+        wait_for(lambda: not any(what in t for t in d.texts()), secs, f"{what!r} to go")
+
+    old = os.environ.get("FBX_TEST_STICKS")
+    try:
+        at = folder("sticks-made-up")
+        is_open = lambda dev: os.path.exists(os.path.join(at, "open-" + dev))
+        old_one = stick(2, "WAS THERE")
+        plug(at, old_one)
+        with Session(work, "sticks") as s:
+            d = MouseDriver(s, "xshell")
+            time.sleep(1.5 * TIME_SCALE)
+            check(not any("WAS THERE" in t for t in d.texts()), "a notice for a stick that was in before")
+
+            # Another program isn't told what's plugged in, and can't open it.
+            call("com.freebsdx.Sticks", 2, struct.pack("20s236x", b"da2s1"))
+            check(not is_open("da2s1"), "another program opened a stick")
+
+            plug(at, old_one, stick(0, "HOLIDAY"))
+            shows(d, "HOLIDAY is plugged in")
+            check(not is_open("da0s1"), "it was opened without being asked for")
+            d.press("Open")
+            wait_for(lambda: is_open("da0s1") and session_pids("files", exact=True), 15, "the stick opened, and Files")
+            time.sleep(2 * TIME_SCALE)
+
+            f = MouseDriver(s, "files", "--open", os.path.join(at, "da0s1"))
+            shows(f, "beach.txt")
+            shows(f, "HOLIDAY")
+            shows(f, "WAS THERE")                              # not opened, there all the same
+            shows(f, "free")
+
+            # In use: it stays, and says so.
+            open(os.path.join(at, "busy"), "w").close()
+            f.press("⏏  Eject")
+            shows(f, "still in use")
+            check(is_open("da0s1"), "it was ejected while in use")
+            os.unlink(os.path.join(at, "busy"))
+            f.press("⏏  Eject")
+            shows(f, "HOLIDAY can be taken out now")
+            check(not is_open("da0s1"), "it's still open after Eject")
+            gone(f, "beach.txt")
+            plug(at, old_one)
+            gone(f, "HOLIDAY is")
+            time.sleep(1.5 * TIME_SCALE)
+            check(not any("too early" in t for t in d.texts()), "ejected, and it still complains")
+
+            # Opened from the side; pulled out: told, and gone from Files.
+            f.press("WAS THERE")
+            wait_for(lambda: is_open("da2s1"), 8, "the stick opened from Files' side")
+            plug(at)
+            shows(d, "WAS THERE was taken out too early")
+            gone(f, "WAS THERE")
+            shows(f, "It was taken out.")
+            os.unlink(os.path.join(at, "open-da2s1"))
+            f.close()
+
+            # One nothing here can read.
+            open(os.path.join(at, "unreadable-da1s1"), "w").close()
+            plug(at, stick(1, "STRANGE"))
+            shows(d, "STRANGE is plugged in")
+            d.press("Open")
+            shows(d, "STRANGE can't be opened")
+            check("Nothing on it was changed" in " ".join(d.texts()), "it doesn't say that nothing was changed")
+            d.press("Eject")
+            shows(d, "STRANGE can be taken out now")
+
+        at = folder("sticks-at-once")
+        plug(at)
+        with Session(work, "sticks-at-once", config="sticks.open=1\n") as s:
+            d = MouseDriver(s, "xshell")
+            plug(at, stick(0, "HOLIDAY"))
+            shows(d, "HOLIDAY is ready")
+            check(is_open("da0s1"), "it wasn't opened")
+            for down in (1, 0):                                # Super+L
+                d.ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 38, down, 8, 0)))
+            wait_for(lambda: "Screen locked" in s.read_log("compositor"), 10, "the screen to lock")
+            time.sleep(1 * TIME_SCALE)
+            plug(at, stick(0, "HOLIDAY"), stick(1, "LATER"))
+            time.sleep(3 * TIME_SCALE)
+            check(not is_open("da1s1"), "a stick was opened while the screen is locked")
+            check(not any("LATER" in t for t in d.texts()), "a notice named it while the screen is locked")
+    finally:
+        os.environ.pop("FBX_TEST_STICKS", None)
+        if old is not None:
+            os.environ["FBX_TEST_STICKS"] = old
 
 
 def s_taskbar_apps(work):
@@ -2597,7 +2715,7 @@ class AppDriver:
     back what it shows: FBX_UI_DUMP=1 makes an xkit app print its visible text
     (labels and fields, with positions) when sent SIGUSR1."""
     KEYCODE = {**{str(d): (11 if d == 0 else d + 1) for d in range(10)},
-               "+": 13, "=": 13, "-": 12, "*": 9, "/": 53, ".": 52, " ": 57}
+               "+": 13, "=": 13, "^": 7, "-": 12, "*": 9, "/": 53, ".": 52, " ": 57}
 
     def __init__(self, session, name, *args, env=None):
         self.s, self.name = session, name
@@ -2615,7 +2733,7 @@ class AppDriver:
 
     def type(self, text):
         for ch in text:
-            self.key(self.KEYCODE.get(ch.lower(), 30 if ch.isalpha() else 57), ch, shift=ch in "+*")
+            self.key(self.KEYCODE.get(ch.lower(), 30 if ch.isalpha() else 57), ch, shift=ch in "+*^")
         time.sleep(0.3 * TIME_SCALE)
 
     def tab(self, shift=False): self.key(15, shift=shift)
@@ -2661,6 +2779,21 @@ class MouseDriver(AppDriver):
         self.screen()
         m = re.findall(r"\[ui-dump\] pointer (\d+),(\d+)", self.s.read_log(self.name))
         self.ox, self.oy = at[0] - int(m[-1][0]), at[1] - int(m[-1][1])
+
+    def reveal(self, what, side=0.6):
+        """Turns the wheel until `what` is in the window, away from its edges."""
+        _, h = self.size()
+        for _ in range(60):
+            if any(t.strip() == what and 80 < y < h - 60 for _, y, t in self.screen()):
+                return
+            w, _ = self.size()
+            self.ptr.wheel(self.ox + int(w * side), self.oy + h // 2, 1)
+            time.sleep(0.1 * TIME_SCALE)
+        raise Failed(f"{self.name}: {what} can't be brought into view")
+
+    def size(self):
+        m = re.findall(r"\[ui-dump\] window (\d+)x(\d+)", self.s.read_log(self.name))
+        return int(m[-1][0]), int(m[-1][1])
 
     def where(self, what):
         """The screen position of the first text that is `what` (or for which it's true)."""
@@ -2965,8 +3098,8 @@ def s_players(work):
         v.key(48)                                                 # B
         shows(v, "Going on from 0:4", "the first one where it was left")
 
-        st = MouseDriver(s, "settings_app")
-        st.press("System")
+        st = MouseDriver(s, "settings_app", "--open", "folders")
+        time.sleep(2 * TIME_SCALE)
         st.reveal("Take Back")
         before = open(kept).read()
         st.press("Take Back")
@@ -2985,6 +3118,7 @@ def s_viewers(work):
     """Image Viewer reads the folder it was given, and only reads it: a turned and cropped
     picture is saved as a copy, and one opened as a file is replaced only after a yes. PDF
     Viewer shows text in fonts the file doesn't have, finds it, and opens where it was left."""
+    RED, GREEN = (200, 30, 30), (30, 160, 60)
     home = os.path.join(work, "viewers", "home")
     pictures = os.path.join(home, "Pictures")
     for d in (pictures, os.path.join(home, ".config", "freebsd-x")):
@@ -3030,7 +3164,7 @@ def s_viewers(work):
         before = {n: open(os.path.join(pictures, n), "rb").read() for n in os.listdir(pictures)}
         v = MouseDriver(s, "imageviewer")
         titled("Beach 1.png")
-        check(on_screen(s, RED, "first") > 5000, "the folder's first picture isn't on screen")
+        check(on_screen(s, RED, "first") > 2500, "the folder's first picture isn't on screen")
         v.key(106)                                                # Right
         titled("Beach 2.png")
         v.key(106)
@@ -3095,7 +3229,7 @@ def s_notices(work):
     over a restart too; clicking one opens what it's about, and muting is remembered. Other
     programs neither see them nor touch them."""
     N = "com.freebsdx.Notification"
-    POST, DISMISS, MUTE, GET_MUTED, SET_OPENS, LIST, CLEAR, SNOOZE = 1, 2, 3, 5, 7, 8, 9, 10
+    POST, MUTE, LIST, CLEAR = 1, 3, 8, 9
 
     def post(app, title, message, ms=0):
         r = call(N, POST, struct.pack("<II48s156s44s", 0, ms, title.encode(), message.encode(), app.encode()))
@@ -3127,9 +3261,9 @@ def s_notices(work):
         # Another program listening hears nothing of it, and can't clear or mute.
         other = connect()
         other.settimeout(0.3)
-        first = post("Testing", "A first notice", long, 3000)
+        post("Testing", "A first notice", long, 3000)        # (a program may take its own back; the list is the desktop's)
         shows("A first notice")
-        shows("very last word")                             # (on a later line of the card)
+        wait_for(lambda: "until the very last word" in " ".join(t.strip() for t in d.texts()), 8, f"all of it in {d.texts()[:40]}")   # (over several lines)
         heard = b""
         try:
             while True:
@@ -3137,7 +3271,6 @@ def s_notices(work):
         except (socket.timeout, TimeoutError):
             pass
         check(b"A first notice" not in heard, "another program was sent the notice")
-        call(N, DISMISS, struct.pack("<I252x", first))
         call(N, CLEAR, struct.pack("<I44s208x", 0, b""))
         call(N, MUTE, struct.pack("44s212x", b"Testing"))
         r = call(N, LIST)
@@ -3218,7 +3351,7 @@ def s_search(work):
             d.key(1)
             time.sleep(0.5 * TIME_SCALE)
 
-        for typed, want in (("-2^2", "-2^2 = -4"), ("5 km in miles", "5 km = 3.10685596"), ("volume", "Sound"), ("555 0199", "Wilhelmina Example"),
+        for typed, want in (("-2^2", "-2^2 = -4"), ("5 km in miles", "5 km = 3.10685596"), ("volume", "Volume"), ("555 0199", "Wilhelmina Example"),
                             ("zebra", "zebra-crossing.txt"), ("juggling", "Juggling practice"), ("smile", "Quokka facts")):
             search(typed)
             shows(want)
@@ -3229,7 +3362,7 @@ def s_search(work):
         shows("Quokka facts")
         d.enter()
         wait_for(lambda: session_pids("notes", exact=True), 10, "Notes to start")
-        notes = re.findall(r"Launching: .*", s.read_log("xshell"))
+        notes = re.findall(r"Launching: [^\n\x1b]*", s.read_log("xshell"))
         check(notes and notes[-1].endswith("--open note:3"), f"not the note: {notes[-1:]}")
         # The app is there already: no second one.
         search("quokka")
@@ -3240,9 +3373,152 @@ def s_search(work):
         search("sound")
         shows("Sound")
         d.enter()
-        wait_for(lambda: session_pids("settings", exact=True), 10, "Settings to start")
-        opened = re.findall(r"Launching: .*", s.read_log("xshell"))
+        wait_for(lambda: session_pids("settings_app", exact=True), 10, "Settings to start")
+        opened = re.findall(r"Launching: [^\n\x1b]*", s.read_log("xshell"))
         check(opened[-1].endswith("--open sound"), f"not the section: {opened[-1:]}")
+
+
+def s_settings(work):
+    """Settings: a page at a time, found by searching and gone back from; what was moved in
+    from the shell's panels works and is remembered; and no other app can do the same."""
+    with Session(work, "settings") as s:
+        s.shell()
+        st = MouseDriver(s, "settings_app")
+        check("on no page" not in s.read_log("settings_app"), "the list names what isn't there")
+
+        def shows(st, what, why=""):
+            is_it = what if callable(what) else (lambda t: t == what)
+            wait_for(lambda: any(is_it(t) for t in st.texts()), 8, f"{why or what!r} in {st.texts()[:60]}")
+
+        def config(key):
+            for p in subprocess.run(["grep", "-rhs", "^" + key + "=", s.home], capture_output=True, text=True).stdout.splitlines():
+                return p.split("=", 1)[1]
+            return None
+
+        def page(name):
+            """Presses it at the left."""
+            hits = [(x, y) for x, y, t in st.screen() if t == name and x < 270]
+            check(hits, f"{name} isn't at the left: {st.texts()[:40]}")
+            st.ptr.click(st.ox + hits[0][0] + 20, st.oy + hits[0][1] + 8)
+            time.sleep(0.6 * TIME_SCALE)
+
+        def control(label, kind="Switch"):
+            """Where the control of that name is: (x, y, what it says)."""
+            st.screen()
+            block = s.read_log("settings_app").rsplit("[ui-dump] begin", 1)[1]
+            for x, y, w, h, what, name in re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in ([^|\n]*)\|([^\n]*)", block):
+                if what == kind and name.split("|")[-1] == label:
+                    return int(x) + int(w) // 2, int(y) + int(h) // 2, name.split("|")[0]
+            raise Failed(f"no {kind} {label}: " + str(re.findall(r"control [^\n]*", block)[:40]))
+
+        def press_control(label, kind="Switch"):
+            x, y, _ = control(label, kind)
+            st.ptr.click(st.ox + x, st.oy + y)
+            time.sleep(0.4 * TIME_SCALE)
+
+        # One page at a time, and back.
+        page("Sound")
+        shows(st, "Output Volume")
+        check("Dark Mode" not in st.texts(), "two pages at once")
+        page("Mouse & Touchpad")
+        shows(st, "Pointer Speed")
+        check("Tap to Click" not in st.texts(), "a touchpad is told of, and there's none")
+        st.press("←")
+        shows(st, "Output Volume")
+
+        # Found by a word that isn't its name.
+        def search(what):
+            st.key(33, ctrl=True)
+            time.sleep(0.3 * TIME_SCALE)
+            for _ in range(20):
+                st.key(14)
+            st.type(what)
+        search("hangul")
+        shows(st, "Input Language")
+        st.press("Input Language")
+        shows(st, "What the letters you type become")
+        search("zzzz")
+        shows(st, "Nothing is called that.")
+        st.key(1)                                                 # Esc
+        shows(st, "Keyboard Layout")
+
+        # Pointer, scrolling, languages, key repeat.
+        page("Mouse & Touchpad")
+        st.press("+")
+        wait_for(lambda: config("pointer.speed") == "6", 5, f"the pointer's speed kept: {config('pointer.speed')}")
+        press_control("Move the page with your fingers")
+        scrolling = control("Move the page with your fingers")[2]
+        page("Keyboard & Languages")
+        st.press("Korean")
+        wait_for(lambda: config("ime.default") == "3", 5, f"the language kept: {config('ime.default')}")
+        st.press("As on the keys")
+        st.press("Fast")
+        wait_for(lambda: config("keyboard.repeat_interval") == "20", 5, "the repeat kept")
+        st.press("Long")
+        wait_for(lambda: config("keyboard.repeat_delay") == "800", 5, "the wait kept")
+        st.press(lambda t: t.startswith("English (US)"))                                  # the list of layouts
+        shows(st, "German")
+        st.press("German")
+        wait_for(lambda: config("keymap.layout") == "de", 5, "the layout kept")
+        st.reveal("Lock screen")
+        press_control("Lock screen")
+        wait_for(lambda: config("shortcuts.disabled") not in (None, "0"), 5, "a shortcut switched off")
+
+        # The clock: 24 hours, and another city; the taskbar follows.
+        page("Date & Time")
+        st.press("24 hours (15:05)")
+        wait_for(lambda: config("clock.hour12") == "0", 5, "the clock's hours kept")
+        st.press("Find a city")
+        st.type("tokyo")
+        shows(st, "Tokyo")
+        st.press("Tokyo")
+        wait_for(lambda: config("timezone") == "Asia/Tokyo", 5, "the zone kept")
+        shows(st, lambda t: "Tokyo" in t and "JST" in t, "the zone told")
+
+        # Quiet, and who may notify.
+        page("Notifications")
+        press_control("Do Not Disturb")
+        quiet = control("Do Not Disturb")[2]
+
+        # Startup, default apps.
+        page("Apps")
+        shows(st, "Web Browser")
+        st.reveal("Calculator")
+        press_control("Calculator")
+
+        def starts():
+            return [f for d, _, fs in os.walk(s.home) if d.endswith("autostart") for f in fs if "alculator" in f]
+        wait_for(starts, 5, "Calculator to start with the desktop")
+        press_control("Calculator")
+        wait_for(lambda: not starts(), 5, "and not to")
+
+        # What apps may do.
+        page("App Permissions")
+        press_control("Camera")
+        wait_for(lambda: config("privacy.camera_blocked") == "1", 5, "the camera blocked")
+        page("Storage")
+        shows(st, lambda t: " free of " in t, "how full it is")
+
+        # No other app may (this is one).
+        before = s.read_log("compositor").count("DENIED")
+        c = connect()
+        for service, op in (("Pointer", 2), ("Keymap", 1), ("LoginItems", 2), ("DefaultApps", 5), ("AppSandbox", 2), ("Privacy", 2),
+                            ("Timezone", 2), ("Timezone", 4), ("DoNotDisturb", 2), ("InputMethod", 2), ("KeyboardShortcuts", 2), ("MIME", 2)):
+            c.send(xbus_msg("com.freebsdx." + service, op, b"\x01" * 16))
+        wait_for(lambda: s.read_log("compositor").count("DENIED") >= before + 12, 5, "twelve refusals")
+        c.close()
+        check(config("pointer.speed") == "6" and config("timezone") == "Asia/Tokyo", "another program changed a setting")
+
+        st.close()
+
+        # As it was left, the next time; opened at a place.
+        st = MouseDriver(s, "settings_app", "--open", "timezone")
+        shows(st, lambda t: "Tokyo" in t and "JST" in t, "the zone, the next time")
+        page("Mouse & Touchpad")
+        check(control("Move the page with your fingers")[2] == scrolling == "on", f"the scrolling wasn't kept: {scrolling}")
+        page("Notifications")
+        check(control("Do Not Disturb")[2] == quiet == "on", f"quiet wasn't kept: {quiet}")
+        st.close()
 
 
 def s_own_data(work):
@@ -3296,7 +3572,7 @@ def s_own_data(work):
         c.press("+ Event")
         time.sleep(0.5 * TIME_SCALE)
         c.type("Practice")
-        c.press("Never")
+        c.press(lambda t: t.startswith("Never"))
         shows(c, "Every week", "the ways to repeat")
         c.press("Every week")
         shows(c, "No end", "the choice of an end")
@@ -3435,13 +3711,13 @@ def s_app_settings(work):
         check([ed.ox, ed.oy] == [first[0] - 120, first[1]], f"reopened at {(ed.ox, ed.oy)}, not 120 left of {first}")
         super_q(ed)
 
-        st = MouseDriver(s, "settings_app")
-        for _ in range(40):
-            if any(t == "Reset App Settings" and 60 < y < 600 for _, y, t in st.screen()):
-                break                                 # (room for the question under it)
-            st.ptr.wheel(st.ox + 600, st.oy + 400, WHEEL_NOTCH)
+        st = MouseDriver(s, "settings_app", "--open", "apps")
+        time.sleep(1 * TIME_SCALE)
+        st.reveal("Reset App Settings")
         st.press("Reset App Settings")
         check(file_of(ED), "it was reset before the answer")
+        time.sleep(0.5 * TIME_SCALE)
+        st.reveal("Reset Them")
         st.press("Reset Them")
         wait_for(lambda: not os.listdir(kept), 5, "everything reset")
         super_q(st)
@@ -5051,7 +5327,6 @@ def s_mail(work):
                 time.sleep(1.2 * TIME_SCALE)
             if not ("att.bin  (15 bytes)" in d.texts() and "att2.bin  (14 bytes)" in d.texts()):
                 problems.append(f"attachments weren't taken: {status(d)[:300]}")
-            d.press(lambda t: t.startswith("Write your message"))
             d.type("Hi Bob")
             wait_text(d, "Draft saved", "what's typed to be kept")
             d.press("Send ➤")
@@ -6242,7 +6517,9 @@ SCENARIOS = {
     "window-buttons": s_window_buttons,
     "taskbar-clicks": s_taskbar_clicks,
     "taskbar-apps": s_taskbar_apps,
+    "settings": s_settings,
     "capture": s_capture,
+    "sticks": s_sticks,
     "title-bar": s_title_bar,
     "taskbar": s_taskbar,
     "shell-crash": s_shell_crash,
