@@ -1676,6 +1676,89 @@ def s_shell_crash(work):
         wait_for(lambda: not started(notes), 10, "the apps to end with the session")
 
 
+def s_shell_freeze(work):
+    """The shell freezes (its UI thread stops, as a bug might): the desktop, which asks it every
+    2 s, finds out and starts another, with the windows on its taskbar and the apps still there.
+    One that only answers, or that is stopped (a debugger), is left. Freezing while the screen
+    is locked doesn't unlock it or show anything."""
+    GREEN = (56, 128, 56)
+    with Session(work, "shell-freeze", strict=True, with_shell=True) as s:
+        compositor = s.procs[0].pid
+
+        def count(text):
+            return s.read_log("compositor").count(text)
+
+        def shell():
+            """The shell itself, not the launcher it forks."""
+            for pid in session_pids("xshell", exact=True):
+                ppid = subprocess.run(["ps", "-o", "ppid=", "-p", pid], capture_output=True, text=True).stdout.strip()
+                if ppid == str(compositor):
+                    return int(pid)
+
+        def back(n):
+            wait_for(lambda: count("Shell Surface CREATED (ID: 999)") == n, 30, f"shell {n}")
+            time.sleep(2.0 * TIME_SCALE)
+
+        def button():
+            """Where the taskbar says Calculator."""
+            before = s.read_log("xshell").count("[ui-dump] end")
+            os.kill(shell(), signal.SIGUSR1)
+            wait_for(lambda: s.read_log("xshell").count("[ui-dump] end") > before, 5, "the shell's screen")
+            block = s.read_log("xshell").rsplit("[ui-dump] begin", 1)[1].split("[ui-dump] end")[0]
+            at = re.findall(r"\[ui-dump\] (\d+),(\d+) Calculator$", block, re.M)
+            at = [(int(x), int(y)) for x, y in at if int(y) > 1000]
+            return at and at[0]
+
+        def ev(t, a=0, b=0, ch=0, mods=0):
+            c = connect()
+            c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, t, a, b, mods, ch)))
+            time.sleep(0.5 * TIME_SCALE)
+            c.close()
+
+        def freeze():
+            pid = wait_for(shell, 10, "a shell to freeze")
+            os.kill(pid, signal.SIGUSR2)
+            wait_for(lambda: "[xshell] Frozen, for a test" in s.read_log("xshell"), 5, "the shell to freeze")
+            return pid
+
+        back(1)
+        app = MouseDriver(s, "calculator")
+        wait_for(button, 10, "the window's button on the taskbar")
+
+        # Answering: left alone.
+        time.sleep(15)
+        check(count("hasn't answered") == 0, "a shell that answers was taken to have frozen")
+        # Stopped (a debugger) for longer than a frozen one has: left alone too.
+        first = shell()
+        os.kill(first, signal.SIGSTOP)
+        time.sleep(20)
+        os.kill(first, signal.SIGCONT)
+        time.sleep(4)
+        check(count("hasn't answered") == 0 and shell() == first, "a stopped shell was taken to have frozen")
+
+        frozen = freeze()
+        wait_for(lambda: count("hasn't answered for 10 s: it froze") == 1, 20, "the desktop to find it frozen")
+        wait_for(lambda: count("froze, and was stopped") == 1, 10, "the frozen shell to be stopped")
+        back(2)
+        second = shell()
+        check(second and second != frozen, "it's the same shell")
+        check(app.p.poll() is None, "the app ended with the frozen shell")
+        check(on_screen(s, GREEN, "after") > 1000, "the window is gone")
+        wait_for(button, 10, "the window's button on the new taskbar")
+        check(os.path.exists(s.log("xshell") + ".crashed"), "the frozen shell's log isn't kept")
+
+        time.sleep(61)                                       # (long enough ago not to count)
+        ev(2, 38, 1, mods=8), ev(2, 38, 0)                   # Super+L
+        wait_for(lambda: count("Lock screen registered") == 1, 15, "the lock screen")
+        freeze()
+        wait_for(lambda: count("froze, and was stopped") == 2, 30, "the frozen shell to be stopped while locked")
+        for i in range(4):
+            check(on_screen(s, GREEN, f"locked-{i}") == 0, "the desktop shows while locked")
+        back(3)
+        check(on_screen(s, GREEN, "locked") == 0, "the desktop shows with the new shell, though locked")
+        check(count("Screen unlocked") == 0, "the freeze unlocked the screen")
+
+
 def started(pid):
     try:
         os.kill(pid, 0)
@@ -4647,6 +4730,7 @@ SCENARIOS = {
     "title-bar": s_title_bar,
     "taskbar": s_taskbar,
     "shell-crash": s_shell_crash,
+    "shell-freeze": s_shell_freeze,
     "persistence": s_persistence,
     "times-up": s_times_up,
     "shell-trust": s_shell_trust,
