@@ -1243,6 +1243,23 @@ def s_hanja(work):
         ed.close()
 
 
+def s_ctrl_space(work):
+    """Ctrl+Space switches the text being typed between English and Korean, as the Hangul
+    key does: a, then 한 (g k s), then b again, in Text Editor."""
+    with Session(work, "ctrl-space") as s:
+        s.shell()
+        ed = AppDriver(s, "texteditor")
+        ed.key(30, "a")
+        ed.key(57, " ", ctrl=True)                      # to Korean
+        for code, ch in ((34, "g"), (37, "k"), (31, "s")):
+            ed.key(code, ch)
+        ed.key(57, " ", ctrl=True)                      # back: 한 is finished first
+        ed.key(48, "b")
+        wait_for(lambda: any("a\ud55cb" in t for t in ed.texts()), 10, "a한b in the text")
+        check(s.read_log("compositor").count("[ime] Toggled") == 2, "Ctrl+Space didn't toggle twice")
+        ed.close()
+
+
 def s_consent(work):
     """An app's first camera request asks the user; the answer is saved and
     replayed, and a decided app isn't asked again."""
@@ -4530,6 +4547,7 @@ SCENARIOS = {
     "touch": s_touch,
     "key-repeat": s_key_repeat,
     "hanja": s_hanja,
+    "ctrl-space": s_ctrl_space,
     "power": s_power,
     "tasks": s_tasks,
     "drop-file": s_drop_file,
