@@ -283,7 +283,8 @@ class Session:
     """A headless compositor with a throwaway $HOME, plus whatever a scenario
     starts in it. Everything is torn down on exit."""
 
-    def __init__(self, workdir, name, strict=False, config=None, browser_engine="/nonexistent"):
+    def __init__(self, workdir, name, strict=False, config=None, browser_engine="/nonexistent", with_shell=False):
+        self.with_shell = with_shell   # the compositor starts the shell, as after logging in
         self.browser_engine = browser_engine
         self.home = os.path.join(workdir, name, "home")
         self.logs = os.path.join(workdir, name)
@@ -326,7 +327,10 @@ class Session:
 
     def __enter__(self):
         argv = [os.path.join(OUT, "freebsdx"), "--headless"] + (["--strict-shell-trust"] if self.strict else [])
-        self.start("compositor", argv)
+        if self.with_shell:
+            argv.append("--with-shell")
+        self.start("compositor", argv, FBX_SHELL_LOG=self.log("xshell"),
+                   **({"FBX_UI_DUMP": "1"} if self.with_shell else {}))
         try:
             wait_for(lambda: os.path.exists(SOCK), 15, "the compositor socket")
         except BaseException:
@@ -1573,6 +1577,111 @@ def s_taskbar(work):
         wait_for(button, 10, "a new window's button")
         os.kill(app.p.pid, signal.SIGKILL)
         wait_for(lambda: not button(), 10, "the button of an app that crashed to go")
+
+
+def s_shell_crash(work):
+    """The shell crashes: another starts, with the windows that are open on its taskbar, none
+    opened a second time, and the keyboard back with the window. Crashing while the screen is
+    locked doesn't unlock it or show anything. One that only crashes is left in the end. And
+    the apps still end with the session, whichever shell started them."""
+    GREEN = (56, 128, 56)
+    state = os.path.join(work, "shell-crash", "home", ".local", "state", "freebsdx", "shell")
+    os.makedirs(state)
+    with open(os.path.join(state, "session"), "w") as f:
+        f.write("1\ncom.freebsdx.notes\n")                   # Session Restore: opens Notes
+    with Session(work, "shell-crash", strict=True, with_shell=True) as s:
+        compositor = s.procs[0].pid
+
+        def count(text):
+            return s.read_log("compositor").count(text)
+
+        def shell():
+            """The shell itself, not the launcher it forks."""
+            for pid in session_pids("xshell", exact=True):
+                ppid = subprocess.run(["ps", "-o", "ppid=", "-p", pid], capture_output=True, text=True).stdout.strip()
+                if ppid == str(compositor):
+                    return int(pid)
+
+        def crash(n):
+            pid = wait_for(shell, 10, "a shell to crash")
+            os.kill(pid, signal.SIGSEGV)
+            wait_for(lambda: count("crashed: Segmentation fault") == n, 10, "the crash to be noticed")
+            return pid
+
+        def back(n):
+            wait_for(lambda: count("Shell Surface CREATED (ID: 999)") == n, 30, f"shell {n}")
+            time.sleep(2.0 * TIME_SCALE)
+
+        def button():
+            """Where the taskbar says Calculator."""
+            before = s.read_log("xshell").count("[ui-dump] end")
+            os.kill(shell(), signal.SIGUSR1)
+            wait_for(lambda: s.read_log("xshell").count("[ui-dump] end") > before, 5, "the shell's screen")
+            block = s.read_log("xshell").rsplit("[ui-dump] begin", 1)[1].split("[ui-dump] end")[0]
+            at = re.findall(r"\[ui-dump\] (\d+),(\d+) Calculator$", block, re.M)
+            at = [(int(x), int(y)) for x, y in at if int(y) > 1000]
+            return at and at[0]
+
+        def ev(t, a=0, b=0, ch=0, mods=0):
+            c = connect()
+            c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, t, a, b, mods, ch)))
+            time.sleep(0.5 * TIME_SCALE)
+            c.close()
+
+        back(1)
+        wait_for(lambda: len(session_pids("notes", exact=True)) == 1, 15, "Session Restore to open Notes")
+        app = MouseDriver(s, "calculator")
+        wait_for(button, 10, "the window's button on the taskbar")
+
+        # With search open, which has the keyboard.
+        ev(6)
+        wait_for(lambda: not re.findall(r"\[Shell\] Input region:.*", s.read_log("compositor"))[-1].endswith("(none)"), 5, "search to open")
+        first = crash(1)
+        back(2)
+        second = shell()
+        check(second and second != first, "it's the same shell")
+        check(on_screen(s, GREEN, "after") > 1000, "the window is gone")
+        check(app.p.poll() is None, "the app ended with the shell")
+        check(len(session_pids("notes", exact=True)) == 1, "Session Restore opened Notes again")
+        notes = int(session_pids("notes", exact=True)[0])
+        check(os.getpgid(second) == os.getpgid(notes), "the new shell isn't with the apps of the one before")
+        x, y = wait_for(button, 10, "the window's button on the new taskbar")
+        ev(2, 8, 1, ord("7")), ev(2, 8, 0)                   # the keyboard: to the window again
+        wait_for(lambda: app.texts().count("7") > 1, 10, "the window to get keys")
+        app.ptr.click(app.ox + 1200 - 115, app.oy - 14)
+        wait_for(lambda: on_screen(s, GREEN, "minimized") == 0, 10, "the window to be minimized")
+        app.ptr.click(x + 5, y + 6)
+        wait_for(lambda: on_screen(s, GREEN, "back") > 1000, 10, "the new taskbar to bring it back")
+        check(os.path.exists(s.log("xshell") + ".crashed"), "the crashed shell's log isn't kept")
+
+        time.sleep(61)                                       # (long enough ago not to count)
+        ev(2, 38, 1, mods=8), ev(2, 38, 0)                   # Super+L
+        wait_for(lambda: count("Lock screen registered") == 1, 15, "the lock screen")
+        crash(2)
+        for i in range(8):
+            check(on_screen(s, GREEN, f"locked-{i}") == 0, "the desktop shows while locked")
+        back(3)
+        check(on_screen(s, GREEN, "locked") == 0, "the desktop shows with the new shell, though locked")
+        check(count("Screen unlocked") == 0, "the crash unlocked the screen")
+
+        crash(3), back(4)
+        crash(4), back(5)
+        crash(5)
+        wait_for(lambda: count("It keeps ending: no other is started") == 1, 5, "it to be left")
+        time.sleep(8)
+        check(shell() is None and count("SPAWNING xshell") == 5, "a shell that keeps crashing was started again")
+        check(count("Screen unlocked") == 0, "the screen was unlocked")
+
+        os.kill(compositor, signal.SIGTERM)
+        wait_for(lambda: not started(notes), 10, "the apps to end with the session")
+
+
+def started(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return "Z" not in subprocess.run(["ps", "-o", "state=", "-p", str(pid)], capture_output=True, text=True).stdout
 
 
 def s_shell_keyboard(work):
@@ -4537,6 +4646,7 @@ SCENARIOS = {
     "taskbar-clicks": s_taskbar_clicks,
     "title-bar": s_title_bar,
     "taskbar": s_taskbar,
+    "shell-crash": s_shell_crash,
     "persistence": s_persistence,
     "times-up": s_times_up,
     "shell-trust": s_shell_trust,
