@@ -25,8 +25,13 @@ def desktop_appears(t):
 def pointer_moves(t):
     """The pointer goes where it's sent, and stops at the screen's edge."""
     t.d.pointer.to(321, 234)
-    check(t.d.pointer_at() == (321.0, 234.0), f"the pointer is at {t.d.pointer_at()}")
+    # (Injected moves are taken in at the next frame, which may take a while to draw.)
+    try:
+        e2e.wait_for(lambda: t.d.pointer_at() == (321.0, 234.0), 3, "the pointer")
+    except e2e.Failed:
+        check(False, f"the pointer is at {t.d.pointer_at()}")
     t.d.pointer.to(99999, 99999)
+    time.sleep(0.5)
     x, y = t.d.pointer_at()
     info = t.d.info()
     check(x <= info["width"] and y <= info["height"], f"the pointer left the screen: {x}, {y}")
