@@ -1410,6 +1410,33 @@ def s_window_buttons(work):
         two.close()
 
 
+def s_taskbar_clicks(work):
+    """A press on the taskbar is the taskbar's: while an app has the focus, and where a
+    window reaches under it; closing what it opened gives the app its keys back."""
+    with Session(work, "taskbar-clicks") as s:
+        bar = MouseDriver(s, "xshell")
+        plain = len(bar.texts())
+
+        def opens(what):
+            bar.ptr.click(46, 1040)
+            wait_for(lambda: len(bar.texts()) > plain + 10, 8, f"the Apps menu, {what}")
+            bar.ptr.click(46, 1040)
+            wait_for(lambda: len(bar.texts()) <= plain + 4, 8, f"the Apps menu to go, {what}")
+
+        ed = MouseDriver(s, "texteditor")
+        opens("an app in front")
+        ed.type("12")
+        wait_for(lambda: any("12" in t for t in ed.texts()), 8, f"the keys to go to the app again: {ed.texts()[:20]}")
+        ed.ptr.drag(ed.ox + 300, ed.oy - 14, -ed.ox, 200, steps=8)
+        time.sleep(2.0 * TIME_SCALE)
+        ed.locate((600, 600))
+        check(abs(ed.ox) <= 2, f"the window is at {ed.ox}, not at the left")
+        opens("a window under its button")
+        check(ed.p.poll() is None, "the app ended")
+        ed.close()
+        bar.close()
+
+
 def s_title_bar(work):
     """An app that draws its own title bar (Terminal's tabs): its window starts with it,
     a tab and the buttons after them take clicks, the rest of the bar moves the window and
@@ -4423,6 +4450,7 @@ SCENARIOS = {
     "replies": s_replies,
     "window-chrome": s_window_chrome,
     "window-buttons": s_window_buttons,
+    "taskbar-clicks": s_taskbar_clicks,
     "title-bar": s_title_bar,
     "persistence": s_persistence,
     "times-up": s_times_up,
