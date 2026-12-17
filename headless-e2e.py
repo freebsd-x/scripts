@@ -1622,10 +1622,11 @@ def s_shell_crash(work):
             at = [(int(x), int(y)) for x, y in at if int(y) > 1000]
             return at and at[0]
 
-        def ev(t, a=0, b=0, ch=0, mods=0):
+        def ev(t, a=0, b=0, ch=0, mods=0, settle=True):
             c = connect()
             c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, t, a, b, mods, ch)))
-            time.sleep(0.5 * TIME_SCALE)
+            if settle:
+                time.sleep(0.5 * TIME_SCALE)
             c.close()
 
         back(1)
@@ -1646,7 +1647,8 @@ def s_shell_crash(work):
         notes = int(session_pids("notes", exact=True)[0])
         check(os.getpgid(second) == os.getpgid(notes), "the new shell isn't with the apps of the one before")
         x, y = wait_for(button, 10, "the window's button on the new taskbar")
-        ev(2, 8, 1, ord("7")), ev(2, 8, 0)                   # the keyboard: to the window again
+        # The keyboard: to the window again. (Let go at once: held 500 ms, a key repeats.)
+        ev(2, 8, 1, ord("7"), settle=False), ev(2, 8, 0)
         wait_for(lambda: app.texts().count("7") > 1, 10, "the window to get keys")
         app.ptr.click(app.ox + 1200 - 115, app.oy - 14)
         wait_for(lambda: on_screen(s, GREEN, "minimized") == 0, 10, "the window to be minimized")
@@ -1709,10 +1711,11 @@ def s_shell_freeze(work):
             at = [(int(x), int(y)) for x, y in at if int(y) > 1000]
             return at and at[0]
 
-        def ev(t, a=0, b=0, ch=0, mods=0):
+        def ev(t, a=0, b=0, ch=0, mods=0, settle=True):
             c = connect()
             c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, t, a, b, mods, ch)))
-            time.sleep(0.5 * TIME_SCALE)
+            if settle:
+                time.sleep(0.5 * TIME_SCALE)
             c.close()
 
         def freeze():
