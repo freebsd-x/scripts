@@ -4297,8 +4297,16 @@ def s_idle_lock(work):
         time.sleep(0.5)
         check(on_screen(s, (0, 0, 0), "dark") > 50000, "a dark screen isn't black")
         c = connect()
+        ev(c, INPUT_MOUSE_MOVE, 1, 0)                   # a mouse that trembles: still dark
+        time.sleep(1.5)
+        check(count(s, "[Idle] Screen on") == 0, "a pointer moving one unit woke it")
+        ev(c, INPUT_MOUSE_MOVE, 40, 10)                 # one that's moved
+        wait_for(lambda: count(s, "[Idle] Screen on") == 1, 5, "the mouse to wake it")
+        check(count(s, "[Idle] Woken by the pointer moving (40,10)") == 1, "it doesn't say what woke it")
+        wait_for(lambda: count(s, "[Idle] Screen off") == 2, 15, "the screen to go dark again")
         ev(c, 2, 30, 1, ord("a")), ev(c, 2, 30, 0)
-        wait_for(lambda: count(s, "[Idle] Screen on") == 1, 5, "a key to wake it")
+        wait_for(lambda: count(s, "[Idle] Screen on") == 2, 5, "a key to wake it")
+        check(count(s, "[Idle] Woken by key 30 (down)") == 1, "it doesn't say the key woke it")
         check(count(s, "Screen unlocked") == 0, "waking it unlocked it")
 
         # Passing for the lock screen, and guessing at the password.
