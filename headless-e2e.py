@@ -1750,7 +1750,7 @@ def s_capture(work):
         wait_for(lambda: session_pids("imageviewer", exact=True), 15, "Image Viewer to start")
         time.sleep(3 * TIME_SCALE)
         for pid in session_pids("imageviewer", exact=True):
-            os.kill(pid, signal.SIGTERM)
+            os.kill(int(pid), signal.SIGTERM)
         check(len(pictures()) == 2, "marking up changed the pictures there are")
 
         # A video: what's on the screen, until Stop in the taskbar.
@@ -1777,7 +1777,8 @@ def s_capture(work):
         bar.press("Start Recording")
         wait_for(lambda: any(stop(t) for t in bar.texts()), 10, "the second recording")
         time.sleep(3 * TIME_SCALE)
-        bar.ptr.s.send(xbus_msg("com.freebsdx.Lock", 1, b""))
+        for down in (1, 0):                                   # Super+L
+            bar.ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 38, down, 8, 0)))
         wait_for(lambda: "Screen locked" in s.read_log("compositor"), 10, "the screen to lock")
         wait_for(lambda: not any(stop(t) or t.startswith("Saving") for t in bar.texts()), 20, "the recording to end when the screen locks")
         check(len(videos()) == 2, f"videos: {videos()}")
@@ -1879,7 +1880,7 @@ def s_taskbar_apps(work):
         ptr.click(icon(1), 1040)
         wait_for(lambda: front(1), 15, "the pinned app to start")
         for pid in session_pids("calculator", exact=True):
-            os.kill(pid, signal.SIGKILL)
+            os.kill(int(pid), signal.SIGKILL)
         wait_for(lambda: free(1), 10, "the mark to go with an app that was killed")
 
         # To the screen's edges, and out again. (It says itself where it is.)
@@ -1892,7 +1893,7 @@ def s_taskbar_apps(work):
                 ed.ptr._inject(INPUT_MOUSE_MOVE, (to[0] - frm[0]) // 8, (to[1] - frm[1]) // 8)
             ed.ptr._inject(INPUT_MOUSE_MOVE, 2000 if to[0] > 1900 else -2000 if to[0] < 10 else 0, -2000 if to[1] < 10 else 0)
             ed.ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 0)
-            time.sleep(1.0 * TIME_SCALE)
+            time.sleep(2.5 * TIME_SCALE)                      # (it glides there, slower and slower)
             ed.locate(at)
             check((ed.ox, ed.oy) == want, f"{what}: its content is at {ed.ox}, {ed.oy}, not {want}")
         dropped((home[0] + 300, home[1] - 14), (0, 500), (300, 500), (0, 28), "dragged to the left edge")
@@ -1903,6 +1904,13 @@ def s_taskbar_apps(work):
         ed.ptr.drag(960, 14, 0, 240, steps=8)
         ed.locate((960, 500))
         check(ed.ox > 100 and ed.oy > 200, f"not pulled out of the top: {ed.ox}, {ed.oy}")
+
+        # A window that reaches under the taskbar: what's pressed there is the taskbar.
+        ed.ptr.drag(ed.ox + 300, ed.oy - 14, -ed.ox, 0, steps=8)
+        n = len(bar.texts())
+        bar.ptr.click(46, 1040)
+        wait_for(lambda: len(bar.texts()) > n + 10, 5, "the Apps menu, with a window under its button")
+        bar.ptr.click(46, 1040)
         ed.close()
         bar.close()
 
