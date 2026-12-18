@@ -7443,6 +7443,111 @@ def s_update_badge(work):
             os.environ["FBX_PKG_UPDATES"] = saved
 
 
+def s_assistant_stream(work):
+    """The Assistant's answer shows as it's written: a fake OpenAI-style server streams
+    its call for the time (in pieces), then its answer a few words at a time, and
+    holds back the rest partway; by then the first words must be on screen and the
+    rest not. Then the whole answer, and the call put back together in the history."""
+    import http.server
+    import json
+
+    words = ["STREAMED", " one", " two", " three", " four", " five."]
+    hold_at = 4                                  # "four" waits for the test
+
+    class StreamingServer:
+        def __init__(self):
+            self.requests = []
+            self.gate = threading.Event()        # set: the held-back words may go
+            self.holding = threading.Event()     # set: the first words are sent
+            outer = self
+
+            class Handler(http.server.BaseHTTPRequestHandler):
+                def do_POST(self):
+                    body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+                    outer.requests.append(body)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Cache-Control", "no-cache")
+                    self.end_headers()
+
+                    def send(obj):
+                        self.wfile.write(b"data: " + json.dumps(obj).encode() + b"\n\n")
+                        self.wfile.flush()
+
+                    def delta(d, finish=None):
+                        send({"choices": [{"index": 0, "delta": d, "finish_reason": finish}]})
+
+                    if body["messages"][-1].get("role") != "tool":
+                        # The call for the time, its arguments split across pieces.
+                        delta({"role": "assistant", "content": None, "tool_calls": [{"index": 0, "id": "call_s1",
+                               "type": "function", "function": {"name": "get_current_time", "arguments": ""}}]})
+                        delta({"tool_calls": [{"index": 0, "function": {"arguments": "{"}}]})
+                        delta({"tool_calls": [{"index": 0, "function": {"arguments": "}"}}]}, "tool_calls")
+                    else:
+                        delta({"role": "assistant", "content": ""})
+                        for i, w in enumerate(words):
+                            if i == hold_at:
+                                outer.holding.set()
+                                outer.gate.wait(30)
+                            delta({"content": w})
+                            time.sleep(0.05)
+                        delta({}, "stop")
+                    self.wfile.write(b"data: [DONE]\n\n")
+                    self.wfile.flush()
+
+                def log_message(self, *a):
+                    pass
+
+            self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            self.port = self.httpd.server_address[1]
+            threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+        def close(self):
+            self.gate.set()
+            self.httpd.shutdown()
+            self.httpd.server_close()
+
+    with Session(work, "assistant-stream", strict=True) as s:
+        server = StreamingServer()
+        try:
+            store = os.path.join(s.home, ".freebsdx-assistant")
+            os.makedirs(store, mode=0o700, exist_ok=True)
+            with open(os.path.join(store, "settings.json"), "w") as f:
+                json.dump({"server": "custom-openai", "servers": {"custom-openai": {
+                    "url": f"http://127.0.0.1:{server.port}/v1", "model": "fake-model"}}}, f)
+            s.shell()
+            app = AppDriver(s, "assistant")
+            asked = s.read_log("compositor").count("Consent: asking")
+            app.type("what time is it")
+            app.enter()
+            wait_for(lambda: s.read_log("compositor").count("Consent: asking") > asked, 20, "the network consent prompt")
+            h, x, y = map(int, wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")),
+                                        10, "the consent card")[-1])
+            ptr = Pointer()
+            ptr.click(x + 425, y + h - 61)                         # Allow
+            ptr.close()
+
+            # Partway through: the words so far are shown, the rest isn't yet.
+            wait_for(server.holding.is_set, 20, "the server to be partway through its answer")
+            screen = lambda: "\n".join(app.texts())
+            wait_for(lambda: "Assistant: STREAMED one two three" in screen(), 10,
+                     f"the first words on screen while the answer is still coming ({app.texts()[:12]})")
+            check("four" not in screen(), "words shown before the server sent them")
+            server.gate.set()
+            wait_for(lambda: "Assistant: STREAMED one two three four five." in screen(), 10, "the whole answer")
+            check(screen().count("STREAMED") == 1, "the answer was shown twice (streamed, then again whole)")
+
+            check(len(server.requests) == 2 and all(r.get("stream") is True for r in server.requests),
+                  f"not asked for streamed answers: {[r.get('stream') for r in server.requests]}")
+            call = server.requests[1]["messages"][-2]["tool_calls"][0]
+            check(call["id"] == "call_s1" and call["function"] == {"name": "get_current_time", "arguments": "{}"},
+                  f"the streamed call wasn't put back together: {call}")
+            check(server.requests[1]["messages"][-1].get("tool_call_id") == "call_s1", "the time didn't go back to its call")
+            app.close()
+        finally:
+            server.close()
+
+
 SCENARIOS = {
     "window-resize": s_window_resize,
     "sharp": s_sharp,
@@ -7527,6 +7632,7 @@ SCENARIOS = {
     "assistant-chat": s_assistant_chat,
     "update-badge": s_update_badge,
     "tabs": s_tabs,
+    "assistant-stream": s_assistant_stream,
 }
 
 
