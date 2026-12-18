@@ -75,6 +75,7 @@ SCENARIOS = {
     "mail": s_mail,
     "notices": s_notices,
     "volume": s_volume,
+    "chime": s_chime,
     "emoji": s_emoji,
     "widgets": s_widgets,
     "search": s_search,

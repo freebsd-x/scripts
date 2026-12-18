@@ -163,6 +163,32 @@ def s_volume(work):
         keys.close()
 
 
+def s_chime(work):
+    """A notification's chime plays once: each one used to open a stream the mixer
+    went round for ever (an endless beep after login) and none was closed. Now the
+    one before is closed when the next starts, so the shell keeps at most one."""
+    A, N = "com.freebsdx.Audio", "com.freebsdx.Notification"
+    LIST_STREAMS, POST = 0x09, 1
+
+    def streams():
+        r = call(A, LIST_STREAMS, struct.pack("<I", 0))
+        check(r is not None, "ListStreams wasn't answered")
+        return struct.unpack_from("<II", struct.unpack(XBUS_FMT, r[:struct.calcsize(XBUS_FMT)])[4])[1]
+
+    with Session(work, "chime") as s:
+        s.shell()
+        before = streams()
+        for i in range(3):
+            check(call(N, POST, struct.pack("<II48s156s44s", 0, 0, f"Ping {i}".encode(), b"a chime",
+                                            b"com.example.pinger")) is not None, "Post wasn't answered")
+            time.sleep(1.0 * base.TIME_SCALE)
+        log = lambda: s.read_log("compositor")
+        wait_for(lambda: log().count(" opened by ") - log().count(" closed.") <= before + 1 and
+                 log().count(" opened by ") >= 3, 5,
+                 f"the chimes to be closed: {log().count(' opened by ')} opened, {log().count(' closed.')} closed")
+        check(streams() <= before + 1, f"{streams()} streams open after three chimes (before: {before})")
+
+
 def s_smoke_tools(work):
     """Every freebsdx-*-smoke tool passes against a fresh compositor."""
     tools = sorted(f for f in os.listdir(base.OUT) if f.startswith("freebsdx-") and f.endswith("-smoke"))
