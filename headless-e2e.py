@@ -7146,7 +7146,7 @@ def s_tabs(work):
     """The Browser's tabs, a process each, are one window: a Ctrl+click opens a link in a tab
     behind this one, the taskbar has one button for them all (one window: "Web Browser,
     open", not "2 windows"), Ctrl+2 brings the second to the front in the same place, and Ctrl+W closes it,
-    the first coming back."""
+    the first coming back. Ctrl+T opens a blank tab, where an address typed opens."""
     GREEN, BLUE = (40, 180, 60), (40, 40, 220)
     rgb = lambda c: "rgb(%d,%d,%d)" % c
     one = (f"<!doctype html><title>Tab One</title><style>body {{ margin: 0 }}</style>"
@@ -7190,6 +7190,14 @@ def s_tabs(work):
             b.key(17, ctrl=True)  # Ctrl+W: in the second tab's own process now, which has the keys
             wait_for(lambda: on_screen(s, GREEN, "tabs3") > 20000, 10, "the first tab back when the second closes")
             wait_for(one, 10, "the one button again")
+            # Ctrl+T: a blank new tab in front, its address field empty and taking what's typed.
+            b.key(20, ctrl=True)
+            wait_for(lambda: on_screen(s, GREEN, "tabs4") < 1000, 15, "the new tab, blank, in front")
+            check(on_screen(s, BLUE, "tabs4b") < 1000, "the new tab isn't blank")
+            check(one(), f"one button with the new tab too: {bar()}")
+            b.type(f"http://127.0.0.1:{site.port}/two")
+            b.enter()
+            wait_for(lambda: on_screen(s, BLUE, "tabs5") > 20000, 15, "the address typed in the new tab to open there")
             ptr.close()
     finally:
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
