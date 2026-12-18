@@ -3604,13 +3604,14 @@ def s_notices(work):
             shows(what)
         check(stat.S_IMODE(os.stat(kept).st_mode) == 0o600, "others can read the list")
 
-        # Put off: away for now.
+        # One choice on each: its ✕ clears it (no rows of put-off buttons).
         rows = d.screen()
+        check(not any(t.strip() in ("5 min", "15 min", "1 h", "Later:") for _, _, t in rows), f"put-off buttons are back: {d.texts()[:40]}")
         y = next(y for x, y, t in rows if t == "From elsewhere")
-        x, y = min(((x, yy) for x, yy, t in rows if t == "5 min" and yy > y), key=lambda p: p[1])
+        x, y = min(((x, yy) for x, yy, t in rows if t.strip() == "✕" and abs(yy - y) < 24), key=lambda p: abs(p[1] - y))
         d.ptr.click(d.ox + x + 5, d.oy + y + 6)
         gone("From elsewhere")
-        check("until=" in saved(), "putting it off wasn't kept")
+        check("title=From elsewhere" not in saved(), "clearing it wasn't kept")
         d.press("Mute")
         wait_for(lambda: "muted=Testing" in saved(), 5, "the muted app to be kept")
         check(post("Testing", "Not wanted", "") == 0, "a muted app's notice was taken")
