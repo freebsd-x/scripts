@@ -1,0 +1,108 @@
+# Laptop checklist
+
+Things to try by hand on a laptop running the FreeBSD-X desktop, and what should
+happen. Written for the ZenBook 13 (UX331UAL), but nothing in it is specific to it.
+
+**Before you start**
+
+- Save your work: tests 3, 4 and 12 put the laptop to sleep.
+- Run `fbx-hwreport` once and keep the file it writes.
+- For each test:
+  1. Run `laptop/laptop-log.sh mark` in the Terminal.
+  2. Do the test.
+  3. Run `laptop/laptop-log.sh show` and paste its output next to the result.
+
+Write down the result of each test as **pass**, **fail** (and what happened
+instead), or **n/a**.
+
+## Power
+
+1. **Battery on the taskbar.** Unplug the charger.
+   - Expect: the battery icon shows a percentage and stops showing the plug within
+     a few seconds. Plug it back in: the plug returns.
+   - Note how long each change took.
+2. **Battery in Settings.** Open Settings, Power, Battery; and Battery Health in Quick Settings.
+   - Expect: the same percentage as the taskbar, and a time left while unplugged.
+     Battery Health shows the battery's wear.
+3. **Sleep from the menu.** Choose Sleep from the power menu. Wait 30 seconds, then
+   press a key or open the lid.
+   - Expect: the screen goes dark and the power light changes.
+   - On wake, expect the lock screen. After you log in, expect all of these to
+     work again: Wi-Fi, sound, the touchpad, and the brightness keys.
+   - Log: `[Sleep]` lines, then `[Idle] Woken by …`.
+4. **Close the lid.** In Settings, Power, set "When Lid Closes" to Sleep.
+   Close the lid for 30 seconds, then open it.
+   - Expect: the same as test 3.
+   - Log: `[Idle] Lid closed`, then `[Idle] Lid opened`.
+   - With the setting on "Nothing", expect only the screen to go dark.
+5. **Leave it alone.** Don't touch anything for the time set under Settings,
+   Lock Screen, "Turn Screen Off After" (pick 2 m for the test).
+   - Expect: the screen dims, then goes dark, and stays dark until you touch a key
+     or the touchpad.
+   - Log: the `[Idle] Woken by …` line names what woke it. Write it down if you
+     didn't touch it.
+6. **Heat and fan.** With nothing open, plugged in, run
+   `sysctl -n hw.acpi.thermal.tz0.temperature dev.cpu.0.freq` a few times over a
+   minute.
+   - Expect: under about 55°C, and a CPU frequency that drops when idle.
+   - Note the power profile in Settings, Power Profiles (Performance, Balanced,
+     Power-Saver), and whether changing it changes the numbers.
+
+## Screen and keys
+
+7. **Brightness keys.** Press brightness down and up, from the dimmest to the
+   brightest.
+   - Expect: the screen changes in even steps, a level indicator shows, and the
+     dimmest step is still readable.
+   - Log: `[BacklightService]` lines.
+8. **Volume keys.** Press mute, volume down and volume up.
+   - Expect: an indicator shows the level, and the sound changes.
+9. **Other function keys.** Press each remaining top-row key (keyboard backlight,
+   screen switch, airplane mode, touchpad off, and the like).
+   - Note which ones do something and which do nothing.
+10. **External screen.** Plug in an HDMI monitor, then unplug it.
+    - Expect: on plugging in, the desktop extends onto it within a few seconds, and
+      Settings, Display shows both screens.
+    - Expect: on unplugging, windows on it move back to the laptop's screen.
+    - Log: `[DisplayService]` lines.
+
+## Input
+
+11. **Touchpad.**
+    - A one-finger tap should click, and a two-finger tap should right-click.
+    - Two fingers should scroll, in the direction set by "Natural scroll" under
+      Mouse & Pointer in Quick Settings. "Tap to click" there should turn tapping
+      on and off.
+    - The pointer shouldn't move while you type.
+    - Note any gesture that does something unexpected.
+
+## Sound
+
+12. **Speakers and headphones.** Play something in Music Player.
+    - Expect: it plays through the laptop's speakers, not HDMI.
+    - Plug in headphones: it moves to them. Unplug them: it moves back.
+    - Put the laptop to sleep and wake it: it still plays.
+    - Note which output Settings, Sound, Output shows as chosen.
+    - Log: `[AudioService]` lines.
+
+## Network
+
+13. **Wi-Fi.**
+    - From Quick Settings, join your network. Note how long it takes.
+    - Run `fetch -o /dev/null https://download.freebsd.org/ftp/README.TXT` in the
+      Terminal: it should work.
+    - Walk to a far room and back: it should stay connected.
+    - Turn Wi-Fi off and on in Quick Settings: it should rejoin by itself.
+    - Log: `[NetworkService]` lines.
+14. **Bluetooth.** In Settings, Bluetooth, turn it on and pair one device: a mouse,
+    keyboard or headset.
+    - Expect: it's found and pairs, and it works.
+    - After sleep and wake, it should reconnect.
+    - Note the device's name and type. Most new earbuds and many new mice are
+      "Bluetooth Low Energy" only, which FreeBSD doesn't support yet. Not finding
+      them is expected; note it anyway.
+    - Log: `[BluetoothService]` lines.
+
+## Afterwards
+
+Run `fbx-hwreport` again, and send both reports with your notes.
