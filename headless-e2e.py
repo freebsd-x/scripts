@@ -4184,7 +4184,7 @@ addEventListener("mousedown", e => document.body.style.background =
         top = min(rows)
         xs = [x for x in range(ow) if near(x, top + 4)]
         mouse = Pointer()
-        mouse.click(max(xs) - 138 - 72 - 6 - 68, top - 22)  # "Open in Chromium", before the room to drag and the window's buttons
+        mouse.click(max(xs) - 74, top - 22)                 # "Open in Chromium", at the toolbar's right end (the window's buttons are in the tab row above)
         mouse.close()
         wait_for(lambda: chrome(), 60, "Open in Chromium to start Chromium")
         # Ours closed, the page still shows: Chromium has it.
@@ -4579,7 +4579,7 @@ def s_webhover(work):
         s.shell()
         s.start("browser", [os.path.join(OUT, "browser"), "file://" + path])
         wait_for(lambda: on_screen(s, GREY, "hover0") > 2000, 20, "the page")
-        ptr, OX, OY = Pointer(), 360, 146        # where a window's page is
+        ptr, OX, OY = Pointer(), 360, 186        # where a window's page is (under its tab row and toolbar)
         def move(x, y):
             ptr._inject(INPUT_MOUSE_MOVE, -10000, -10000)
             ptr._inject(INPUT_MOUSE_MOVE, OX + x, OY + y)
@@ -4624,7 +4624,7 @@ def s_webbusy(work):
         s.start("browser", [os.path.join(OUT, "browser"), "file://" + path])
         said = lambda text: text in s.read_log("browser")
         wait_for(lambda: on_screen(s, GREEN, "busy0") > 2000, 20, "the page")
-        ptr, OX, OY = Pointer(), 360, 146
+        ptr, OX, OY = Pointer(), 360, 186
         ptr._inject(INPUT_MOUSE_MOVE, -10000, -10000)
         ptr._inject(INPUT_MOUSE_MOVE, OX + 300, OY + 300)
         wait_for(lambda: said("busy;"), 10, "the script to start")
@@ -4640,6 +4640,59 @@ def s_webbusy(work):
         wait_for(lambda: said("free true;"), 15, "the script to end")
         wait_for(lambda: said("clicked low;"), 10, "the click, after it, where it was scrolled to")
         ptr.close()
+
+
+def s_tabs(work):
+    """The Browser's tabs, a process each, are one window: a Ctrl+click opens a link in a tab
+    behind this one, the taskbar has one button for them all (the title of the one in
+    front), Ctrl+2 brings the second to the front in the same place, and Ctrl+W closes it,
+    the first coming back."""
+    GREEN, BLUE = (40, 180, 60), (40, 40, 220)
+    rgb = lambda c: "rgb(%d,%d,%d)" % c
+    one = (f"<!doctype html><title>Tab One</title><style>body {{ margin: 0 }}</style>"
+           f"<a href=/two style='display:block;height:600px;background:{rgb(GREEN)}'>two</a>").encode()
+    two = f"<!doctype html><title>Tab Two</title><body style='margin:0;background:{rgb(BLUE)}'>".encode()
+    site = FakeWebServer(extra={"/one": ("text/html", one), "/two": ("text/html", two)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "tabs") as s:
+            s.start("xshell", [os.path.join(OUT, "xshell")], FBX_UI_DUMP="1")
+            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            time.sleep(2.0 * TIME_SCALE)
+            shell = s.procs[-1]
+
+            def bar():
+                """The titles on the taskbar."""
+                before = s.read_log("xshell").count("[ui-dump] end")
+                os.kill(shell.pid, signal.SIGUSR1)
+                wait_for(lambda: s.read_log("xshell").count("[ui-dump] end") > before, 5, "the shell's screen")
+                block = s.read_log("xshell").rsplit("[ui-dump] begin", 1)[1].split("[ui-dump] end")[0]
+                return [m[2] for m in re.findall(r"\[ui-dump\] (\d+),(\d+) (.*)$", block, re.M) if int(m[1]) > 1000]
+
+            b = AppDriver(s, "browser", f"http://127.0.0.1:{site.port}/one")
+            wait_for(lambda: on_screen(s, GREEN, "tabs0") > 20000, 20, "the first page")
+            wait_for(lambda: "Tab One" in bar(), 10, "its button on the taskbar")
+            ptr = Pointer()
+            ptr.to(360 + 300, 186 + 200)
+            time.sleep(0.2)
+            for down in (1, 0):   # Ctrl+click
+                ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, INPUT_MOUSE_BUTTON, BTN_LEFT, down, 2, 0)))
+                time.sleep(0.1)
+            wait_for(lambda: "/two" in site.requests, 15, "the link's page to be asked for")
+            time.sleep(3.0 * TIME_SCALE)
+            check(on_screen(s, GREEN, "tabs1") > 20000 and on_screen(s, BLUE, "tabs1b") < 1000, "the first tab stays in front")
+            titles = bar()
+            check(titles.count("Tab One") == 1 and "Tab Two" not in titles, f"one button, the front tab's: {titles}")
+            b.key(3, ctrl=True)   # Ctrl+2
+            wait_for(lambda: on_screen(s, BLUE, "tabs2") > 20000, 10, "the second tab in front")
+            wait_for(lambda: (lambda t: t.count("Tab Two") == 1 and "Tab One" not in t)(bar()), 10, "the button to say the second tab's title")
+            b.key(17, ctrl=True)  # Ctrl+W: in the second tab's own process now, which has the keys
+            wait_for(lambda: on_screen(s, GREEN, "tabs3") > 20000, 10, "the first tab back when the second closes")
+            wait_for(lambda: (lambda t: t.count("Tab One") == 1 and "Tab Two" not in t)(bar()), 10, "the first tab's button again")
+            ptr.close()
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
 
 
 def s_window_resize(work):
@@ -4667,11 +4720,14 @@ def s_window_resize(work):
     site = FakeWebServer(extra={"/resize": ("text/html", page), "/start": ok, "/size": ok, "/wide": ok})
     said = lambda what: [r.split("?")[1].split("&")[0] for r in list(site.requests) if r.startswith("/" + what + "?")]
 
+    TABS = 40   # the Browser's tab row, in its window's title bar: the page has the rest
+
     def laid_out(w, h):
+        h -= TABS
         return f"{w},{h},{w},{h},{'none' if w <= 1500 else 'block'}"
 
     def is_now(s, w, h, what):
-        wait_for(lambda: said("size")[-1:] == [laid_out(w, h)], 15, f"the page to be {w}x{h} ({what}): it said {said('size')[-3:]}")
+        wait_for(lambda: said("size")[-1:] == [laid_out(w, h)], 15, f"the page to be {w}x{h - TABS} ({what}): it said {said('size')[-3:]}")
         time.sleep(1.5 * TIME_SCALE)   # (the window's move there ends)
         # A quarter of the pixels are looked at.
         for colour, pixels, name in ((RED, 100 * 100, "fixed"), (BLUE, w * 40, "band"), (ORANGE, 100 * 40, "low"),
@@ -4947,6 +5003,7 @@ SCENARIOS = {
     "smoke-tools": s_smoke_tools,
     "assistant-chat": s_assistant_chat,
     "update-badge": s_update_badge,
+    "tabs": s_tabs,
 }
 
 
