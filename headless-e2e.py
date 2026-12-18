@@ -4718,6 +4718,146 @@ def s_window_resize(work):
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
 
 
+def s_assistant_chat(work):
+    """The Assistant talks to a server the user chose (a fake OpenAI-style one on
+    this machine): the desktop asks before the first connection; with Allow the
+    question goes out, the server's tool call (the time) is answered, and the reply
+    is shown; the server is remembered. With Don't Allow nothing reaches it and the
+    app says how to turn the network back on."""
+    import http.server
+    import json
+
+    class FakeServer:
+        """Answers /v1/chat/completions: first with a call to get_current_time, then
+        (once that result comes back) with words the test looks for."""
+
+        def __init__(self):
+            self.requests = []          # (headers, body) of each POST
+            outer = self
+
+            class Handler(http.server.BaseHTTPRequestHandler):
+                def do_POST(self):
+                    body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+                    outer.requests.append((dict((k.lower(), v) for k, v in self.headers.items()), body, self.path))
+                    last = (body.get("messages") or [{}])[-1]
+                    if last.get("role") == "tool":
+                        msg = {"role": "assistant", "content": "FAKE-REPLY: it is " + last.get("content", "")[:40]}
+                        reply = {"choices": [{"finish_reason": "stop", "message": msg}]}
+                    else:
+                        call = {"id": "call_1", "type": "function",
+                                "function": {"name": "get_current_time", "arguments": "{}"}}
+                        reply = {"choices": [{"finish_reason": "tool_calls",
+                                              "message": {"role": "assistant", "content": None, "tool_calls": [call]}}]}
+                    data = json.dumps(reply).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+
+                def log_message(self, *a):
+                    pass
+
+            self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)   # a free port
+            self.port = self.httpd.server_address[1]
+            threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+        def close(self):
+            self.httpd.shutdown()
+            self.httpd.server_close()
+
+    def set_up(s, server):
+        store = os.path.join(s.home, ".freebsdx-assistant")
+        os.makedirs(store, mode=0o700, exist_ok=True)
+        settings = {"server": "custom-openai", "servers": {"custom-openai": {
+            "url": f"http://127.0.0.1:{server.port}/v1", "model": "fake-model", "key": "test-key"}}}
+        with open(os.path.join(store, "settings.json"), "w") as f:
+            json.dump(settings, f)
+        os.chmod(os.path.join(store, "settings.json"), 0o600)
+
+    def ask(app, question):
+        app.type(question)
+        app.enter()
+
+    def answer_card(s, allow, asked_before):
+        wait_for(lambda: s.read_log("compositor").count("Consent: asking") > asked_before, 20, "the network consent prompt")
+        # The card is a 460-wide layer of the shell's input region; this one is taller
+        # than s_consent's by the line naming the server, so its buttons are placed
+        # from its bottom edge.
+        m = wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")), 10, "the consent card")
+        h, x, y = map(int, m[-1])
+        ptr = Pointer()
+        ptr.click(x + (425 if allow else 345), y + h - 61)             # Allow / Don't Allow
+        ptr.close()
+
+    def shown(app, text, what):
+        wait_for(lambda: any(text in t for t in app.texts()), 20, f"{what} ({text!r} in {app.texts()[:20]})")
+
+    # app-permissions: "app net cam mic fs gpu"; the servers agreed to are in the config.
+    net = lambda s: re.search(r"^com\.freebsdx\.assistant (\S)",
+                              open(os.path.join(s.home, ".freebsdx", "app-permissions")).read(), re.M)
+    def config(s):
+        path = os.path.join(s.home, ".config", "freebsd-x", "config")
+        return open(path).read() if os.path.exists(path) else ""   # nothing saved yet
+
+    with Session(work, "assistant-allow", strict=True) as s:
+        server = FakeServer()
+        try:
+            set_up(s, server)
+            s.shell()
+            app = AppDriver(s, "assistant")
+            asked = s.read_log("compositor").count("Consent: asking")
+            ask(app, "what time is it")
+            answer_card(s, True, asked)
+            shown(app, "FAKE-REPLY: it is ", "the server's reply in the conversation")
+            check(len(server.requests) == 2, f"expected 2 requests (question, tool result), got {len(server.requests)}")
+            headers, first, path = server.requests[0]
+            check(path == "/v1/chat/completions", f"posted to {path}")
+            check(headers.get("authorization") == "Bearer test-key", f"key header: {headers.get('authorization')!r}")
+            check(first.get("model") == "fake-model", f"model: {first.get('model')!r}")
+            check(first["messages"][0]["role"] == "system", "no system message first")
+            check(first["messages"][-1] == {"role": "user", "content": "what time is it"},
+                  f"the question went as {first['messages'][-1]!r}")
+            check(any(t["function"]["name"] == "get_current_time" for t in first.get("tools", [])), "tools not offered")
+            _, second, _ = server.requests[1]
+            tool = second["messages"][-1]
+            check(tool.get("role") == "tool" and tool.get("tool_call_id") == "call_1" and
+                  re.search(r"\d\d:\d\d", tool.get("content", "")), f"the tool's answer went as {tool!r}")
+            check(second["messages"][-2].get("tool_calls", [{}])[0].get("id") == "call_1",
+                  "the tool call wasn't kept in the history")
+            check("You: what time is it" in "\n".join(app.texts()), "the question isn't in the conversation")
+            check(net(s) and net(s).group(1) == "1", "Allow wasn't saved")
+            check(f"network.servers.com.freebsdx.assistant=127.0.0.1:{server.port}" in config(s),
+                  "the server agreed to wasn't saved")
+
+            # Agreed to: the next question goes straight out, without asking again.
+            asked = s.read_log("compositor").count("Consent: asking")
+            ask(app, "and now")
+            wait_for(lambda: len(server.requests) == 4, 20, "the second question to reach the server")
+            time.sleep(1.0 * TIME_SCALE)
+            check(s.read_log("compositor").count("Consent: asking") == asked, "asked again for a server agreed to")
+            app.close()
+        finally:
+            server.close()
+
+    with Session(work, "assistant-deny", strict=True) as s:
+        server = FakeServer()
+        try:
+            set_up(s, server)
+            s.shell()
+            app = AppDriver(s, "assistant")
+            asked = s.read_log("compositor").count("Consent: asking")
+            ask(app, "what time is it")
+            answer_card(s, False, asked)
+            shown(app, "Settings, Privacy", "how to turn the network back on")
+            check(not server.requests, f"the server was reached {len(server.requests)} time(s) after Don't Allow")
+            check(net(s) and net(s).group(1) == "0", "Don't Allow wasn't saved")
+            check("network.servers.com.freebsdx.assistant" not in config(s), "a refused server was saved")
+            app.close()
+        finally:
+            server.close()
+
+
 SCENARIOS = {
     "window-resize": s_window_resize,
     "sharp": s_sharp,
@@ -4776,6 +4916,7 @@ SCENARIOS = {
     "editor-tabs": s_editor_tabs,
     "app-settings": s_app_settings,
     "smoke-tools": s_smoke_tools,
+    "assistant-chat": s_assistant_chat,
 }
 
 
