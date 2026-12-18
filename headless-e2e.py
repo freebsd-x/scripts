@@ -7603,6 +7603,141 @@ def s_assistant_stream(work):
             server.close()
 
 
+def s_assistant_keep(work):
+    """Stop, and chats kept: while an answer is coming, Stop is where Send was; pressing
+    it stops the answer, and the words already shown stay in the conversation, so the
+    next question carries on from them. The chat is kept (0600), still there after the
+    Assistant is opened again: opened from Chats, it's back on screen and the server is
+    sent all of it. Deleted, it's gone from the list and from the disk."""
+    import http.server
+    import json
+
+    class Server:
+        def __init__(self):
+            self.requests = []
+            self.gate = threading.Event()        # set: the held answer may end
+            self.holding = threading.Event()     # set: its first words are sent
+            outer = self
+
+            class Handler(http.server.BaseHTTPRequestHandler):
+                def do_POST(self):
+                    body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+                    outer.requests.append(body)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.end_headers()
+
+                    def delta(d, finish=None):
+                        self.wfile.write(b"data: " + json.dumps({"choices": [{"index": 0, "delta": d, "finish_reason": finish}]}).encode() + b"\n\n")
+                        self.wfile.flush()
+
+                    try:
+                        delta({"role": "assistant", "content": ""})
+                        if len(outer.requests) == 1:     # the first answer: some words, then it waits
+                            for w in ["PARTIAL", " one", " two"]:
+                                delta({"content": w})
+                            outer.holding.set()
+                            outer.gate.wait(30)
+                            delta({"content": " NEVER"})
+                        else:
+                            delta({"content": f"ANSWER {len(outer.requests)}."})
+                        delta({}, "stop")
+                        self.wfile.write(b"data: [DONE]\n\n")
+                        self.wfile.flush()
+                    except (BrokenPipeError, ConnectionResetError):
+                        pass                                  # (stopped: the Assistant hung up)
+
+                def log_message(self, *a):
+                    pass
+
+            self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            self.port = self.httpd.server_address[1]
+            threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+        def close(self):
+            self.gate.set()
+            self.httpd.shutdown()
+            self.httpd.server_close()
+
+    def asked(req):
+        """What each side said, from a request: [(role, text)], without the instructions."""
+        return [(m["role"], m.get("content") or "") for m in req["messages"] if m["role"] != "system"]
+
+    with Session(work, "assistant-keep", strict=True) as s:
+        server = Server()
+        try:
+            store = os.path.join(s.home, ".freebsdx-assistant")
+            os.makedirs(store, mode=0o700, exist_ok=True)
+            with open(os.path.join(store, "settings.json"), "w") as f:
+                json.dump({"server": "custom-openai", "servers": {"custom-openai": {
+                    "url": f"http://127.0.0.1:{server.port}/v1", "model": "fake-model"}}}, f)
+            kept = os.path.join(store, "chats.json")
+            s.shell()
+            app = MouseDriver(s, "assistant")
+            screen = lambda: "\n".join(app.texts())
+            shown = lambda t: any(x.strip() == t for x in app.texts())
+            consents = s.read_log("compositor").count("Consent: asking")
+            app.type("first question")
+            app.enter()
+            wait_for(lambda: s.read_log("compositor").count("Consent: asking") > consents, 20, "the network consent prompt")
+            h, x, y = map(int, wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")),
+                                        10, "the consent card")[-1])
+            ptr = Pointer()
+            ptr.click(x + 425, y + h - 61)                         # Allow
+            ptr.close()
+
+            # While it's coming: Stop in place of Send. Stopped: Send again, the words kept.
+            wait_for(server.holding.is_set, 20, "the answer to start")
+            wait_for(lambda: "Assistant: PARTIAL one two" in screen(), 10, f"the first words ({app.texts()[:12]})")
+            check(shown("Stop") and not shown("Send"), f"Stop isn't where Send was: {app.texts()[:20]}")
+            app.press("Stop")
+            wait_for(lambda: shown("Stopped."), 10, f"it to stop ({app.texts()[:20]})")
+            wait_for(lambda: shown("Send") and not shown("Stop"), 5, f"Send to come back ({app.texts()[:20]})")
+            server.gate.set()
+            time.sleep(0.5 * TIME_SCALE)
+            check("NEVER" not in screen(), "words came after Stop")
+
+            app.type("go on")
+            app.enter()
+            wait_for(lambda: "Assistant: ANSWER 2." in screen(), 15, "the second answer")
+            check(asked(server.requests[1]) == [("user", "first question"), ("assistant", "PARTIAL one two"), ("user", "go on")],
+                  f"the stopped words weren't carried on from: {asked(server.requests[1])}")
+
+            # Kept, privately.
+            wait_for(lambda: os.path.exists(kept) and "ANSWER 2." in open(kept).read(), 5, "the chat to be kept")
+            check(stat.S_IMODE(os.stat(kept).st_mode) == 0o600, "others can read the kept chats")
+            check(json.load(open(kept))["chats"][0]["title"] == "first question", f"its title: {open(kept).read()[:200]}")
+            app.close()
+
+            # Opened again: from Chats, as it was, and the server is sent all of it.
+            app = MouseDriver(s, "assistant")
+            wait_for(lambda: shown("Chats"), 10, "the Assistant")
+            check("PARTIAL" not in screen(), "an old chat was on screen at the start (it starts new)")
+            app.press("Chats")
+            wait_for(lambda: shown("first question"), 10, f"the chat in the list ({app.texts()[:20]})")
+            app.press("first question")
+            wait_for(lambda: "Assistant: ANSWER 2." in screen() and "You: first question" in screen(), 10,
+                     f"the chat back on screen ({app.texts()[:20]})")
+            app.type("third")
+            app.enter()
+            wait_for(lambda: "Assistant: ANSWER 3." in screen(), 15, "the third answer")
+            check(asked(server.requests[2])[:4] == [("user", "first question"), ("assistant", "PARTIAL one two"),
+                                                   ("user", "go on"), ("assistant", "ANSWER 2.")],
+                  f"the chat didn't carry on where it was: {asked(server.requests[2])}")
+            chats = json.load(open(kept))["chats"]
+            check(len(chats) == 1, f"carrying on made another chat: {[c['title'] for c in chats]}")
+
+            # Deleted: gone from the list, the screen and the disk.
+            app.press("Chats")
+            wait_for(lambda: shown("Delete"), 10, "the list")
+            app.press("Delete")
+            wait_for(lambda: any("No chats yet" in t for t in app.texts()), 10, f"the chat to go ({app.texts()[:20]})")
+            check(json.load(open(kept))["chats"] == [], f"still on the disk: {open(kept).read()[:200]}")
+            app.close()
+        finally:
+            server.close()
+
+
 SCENARIOS = {
     "window-resize": s_window_resize,
     "sharp": s_sharp,
@@ -7689,6 +7824,7 @@ SCENARIOS = {
     "update-badge": s_update_badge,
     "tabs": s_tabs,
     "assistant-stream": s_assistant_stream,
+    "assistant-keep": s_assistant_keep,
 }
 
 
