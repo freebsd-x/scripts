@@ -2788,19 +2788,24 @@ def s_shell_keyboard(work):
               f"Esc didn't close search ({regions[-1:]})")
 
         # Super on its own: the launcher, and away again; in place of search if that's open.
+        # (Start is 640x680 at the bottom left; only the taskbar's band is left when it's away.)
         LAUNCHER = 48
+        START = "640x680@14,338"
         def region():
             return re.findall(r"\[Shell\] Input region:.*", s.read_log("compositor"))[-1]
+        def bare():
+            r = region().split(":", 1)[1].split()
+            return r in (["(none)"], ["1892x56@14,1012"])
         c = connect()
         for how, close in (("Super", lambda: ev(c, LAUNCHER)), ("Esc", lambda: key(c, 1))):
             ev(c, LAUNCHER)
-            wait_for(lambda: region().count("520x880") == 1, 5, "the launcher to open")
+            wait_for(lambda: region().count(START) == 1, 5, "the launcher to open")
             close()
-            wait_for(lambda: region().endswith("(none)"), 5, f"{how} to close the launcher")
+            wait_for(bare, 5, f"{how} to close the launcher")
         ev(c, 6)
-        wait_for(lambda: not region().endswith("(none)"), 5, "search to open")
+        wait_for(lambda: not bare(), 5, "search to open")
         ev(c, LAUNCHER)
-        wait_for(lambda: region().strip().endswith("520x880@700,100"), 5, "the launcher in place of search")
+        wait_for(lambda: START in region() and "660x560" not in region(), 5, "the launcher in place of search")
         c.close()
 
 
@@ -7138,8 +7143,8 @@ def s_webbusy(work):
 
 def s_tabs(work):
     """The Browser's tabs, a process each, are one window: a Ctrl+click opens a link in a tab
-    behind this one, the taskbar has one button for them all (the title of the one in
-    front), Ctrl+2 brings the second to the front in the same place, and Ctrl+W closes it,
+    behind this one, the taskbar has one button for them all (one window: "Web Browser,
+    open", not "2 windows"), Ctrl+2 brings the second to the front in the same place, and Ctrl+W closes it,
     the first coming back."""
     GREEN, BLUE = (40, 180, 60), (40, 40, 220)
     rgb = lambda c: "rgb(%d,%d,%d)" % c
@@ -7156,16 +7161,18 @@ def s_tabs(work):
             shell = s.procs[-1]
 
             def bar():
-                """The titles on the taskbar."""
+                """What the taskbar's buttons say."""
                 before = s.read_log("xshell").count("[ui-dump] end")
                 os.kill(shell.pid, signal.SIGUSR1)
                 wait_for(lambda: s.read_log("xshell").count("[ui-dump] end") > before, 5, "the shell's screen")
                 block = s.read_log("xshell").rsplit("[ui-dump] begin", 1)[1].split("[ui-dump] end")[0]
-                return [m[2] for m in re.findall(r"\[ui-dump\] (\d+),(\d+) (.*)$", block, re.M) if int(m[1]) > 1000]
+                return [m[2] for m in re.findall(r"\[ui-dump\] control (\d+),(\d+),\S+ in Button\|[^|]*\|(.*)$", block, re.M) if int(m[1]) > 1000]
+            ONE = "Web Browser, open"
+            one = lambda: (lambda t: t.count(ONE) == 1 and not any(x.startswith("Web Browser, ") and x != ONE for x in t))(bar())
 
             b = AppDriver(s, "browser", f"http://127.0.0.1:{site.port}/one")
             wait_for(lambda: on_screen(s, GREEN, "tabs0") > 20000, 20, "the first page")
-            wait_for(lambda: "Tab One" in bar(), 10, "its button on the taskbar")
+            wait_for(one, 10, "its button on the taskbar")
             ptr = Pointer()
             ptr.to(360 + 300, 186 + 200)
             time.sleep(0.2)
@@ -7175,14 +7182,13 @@ def s_tabs(work):
             wait_for(lambda: "/two" in site.requests, 15, "the link's page to be asked for")
             time.sleep(3.0 * TIME_SCALE)
             check(on_screen(s, GREEN, "tabs1") > 20000 and on_screen(s, BLUE, "tabs1b") < 1000, "the first tab stays in front")
-            titles = bar()
-            check(titles.count("Tab One") == 1 and "Tab Two" not in titles, f"one button, the front tab's: {titles}")
+            check(one(), f"one button, one window: {bar()}")
             b.key(3, ctrl=True)   # Ctrl+2
             wait_for(lambda: on_screen(s, BLUE, "tabs2") > 20000, 10, "the second tab in front")
-            wait_for(lambda: (lambda t: t.count("Tab Two") == 1 and "Tab One" not in t)(bar()), 10, "the button to say the second tab's title")
+            check(one(), f"still one button, one window: {bar()}")
             b.key(17, ctrl=True)  # Ctrl+W: in the second tab's own process now, which has the keys
             wait_for(lambda: on_screen(s, GREEN, "tabs3") > 20000, 10, "the first tab back when the second closes")
-            wait_for(lambda: (lambda t: t.count("Tab One") == 1 and "Tab Two" not in t)(bar()), 10, "the first tab's button again")
+            wait_for(one, 10, "the one button again")
             ptr.close()
     finally:
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
