@@ -3542,6 +3542,51 @@ def s_viewers(work):
         desk.close()
 
 
+def s_volume(work):
+    """The volume follows the sliders: the shell's (it sends 0xFF for "leave mute as
+    it is") and Settings' (0xFFFFFFFF) both change the level, neither mutes or
+    toggles; turning it up unmutes; muted, the level to come back to is kept; the
+    mute key toggles."""
+    A = "com.freebsdx.Audio"
+    GET, SET, MUTE = 0x06, 0x07, 0x0A
+    AUDIO_MUTE_KEY = 34
+
+    def state():
+        r = call(A, GET)
+        check(r is not None, "GetVolume wasn't answered")
+        payload = struct.unpack(XBUS_FMT, r[:struct.calcsize(XBUS_FMT)])[4]
+        return struct.unpack_from("<II", payload)   # (volume, muted)
+
+    def set_volume(level, muted):
+        check(call(A, SET, struct.pack("<II248x", level, muted)) is not None, "SetVolume wasn't answered")
+
+    def expect(want, what):
+        wait_for(lambda: state() == want, 3, f"{what}: {want}, not {state()}")
+
+    with Session(work, "volume") as s:
+        LEAVE_SHELL, LEAVE_SETTINGS = 0xFF, 0xFFFFFFFF
+        set_volume(40, 0)
+        expect((40, 0), "set to 40")
+        set_volume(65, LEAVE_SHELL)                          # the shell's slider
+        expect((65, 0), "the shell's slider")
+        set_volume(30, LEAVE_SETTINGS)                       # Settings' slider
+        expect((30, 0), "Settings' slider")
+        set_volume(55, LEAVE_SETTINGS)                       # again: it doesn't toggle
+        expect((55, 0), "Settings' slider, twice")
+        set_volume(LEAVE_SETTINGS, 1)                        # Settings' mute switch
+        expect((55, 1), "muted, the level kept")
+        set_volume(LEAVE_SETTINGS, LEAVE_SETTINGS)           # nothing to change
+        expect((55, 1), "a request that changes nothing")
+        set_volume(70, LEAVE_SHELL)                          # turned up: heard again
+        expect((70, 0), "turned up while muted")
+        check(call(A, MUTE, struct.pack("<II248x", 0, 0)) is not None, "Mute wasn't answered")
+        expect((70, 1), "the Mute call")
+        keys = connect()
+        keys.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, AUDIO_MUTE_KEY, 0, 0, 0, 0)))
+        expect((70, 0), "the mute key")
+        keys.close()
+
+
 def s_notices(work):
     """Notifications: a card in the corner that goes by itself, and the list that keeps them,
     over a restart too; clicking one opens what it's about, and muting is remembered. Other
@@ -7568,6 +7613,7 @@ SCENARIOS = {
     "media": s_media,
     "mail": s_mail,
     "notices": s_notices,
+    "volume": s_volume,
     "emoji": s_emoji,
     "widgets": s_widgets,
     "search": s_search,
