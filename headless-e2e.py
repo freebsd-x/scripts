@@ -1920,7 +1920,7 @@ def s_taskbar_apps(work):
     """The taskbar: an icon for each app, brought to the front, minimized and back with a
     click, its windows' pictures over it, a menu, its place by dragging; Alt+Tab goes to the
     window used last, Esc leaves it; windows dragged to the screen's edges fill a part of it."""
-    BLUE, GREY = (97, 158, 255), (153, 158, 173)
+    BLUE, GREY = (10, 132, 255), (153, 158, 173)   # (the mark is the accent: Blue, #0A84FF)
     with Session(work, "taskbar-apps") as s:
         shots = 0
 
@@ -2993,16 +2993,17 @@ THEME_SET = 0x02
 def s_contrast(work):
     """Text is readable in both themes: the layout audit's contrast check
     (WCAG ratio >= 3:1 against what is painted behind it) passes for the
-    shell and every app, dark and light."""
+    shell and every app, dark and light, and in dark with the Purple and
+    Orange accents too (the accent colours selections, links and buttons)."""
     problems = []
-    for theme, dark in (("dark", 1), ("light", 0)):
+    for theme, dark, accent in (("dark", 1, 0), ("light", 0, 0), ("dark-purple", 1, 1), ("dark-orange", 1, 2)):
         with Session(work, f"contrast-{theme}") as s:
             # Setting the theme is the shell's (and Settings'): be the shell, as a
             # headless, non-strict compositor lets a test client.
             c = connect()
             c.send(render_msg(999, SHELL_SURFACE_CREATED))
             recv_render_reply(c)
-            c.send(xbus_msg("com.freebsdx.Theme", THEME_SET, struct.pack("<II", dark, 0)))
+            c.send(xbus_msg("com.freebsdx.Theme", THEME_SET, struct.pack("<II", dark, accent)))
             time.sleep(0.5)
             c.close()
             targets = [("xshell", os.path.join(OUT, "xshell"))] + built_apps()
