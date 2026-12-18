@@ -37,6 +37,14 @@ By default `--asan` runs a focused set (every app via `apps-start`, plus the
 compositor paths: file-open, trust, gates, consent, shell keyboard, fetch); the
 layout/contrast audits and the smoke tools are left to the normal run.
 
+The scenarios live in `e2e/`, a file per area (`trust`, `system`, `input`,
+`windows`, `shell`, `apps`, `web`, `audits`), on the plumbing in `e2e/base.py`
+and the made-up web and mail servers in `e2e/fakes.py`; `headless-e2e.py` is
+the command and its `SCENARIOS` table the order they run in. A new scenario is
+an `s_name(work)` in its area's file plus a line in that table. `base.OUT` and
+`base.TIME_SCALE` change at run time (`--out`, `--asan`): read them through
+`base.`, never copied.
+
 `headless-e2e.py` gives each scenario a fresh compositor and a throwaway
 `$HOME`, and refuses to run while a desktop session is up — the compositor
 must never run without `--headless` on a live seat.

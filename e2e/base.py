@@ -1,0 +1,662 @@
+"""The plumbing every scenario uses: a headless compositor session, XBus
+calls, the pointer and keys, app drivers and pictures.
+
+OUT and TIME_SCALE are changed by headless-e2e.py (--out, --asan) and by
+click-test.py: read them as base.OUT and base.TIME_SCALE, never copied.
+"""
+
+import datetime
+import argparse
+import email
+import email.policy
+import glob
+import base64
+import wave
+import ssl
+import os
+import re
+import shutil
+import signal
+import socket
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import traceback
+import zlib
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+OUT = os.path.join(ROOT, os.environ.get("FBX_OUT", "out"))   # (another build: FBX_OUT=out-opt)
+# Its own XBus socket (the compositor and everything it starts take $XBUS_SOCKET), so
+# it runs beside a live desktop without touching it.
+SOCK = os.environ.get("FBX_E2E_SOCK") or f"/tmp/fbx-e2e-{os.getpid()}.sock"
+os.environ["XBUS_SOCKET"] = SOCK
+
+XBUS_MAGIC = 0x58425553
+XBUS_FMT = "<II32sI256s"            # magic, transaction, service[32], opcode, payload[256]
+INPUT_FMT = "<IiiIi"                # type, value_a, value_b, modifiers, char_value
+RENDER_MSG_SIZE = 56
+
+# Protocol constants (include/shared/protocol.h).
+SURFACE_CREATED, SURFACE_CLOSED, SHELL_SURFACE_CREATED = 0, 2, 3
+INPUT_MOUSE_MOVE, INPUT_MOUSE_BUTTON, INPUT_MOUSE_WHEEL = 0, 1, 3
+WHEEL_NOTCH = 15   # a notch of a mouse's wheel, as libinput says (shared::kWheelNotch)
+BTN_LEFT = 272
+HEADLESS_INJECT = 3
+SHELL_LAUNCH_WITH_FILE = 5
+NOTIFICATION_POST = 1
+
+# Oversized-layout reports that are expected (an unbounded table header inside
+# a horizontal scroller).
+LAYOUT_ALLOW = {"taskmanager": 1}
+
+# Visible content laid out into a zero-size box that is expected to be.
+COLLAPSED_ALLOW = {}
+
+# What --asan runs by default. Sanitized processes run 3-5x slower, so the full
+# suite took ~14 min; these keep what a sanitizer adds: every app sanitized
+# (apps-start) and the compositor paths each scenario drives. Left out: the
+# layout/contrast audits (they launch the same apps again; their findings are
+# about layout, which the normal run checks) and smoke-tools (~3.5 min).
+# --asan --all still runs everything.
+ASAN_DEFAULT = ["file-open", "persistence", "shell-trust", "gates", "consent", "shell-keyboard", "fetch", "apps-start", "app-tasks"]
+
+# Low-contrast texts that are expected, by (app, theme).
+CONTRAST_ALLOW = {}
+
+
+class Failed(Exception):
+    pass
+
+
+def check(cond, msg):
+    if not cond:
+        raise Failed(msg)
+
+
+TIME_SCALE = 1        # --asan: sanitized binaries start and run several times slower
+
+
+def wait_for(pred, timeout, what):
+    deadline = time.time() + timeout * TIME_SCALE
+    while time.time() < deadline:
+        v = pred()
+        if v:
+            return v
+        time.sleep(0.2)
+    raise Failed(f"timed out waiting for {what}")
+
+
+# ── Wire helpers ──────────────────────────────────────────────────────────────
+
+def xbus_msg(service, opcode, payload=b"", tid=1):
+    return struct.pack(XBUS_FMT, XBUS_MAGIC, tid, service.encode(), opcode, payload)
+
+
+def connect():
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    s.connect(SOCK)
+    return s
+
+
+def call(service, opcode, payload=b"", timeout=1.5):
+    """Send one XBus request on a fresh connection; return the reply or None."""
+    s = connect()
+    tid = 4242
+    s.send(xbus_msg(service, opcode, payload, tid))
+    end = time.time() + timeout
+    try:
+        while True:
+            # A deadline, not just a socket timeout: broadcasts arriving would
+            # restart that one for as long as they keep coming.
+            left = end - time.time()
+            if left <= 0:
+                return None
+            s.settimeout(left)
+            d = s.recv(4096)
+            if not d:          # the compositor is gone; never spin on a closed socket
+                return None
+            if len(d) >= 300 and struct.unpack("<I", d[4:8])[0] == tid:
+                return d
+    except socket.timeout:
+        return None
+    finally:
+        s.close()
+
+
+def send(service, opcode, payload=b""):
+    s = connect()
+    s.send(xbus_msg(service, opcode, payload))
+    time.sleep(0.2)
+    s.close()
+
+
+def render_msg(surface_id, status, w=400, h=300):
+    return struct.pack("<IIII", surface_id, status, w, h).ljust(RENDER_MSG_SIZE, b"\0")
+
+
+def recv_render_reply(s, timeout=2.0):
+    """The next 56-byte RenderMessage on s (skipping broadcasts), or None."""
+    end = time.time() + timeout
+    try:
+        while True:
+            left = end - time.time()
+            if left <= 0:
+                return None
+            s.settimeout(left)
+            d = s.recv(4096)
+            if not d:
+                return None
+            if len(d) == RENDER_MSG_SIZE:
+                return struct.unpack("<IIII", d[:16])
+    except socket.timeout:
+        return None
+
+
+class Pointer:
+    """Injected mouse input on one connection (many short ones overflow the
+    compositor's accept backlog). Motion is relative; it clamps at the edges."""
+
+    def __init__(self):
+        self.s = connect()
+
+    def _inject(self, typ, a, b):
+        payload = struct.pack(INPUT_FMT, typ, a, b, 0, 0)
+        self.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, payload))
+        time.sleep(0.1)
+
+    def click(self, x, y):
+        self._inject(INPUT_MOUSE_MOVE, -10000, -10000)
+        self._inject(INPUT_MOUSE_MOVE, x, y)
+        time.sleep(0.2)
+        self._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 1)
+        self._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 0)
+        time.sleep(0.3)
+
+    def to(self, x, y):
+        self._inject(INPUT_MOUSE_MOVE, -10000, -10000)
+        self._inject(INPUT_MOUSE_MOVE, x, y)
+
+    def drag(self, x, y, dx, dy, steps=10):
+        self.to(x, y)
+        self._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 1)
+        for _ in range(steps):
+            self._inject(INPUT_MOUSE_MOVE, dx // steps, dy // steps)
+        self._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 0)
+        time.sleep(0.5 * TIME_SCALE)
+
+    def wheel(self, x, y, amount, times=1):
+        self.to(x, y)
+        for _ in range(times):
+            self._inject(INPUT_MOUSE_WHEEL, 0, amount)
+        time.sleep(0.5 * TIME_SCALE)
+
+    def close(self):
+        self.s.close()
+
+
+def launch_with_file(app_id, path):
+    payload = app_id.encode().ljust(64, b"\0") + path.encode().ljust(188, b"\0")
+    send("com.freebsdx.Shell", SHELL_LAUNCH_WITH_FILE, payload)
+
+
+def write_png(path, w, h, rgb):
+    raw = b"".join(b"\0" + bytes(rgb) * w for _ in range(h))
+    def chunk(tag, data):
+        c = struct.pack(">I", len(data)) + tag + data
+        return c + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+    with open(path, "wb") as f:
+        f.write(png)
+
+
+# ── Processes ─────────────────────────────────────────────────────────────────
+
+SANITIZER_RE = re.compile(r"(ERROR: AddressSanitizer: .*|\S+: runtime error: .*)")
+
+
+def sanitizer_reports(work, scanned):
+    """Distinct sanitizer reports ("<log>: <first line>") in logs not yet scanned."""
+    found = []
+    for dirpath, _, files in os.walk(work):
+        for fn in files:
+            path = os.path.join(dirpath, fn)
+            if not fn.endswith(".log") or path in scanned:
+                continue
+            scanned.add(path)
+            seen = set()
+            for line in open(path, "rb").read().decode("utf-8", "replace").splitlines():
+                m = SANITIZER_RE.search(line)
+                if m:
+                    # Same site reported per-call: keep one per source location.
+                    key = re.sub(r"0x[0-9a-f]+", "", m.group(1))
+                    if key not in seen:
+                        seen.add(key)
+                        found.append(f"{os.path.relpath(path, work)}: {m.group(1)[:160]}")
+    return found
+
+
+def live_session():
+    """Is something already serving this run's socket? (A live desktop is on its own.)"""
+    if os.path.exists(SOCK):
+        return "a compositor socket exists at " + SOCK
+    return None
+
+
+def built_apps():
+    """(binary name, path) of every app bundle with a built binary."""
+    apps = []
+    apps_dir = os.path.join(ROOT, "apps")
+    for bundle in sorted(os.listdir(apps_dir)):
+        if not bundle.endswith(".xapp"):
+            continue
+        base = bundle[:-5].lower()
+        try:
+            m = re.search(r'"executable":\s*"([^"]*)"', open(os.path.join(apps_dir, bundle, "manifest.json")).read())
+            if m:
+                base = os.path.basename(m.group(1)).lower()
+        except OSError:
+            pass
+        for cand in (base, base + "_app"):
+            p = os.path.join(OUT, cand)
+            if os.access(p, os.X_OK):
+                apps.append((cand, p))
+                break
+    return apps
+
+
+class Session:
+    """A headless compositor with a throwaway $HOME, plus whatever a scenario
+    starts in it. Everything is torn down on exit."""
+
+    def __init__(self, workdir, name, strict=False, config=None, browser_engine="/nonexistent", with_shell=False):
+        self.with_shell = with_shell   # the compositor starts the shell, as after logging in
+        self.browser_engine = browser_engine
+        self.home = os.path.join(workdir, name, "home")
+        self.logs = os.path.join(workdir, name)
+        self.runtime = os.path.join(workdir, name, "runtime")   # where Wayland's socket goes
+        os.makedirs(self.runtime, mode=0o700, exist_ok=True)
+        os.makedirs(os.path.join(self.home, ".config", "freebsd-x"), exist_ok=True)
+        # (welcome.done: not a first sign-in, or the welcome (#41) opens over every test;
+        # the welcome scenario passes config=False: a new person, no settings yet.)
+        if config is not False:
+            with open(os.path.join(self.home, ".config", "freebsd-x", "config"), "w") as f:
+                f.write("welcome.done=1\n" + (config or ""))
+        self.strict = strict
+        self.procs = []
+
+    def env(self, **extra):
+        # FBX_NO_AUDIO: nothing here should play through the real sound card.
+        e = dict(os.environ, HOME=self.home, FBX_NO_AUDIO="1", XDG_RUNTIME_DIR=self.runtime,
+                 # No test talks to the real computer's root service (it can restart it).
+                 XSESSIOND_SOCK=os.path.join(self.runtime, "no-xsessiond"),
+                 # Starting Chromium costs seconds in every scenario that opens each
+                 # app; they get the Browser's own window instead.
+                 FBX_BROWSER_ENGINE=self.browser_engine,
+                 FBX_BROWSER_ARGS="--disable-background-networking")
+        e.update(extra)
+        return e
+
+    def log(self, name):
+        return os.path.join(self.logs, name + ".log")
+
+    def read_log(self, name):
+        try:
+            return open(self.log(name), "rb").read().decode("utf-8", "replace")
+        except OSError:
+            return ""
+
+    def start(self, name, argv, **env):
+        f = open(self.log(name), "wb")
+        p = subprocess.Popen(argv, cwd=ROOT, env=self.env(**env), stdout=f, stderr=subprocess.STDOUT,
+                             start_new_session=True)   # own group: its children die with it
+        self.procs.append(p)
+        return p
+
+    def __enter__(self):
+        argv = [os.path.join(OUT, "freebsdx"), "--headless"] + (["--strict-shell-trust"] if self.strict else [])
+        if self.with_shell:
+            argv.append("--with-shell")
+        self.start("compositor", argv, FBX_SHELL_LOG=self.log("xshell"),
+                   **({"FBX_UI_DUMP": "1"} if self.with_shell else {}))
+        try:
+            wait_for(lambda: os.path.exists(SOCK), 15, "the compositor socket")
+        except BaseException:
+            self.__exit__()   # a failed start must not leave a compositor behind
+            raise
+        time.sleep(1.0)
+        return self
+
+    def shell(self):
+        self.start("xshell", [os.path.join(OUT, "xshell")])
+        wait_for(lambda: "Shell Surface CREATED (ID: 999)" in self.read_log("compositor"), 20, "the shell surface")
+        time.sleep(2.0)
+
+    def __exit__(self, *exc):
+        for p in reversed(self.procs):
+            try:
+                os.killpg(p.pid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                pass
+        deadline = time.time() + 5
+        for p in self.procs:
+            try:
+                p.wait(max(0.1, deadline - time.time()))
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(p.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                p.wait()
+                # A killed compositor can't unlink its socket.
+                if p is self.procs[0] and os.path.exists(SOCK):
+                    os.unlink(SOCK)
+        wait_for(lambda: not os.path.exists(SOCK), 10, "the compositor socket to go away")
+        return False
+
+
+def session_pids(pattern, exact=False):
+    """Processes matching `pattern` that belong to this run: they carry its
+    XBUS_SOCKET (everything the headless compositor starts inherits it). A live
+    desktop's Browser, Chromium, bridge or lock screen is never counted, waited
+    for, or killed."""
+    r = subprocess.run(["pgrep", "-x" if exact else "-f", pattern], capture_output=True, text=True)
+    mine = "XBUS_SOCKET=" + SOCK
+    out = []
+    for pid in r.stdout.split():
+        env = subprocess.run(["procstat", "-e", pid], capture_output=True, text=True)
+        # (For about one process in 30 the kernel says ENOMEM for as long as it runs:
+        # then it's this run's if this script is what started it.)
+        if mine in env.stdout.split() or ("Cannot allocate memory" in env.stderr and started_by_us(pid)):
+            out.append(pid)
+    return out
+
+
+def started_by_us(pid):
+    rows = subprocess.run(["ps", "-ax", "-o", "pid=", "-o", "ppid="], capture_output=True, text=True).stdout.split("\n")
+    parent = dict(r.split() for r in rows if r.strip())
+    for _ in range(20):
+        if pid == str(os.getpid()):
+            return True
+        pid = parent.get(pid, "")
+    return False
+
+
+def kill_session(pattern, sig=signal.SIGTERM, exact=False):
+    """Signals this run's processes matching `pattern`; how many it reached."""
+    n = 0
+    for pid in session_pids(pattern, exact):
+        try:
+            os.kill(int(pid), sig)
+            n += 1
+        except ProcessLookupError:
+            pass
+    return n
+
+
+def procs_running(binary_path):
+    """How many of this run's processes run this binary: by <build folder>/<name>
+    (out/imageviewer, builddir/imageviewer, bin/imageviewer), as the shell may
+    launch it by a relative or an absolute path."""
+    rel = os.path.basename(os.path.dirname(binary_path)) + "/" + os.path.basename(binary_path)
+    return len(session_pids("(^|/)" + re.escape(rel) + "( |$)"))
+
+
+# ── Scenarios ─────────────────────────────────────────────────────────────────
+
+def on_screen(s, rgb, tag):
+    """How many (sampled) pixels of the screen are this colour, give or take a little."""
+    ppm = os.path.join(s.logs, tag + ".ppm")
+    subprocess.run([os.path.join(OUT, "freebsdx-headless-capture"), ppm], capture_output=True, timeout=15 * TIME_SCALE)
+    if not os.path.exists(ppm):
+        return 0
+    parts = open(ppm, "rb").read().split(b"\n", 3)
+    pix, near = parts[3], 0
+    for i in range(0, len(pix) - 2, 3 * 4):
+        if abs(pix[i] - rgb[0]) < 12 and abs(pix[i + 1] - rgb[1]) < 12 and abs(pix[i + 2] - rgb[2]) < 12:
+            near += 1
+    return near
+
+
+class Keys:
+    """Injected key presses on one connection (KeyPress = 2; Shift = 1)."""
+
+    def __init__(self):
+        self.s = connect()
+
+    def press(self, code, shift=False):
+        for state in (1, 0):
+            payload = struct.pack(INPUT_FMT, 2, code, state, 1 if shift else 0, 0)
+            self.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, payload))
+            time.sleep(0.15 * TIME_SCALE)
+        time.sleep(0.5 * TIME_SCALE)
+
+    def close(self):
+        self.s.close()
+
+
+def started(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return "Z" not in subprocess.run(["ps", "-o", "state=", "-p", str(pid)], capture_output=True, text=True).stdout
+
+
+def fnv1a64(text):
+    h = 1469598103934665603
+    for b in text.encode():
+        h = ((h ^ b) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+    return f"{h:016x}"
+
+
+def count_rgb(ppm_path, rgb, step=4):
+    """Pixels (sampling every `step`-th) of exactly colour `rgb` in a P6 capture."""
+    data = open(ppm_path, "rb").read()
+    parts = data.split(b"\n", 3)              # P6, "w h", maxval, pixels
+    pix = memoryview(parts[3])
+    want = bytes(rgb)
+    return sum(1 for i in range(0, len(pix) - 2, 3 * step) if pix[i:i + 3] == want)
+
+
+def audit_count(text):
+    m = re.search(r"\[layout-audit\] (\d+) oversized", text)
+    return int(m.group(1)) if m else None
+
+
+def collapsed_count(text):
+    m = re.search(r"\[layout-audit\] (\d+) collapsed", text)
+    return int(m.group(1)) if m else 0
+
+
+def no_margin(text):
+    m = re.search(r"\[layout-audit\] (\d+) text\(s\) without margin", text)
+    return int(m.group(1)) if m else None
+
+
+def low_contrast(text):
+    m = re.search(r"\[layout-audit\] (\d+) low-contrast", text)
+    return int(m.group(1)) if m else 0
+
+
+THEME_SET = 0x02
+
+
+class AppDriver:
+    """Drives one app the way a user would — keys on the keyboard — and reads
+    back what it shows: FBX_UI_DUMP=1 makes an xkit app print its visible text
+    (labels and fields, with positions) when sent SIGUSR1."""
+    KEYCODE = {**{str(d): (11 if d == 0 else d + 1) for d in range(10)},
+               "+": 13, "=": 13, "^": 7, "-": 12, "*": 9, "/": 53, ".": 52, " ": 57}
+
+    def __init__(self, session, name, *args, env=None):
+        self.s, self.name = session, name
+        self.p = session.start(name, [os.path.join(OUT, name), *args], FBX_UI_DUMP="1", **(env or {}))
+        wait_for(lambda: "Painting frame" in session.read_log(name), 15, f"{name} to paint")
+        time.sleep(1.0 * TIME_SCALE)
+        self.c = connect()
+
+    def key(self, code, ch="", shift=False, ctrl=False):
+        mods = (1 if shift else 0) | (2 if ctrl else 0)
+        for state in (1, 0):
+            payload = struct.pack(INPUT_FMT, 2, code, state, mods, ord(ch) if ch else 0)
+            self.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, payload))
+            time.sleep(0.06 * TIME_SCALE)
+
+    def type(self, text):
+        for ch in text:
+            self.key(self.KEYCODE.get(ch.lower(), 30 if ch.isalpha() else 57), ch, shift=ch in "+*^")
+        time.sleep(0.3 * TIME_SCALE)
+
+    def tab(self, shift=False): self.key(15, shift=shift)
+    def enter(self): self.key(28); time.sleep(0.3 * TIME_SCALE)
+
+    def screen(self):
+        """The app's visible texts as [(x, y, text)]."""
+        before = self.s.read_log(self.name).count("[ui-dump] end")
+        os.kill(self.p.pid, signal.SIGUSR1)
+        wait_for(lambda: self.s.read_log(self.name).count("[ui-dump] end") > before, 5, f"{self.name}'s screen")
+        block = self.s.read_log(self.name).rsplit("[ui-dump] begin", 1)[1].split("[ui-dump] end")[0]
+        out = []
+        for line in block.splitlines():
+            m = re.match(r"\[ui-dump\] (-?\d+),(-?\d+) (.*)", line)
+            if m:
+                out.append((int(m.group(1)), int(m.group(2)), m.group(3)))
+        return out
+
+    def texts(self):
+        return [t for _, _, t in self.screen()]
+
+    def close(self):
+        self.c.close()
+        try:
+            os.killpg(self.p.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        self.p.wait()
+
+
+class MouseDriver(AppDriver):
+    """An AppDriver that is used with the mouse: `press` what it shows by its text."""
+
+    def __init__(self, session, name, *args, env=None, at=None):
+        super().__init__(session, name, *args, env=env)
+        self.ptr = Pointer()
+        # (The shell's is found on its taskbar: the bare desktop is the desktop icons', #39.)
+        self.locate(at or ((1200, 1040) if name == "xshell" else (960, 540)))
+
+    def locate(self, at):
+        """Where the window is, from where it says a pointer at `at` (over it) is."""
+        self.ptr.to(*at)
+        time.sleep(0.5 * TIME_SCALE)
+        self.screen()
+        m = re.findall(r"\[ui-dump\] pointer (\d+),(\d+)", self.s.read_log(self.name))
+        self.ox, self.oy = at[0] - int(m[-1][0]), at[1] - int(m[-1][1])
+
+    def reveal(self, what, side=0.6):
+        """Turns the wheel until `what` is in the window, away from its edges."""
+        _, h = self.size()
+        for _ in range(60):
+            if any(t.strip() == what and 80 < y < h - 60 for _, y, t in self.screen()):
+                return
+            w, _ = self.size()
+            self.ptr.wheel(self.ox + int(w * side), self.oy + h // 2, WHEEL_NOTCH)
+            time.sleep(0.1 * TIME_SCALE)
+        raise Failed(f"{self.name}: {what} can't be brought into view")
+
+    def size(self):
+        m = re.findall(r"\[ui-dump\] window (\d+)x(\d+)", self.s.read_log(self.name))
+        return int(m[-1][0]), int(m[-1][1])
+
+    def where(self, what):
+        """The screen position of the first text that is `what` (or for which it's true)."""
+        is_it = what if callable(what) else (lambda t: t.strip() == what)
+        hits = [(x, y) for x, y, t in self.screen() if is_it(t)]
+        if not hits:
+            raise Failed(f"{self.name}: {what} isn't in view: {self.texts()[:30]}")
+        return self.ox + hits[0][0] + 5, self.oy + hits[0][1] + 6
+
+    def press(self, what):
+        self.ptr.click(*self.where(what))
+
+    def move_by(self, dx):
+        """Drag the window sideways by its title bar."""
+        x, y = self.ox + 200, self.oy - 12
+        self.ptr.drag(x, y, dx, 0)
+        self.locate((960 + dx, 540))
+
+    def close(self):
+        self.ptr.close()
+        super().close()
+
+
+class Watcher:
+    """A plain app-level connection that collects what it's sent, to prove what
+    other apps do NOT get to see."""
+
+    def __init__(self):
+        self.s = connect()
+        self.s.send(xbus_msg("com.freebsdx.Notes", 5, struct.pack("<I", 0).ljust(256, b"\0")))   # register
+        self.seen = []
+        self.t = threading.Thread(target=self._run, daemon=True)
+        self.t.start()
+
+    def _run(self):
+        try:
+            while True:
+                d = self.s.recv(4096)
+                if not d:
+                    return
+                self.seen.append(d)
+        except OSError:
+            return
+
+    def saw(self, service):
+        tag = service.encode()
+        return [d for d in self.seen if len(d) >= 300 and d[8:40].split(b"\0")[0] == tag]
+
+    def close(self):
+        self.s.shutdown(socket.SHUT_RDWR)
+        self.s.close()
+
+
+def centre_of(s, colour, tag):
+    """Where on screen `colour` is: the middle of everything that colour."""
+    on_screen(s, colour, tag)
+    parts = open(os.path.join(s.logs, tag + ".ppm"), "rb").read().split(b"\n", 3)
+    w, h = map(int, parts[1].split())
+    xs, ys = [], []
+    for y in range(0, h, 2):
+        row = parts[3][y * w * 3:(y + 1) * w * 3]
+        for x in range(0, w, 2):
+            if all(abs(row[x * 3 + i] - colour[i]) < 10 for i in range(3)):
+                xs.append(x)
+                ys.append(y)
+    check(xs, f"nothing {colour} on screen ({tag})")
+    return (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2
+
+
+def folders_in(path):
+    """How many folders the picker lists before the files (folders first; not the hidden ones)."""
+    return sum(1 for n in os.listdir(path) if not n.startswith(".") and os.path.isdir(os.path.join(path, n)))
+
+
+def window_top(ppm, x, below_y):
+    """The row of a window's title bar: the dark band at the very top of its column."""
+    parts = open(ppm, "rb").read().split(b"\n", 3)
+    w = int(parts[1].split()[0])
+    y = below_y
+    while y > 0:
+        r, g, b = parts[3][(y * w + x + 40) * 3:(y * w + x + 40) * 3 + 3]
+        if r < 60 and g < 60 and b < 70 and abs(int(b) - int(r)) < 12:   # the title bar's grey
+            return y
+        y -= 1
+    return below_y
+
+
+# What `from .base import *` gives: everything but the two settings read live.
+__all__ = [n for n in dir() if not n.startswith('_') and n not in ('OUT', 'TIME_SCALE')]

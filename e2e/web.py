@@ -1,0 +1,1061 @@
+"""The Browser and its web engine."""
+
+from . import base
+from .base import *  # the plumbing, and the modules it imports
+from .fakes import *
+
+
+def s_webview(work):
+    """Our own web engine draws a page in a window, inside the sandbox: layout lands
+    on the exact pixels, images show, what's below the window scrolls into view."""
+    with Session(work, "webview") as s:
+        s.shell()
+        pagedir = os.path.join(work, "webview-page")
+        os.makedirs(pagedir, exist_ok=True)
+        write_png(os.path.join(pagedir, "dot.png"), 64, 64, (40, 200, 40))
+        with open(os.path.join(pagedir, "style.css"), "w") as f:
+            f.write("#linked { width: 80px; height: 40px; background: rgb(230, 130, 20); }")
+        with open(os.path.join(pagedir, "page.html"), "w") as f:
+            f.write("""<!doctype html><title>t</title><link rel=stylesheet href=style.css>
+<style>body{margin:0;background:rgb(240,240,240);--c:rgb(220,40,40)}
+#r{width:200px;height:100px;background:var(--c);margin:30px 0 0 40px}
+#b{height:60px;width:300px;background:rgb(40,40,220);margin-top:3000px}
+h1{margin:20px 0;color:rgb(10,10,10)}img{display:block;margin-top:10px}</style>
+<div id=r></div><img src=dot.png><div id=linked></div><h1>Heading</h1><div id=b></div>""")
+        p = s.start("xwebview", [os.path.join(base.OUT, "xwebview"), os.path.join(pagedir, "page.html")])
+        wait_for(lambda: on_screen(s, (220, 40, 40), "red") > 1000, 20, "the page's first box on screen")
+        # (The page is shown before its picture is here, longer before on a busy machine.
+        # Every fourth pixel's counted: 1024 of the picture's 4096.)
+        wait_for(lambda: on_screen(s, (40, 200, 40), "green") >= 1000, 20, "the page's picture on screen")
+        size = [0]
+        def settled():
+            now = on_screen(s, (220, 40, 40), "red")
+            same = now == size[0]
+            size[0] = now
+            return same
+        wait_for(settled, 10, "the window to finish opening")
+        check("Capsicum sandbox active" in s.read_log("xwebview"), "the viewer isn't sandboxed")
+
+        ppm = open(os.path.join(s.logs, "red.ppm"), "rb").read().split(b"\n", 3)
+        w, h = map(int, ppm[1].split())
+        def find(rgb):
+            """Top-left of a colour's pixels."""
+            xs, ys = [], []
+            for y in range(h):
+                row = ppm[3][y * w * 3:(y + 1) * w * 3]
+                for x in range(0, w):
+                    if all(abs(row[x * 3 + i] - rgb[i]) < 8 for i in range(3)):
+                        xs.append(x)
+                        ys.append(y)
+            return (min(xs), min(ys), len(xs)) if xs else None
+        red, green, orange = find((220, 40, 40)), find((40, 200, 40)), find((230, 130, 20))
+        check(red and red[2] == 200 * 100, f"the 200x100 box covers {red}")
+        check(green and green[2] == 64 * 64, f"the 64x64 image isn't whole: {green}")
+        check(orange and orange[2] == 80 * 40, f"the linked stylesheet didn't apply: {orange}")
+        # The window's left edge is 40px left of the box (its margin), and so everything
+        # else is placed from there.
+        left = red[0] - 40
+        check(green[0] == left and green[1] == red[1] + 100 + 10, f"the image is at {green[:2]}, the box at {red[:2]}")
+        check(orange[0] == left and orange[1] == green[1] + 64, f"the linked box is at {orange[:2]}, the image at {green[:2]}")
+        check(on_screen(s, (10, 10, 10), "text") > 50, "the heading's text isn't drawn")
+        check(on_screen(s, (40, 40, 220), "before") == 0, "the far box shows before scrolling")
+
+        # A wheel brings the rest of the page into view.
+        mouse = Pointer()
+        mouse._inject(INPUT_MOUSE_MOVE, -10000, -10000)
+        mouse._inject(INPUT_MOUSE_MOVE, left + 400, red[1] + 200)
+        def scroll_on():
+            mouse._inject(INPUT_MOUSE_WHEEL, 0, WHEEL_NOTCH)
+            return on_screen(s, (40, 40, 220), "scrolled") > 100
+        wait_for(scroll_on, 60, "the far box to scroll into view")
+        mouse.close()
+        p.terminate()
+
+
+def s_webpaint(work):
+    """What a page draws besides boxes and text comes through the sandbox: gradients, SVG
+    inline and as files, CSS images from a stylesheet's own folder, masks, rounded and
+    dashed borders, and shadows. A box that clips its overflow clips its positioned
+    children too."""
+    RED, BLUE, GREEN, YELLOW = (220, 40, 40), (40, 40, 220), (20, 180, 60), (250, 200, 0)
+    PURPLE, ORANGE, CYAN, PINK = (160, 40, 200), (255, 120, 0), (0, 200, 200), (230, 60, 150)
+    RING, SHADOW, DASH = (0, 90, 255), (255, 0, 140), (120, 60, 0)
+    rgb = lambda c: "rgb(%d,%d,%d)" % c
+    svg = lambda body, size="width='20' height='20'": ("image/svg+xml", f"<svg xmlns='http://www.w3.org/2000/svg' {size}>{body}</svg>".encode())
+    page = f"""<!doctype html><title>Paint</title><link rel=stylesheet href=/css/site.css>
+        <style>body{{margin:0;background:rgb(240,240,240)}}div{{margin:0 0 10px 10px}}</style>
+        <div style="width:300px;height:100px;background:linear-gradient(90deg,{rgb(RED)} 0 50%,{rgb(BLUE)} 50% 100%)"></div>
+        <svg width=120 height=120 viewBox="0 0 10 10" style="color:{rgb(GREEN)};margin-left:10px"><circle cx=5 cy=5 r=5 fill=currentColor /></svg>
+        <div style="width:200px;height:80px;background:url(/tile.svg)"></div>
+        <div style="width:100px;height:100px;background:{rgb(PURPLE)};mask:url(/mask.svg) no-repeat center/contain;-webkit-mask:url(/mask.svg) no-repeat center/contain"></div>
+        <img src=/logo.svg width=60 height=60 style="margin-left:10px">
+        <div style="position:relative;overflow:hidden;width:100px;height:40px"><div style="position:absolute;left:-100%;top:0;width:300%;height:100%;background:{rgb(CYAN)}"></div></div>
+        <div class=sheet></div>
+        <div style="position:absolute;left:700px;top:20px;width:100px;height:100px;border-radius:50%;border:10px solid {rgb(RING)}"></div>
+        <div style="position:absolute;left:700px;top:200px;width:60px;height:60px;background:white;box-shadow:0 0 0 10px {rgb(SHADOW)}"></div>
+        <div style="position:absolute;left:700px;top:320px;width:200px;height:0;border-top:4px dashed {rgb(DASH)}"></div>""".encode()
+    site = FakeWebServer(extra={
+        "/paint": ("text/html", page),
+        "/css/site.css": ("text/css", b".sheet{width:160px;height:60px;background:url(../img/bg.svg) 0 0/40px 30px}"),
+        "/img/bg.svg": svg(f"<rect width='20' height='20' fill='{rgb(PINK)}'/>"),
+        "/tile.svg": svg(f"<rect width='20' height='20' fill='{rgb(YELLOW)}'/>"),
+        "/mask.svg": svg("<circle cx='10' cy='10' r='10'/>"),
+        "/logo.svg": svg(f"<rect width='10' height='10' fill='{rgb(ORANGE)}'/>", "viewBox='0 0 10 10'"),
+    })
+    url = lambda path: f"http://127.0.0.1:{site.port}{path}"
+    # on_screen samples one pixel in four.
+    area = lambda w, h: w * h / 4
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "webpaint") as s:
+            s.shell()
+            p = s.start("xwebview", [os.path.join(base.OUT, "xwebview"), url("/paint")])
+            wait_for(lambda: on_screen(s, RED, "first") > 1000, 30, "the page")
+            check("Capsicum sandbox active" in s.read_log("xwebview"), "the browser isn't sandboxed")
+            # A gradient with a hard stop: half each.
+            red, blue = on_screen(s, RED, "red"), on_screen(s, BLUE, "blue")
+            check(abs(red - area(150, 100)) < area(150, 100) * 0.15 and abs(blue - area(150, 100)) < area(150, 100) * 0.15,
+                  f"the gradient's halves: {red} red, {blue} blue, want about {area(150, 100):.0f} each")
+            # Inline SVG, in the colour its element has.
+            green = on_screen(s, GREEN, "green")
+            circle = 3.14159 * 60 * 60 / 4
+            check(abs(green - circle) < circle * 0.15, f"the inline SVG circle: {green} green, want about {circle:.0f}")
+            # Files: a tiled background, a mask, an <img>, each loaded once they're seen.
+            for name, colour, want in (("tile", YELLOW, area(200, 80)), ("logo", ORANGE, area(60, 60)), ("sheet", PINK, area(160, 60))):
+                wait_for(lambda: abs(on_screen(s, colour, name) - want) < want * 0.15, 20, f"{name}: about {want:.0f} pixels")
+            # Through a circular mask: a circle of the colour, not its square.
+            disc = 3.14159 * 50 * 50 / 4
+            wait_for(lambda: abs(on_screen(s, PURPLE, "mask") - disc) < disc * 0.15, 20, f"the masked colour as a disc of about {disc:.0f}")
+            # Relative to the stylesheet's folder, not the page's.
+            check("/img/bg.svg" in site.requests, f"the sheet's image wasn't fetched from beside it: {site.requests}")
+            # A round border is a ring; a spread shadow a frame round its box; a dashed line has gaps.
+            ring = 3.14159 * (60 * 60 - 50 * 50) / 4
+            # (Waited for, as the files above are: a curved border is drawn once it's rasterised.)
+            wait_for(lambda: abs(on_screen(s, RING, "ring") - ring) < ring * 0.2, 10, f"the round border, about {ring:.0f}")
+            frame = (80 * 80 - 60 * 60) / 4
+            got = on_screen(s, SHADOW, "shadow")
+            check(abs(got - frame) < frame * 0.2, f"the spread shadow: {got}, want about {frame:.0f}")
+            got = on_screen(s, DASH, "dash")
+            check(area(200, 4) * 0.25 < got < area(200, 4) * 0.85, f"the dashed line: {got} of a solid {area(200, 4):.0f}")
+            # Overflow clips the positioned child: only the parent's 100x40 shows.
+            cyan = on_screen(s, CYAN, "cyan")
+            check(abs(cyan - area(100, 40)) < area(100, 40) * 0.2, f"the clipped child shows {cyan}, want about {area(100, 40):.0f}")
+            p.terminate()
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+
+
+def s_webform(work):
+    """Forms work through the sandbox: typing into a field (Enter submits it), a label's
+    click ticking its checkbox, a submit button sending the form by GET, and a POST form
+    whose body reaches the site, which answers with a redirect that's followed."""
+    YELLOW, CYAN, RED, BLUE, GREEN = (250, 200, 0), (0, 200, 200), (220, 40, 40), (40, 40, 220), (40, 200, 40)
+    rgb = lambda c: "rgb(%d,%d,%d)" % c
+    block = lambda c, h: f"display:block;width:300px;height:{h}px;margin:0 0 10px 10px;border:0;background:{rgb(c)}"
+    form = f"""<!doctype html><title>Form</title><body style="margin:0;background:rgb(240,240,240)">
+        <form action=/results>
+          <input name=q style="{block(YELLOW, 40)};font-size:20px;color:black">
+          <label style="{block(CYAN, 40)}"><input type=checkbox name=agree> agree</label>
+          <select name=s><option>first<option>second</select>
+          <input type=submit name=go value=Go style="{block(RED, 50)}">
+        </form>
+        <form action=/send method=post>
+          <input name=msg style="{block(BLUE, 40)};color:white">
+          <input type=submit style="{block(GREEN, 50)}">
+        </form>""".encode()
+    done = lambda title: f"<!doctype html><title>{title}</title><body style='margin:0;background:rgb(240,240,240)'><p>{title}</p>".encode()
+    site = FakeWebServer(extra={"/form": ("text/html", form), "/results": ("text/html", done("Results")), "/thanks": ("text/html", done("Thanks"))})
+    url = lambda path: f"http://127.0.0.1:{site.port}{path}"
+
+    def centre(s, colour, tag):
+        on_screen(s, colour, tag)
+        parts = open(os.path.join(s.logs, tag + ".ppm"), "rb").read().split(b"\n", 3)
+        w, h = map(int, parts[1].split())
+        xs, ys = [], []
+        for y in range(0, h, 2):
+            row = parts[3][y * w * 3:(y + 1) * w * 3]
+            for x in range(0, w, 2):
+                if all(abs(row[x * 3 + i] - colour[i]) < 10 for i in range(3)):
+                    xs.append(x)
+                    ys.append(y)
+        check(xs, f"nothing {colour} on screen ({tag})")
+        return (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2
+
+    keys = None
+    def press(code, ch=0, mods=0):
+        for state in (1, 0):
+            keys.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, code, state, mods, ch)))
+            time.sleep(0.05)
+    def type_text(text):
+        for ch in text:
+            press(57 if ch == " " else 30, ord(ch))
+
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "webform") as s:
+            s.shell()
+            keys = connect()
+            p = s.start("xwebview", [os.path.join(base.OUT, "xwebview"), url("/form")])
+            wait_for(lambda: on_screen(s, RED, "form") > 1000, 30, "the form")
+            mouse = Pointer()
+            # Type into the field, and Enter sends the form with its first button.
+            mouse.click(*centre(s, YELLOW, "field"))
+            time.sleep(0.3)
+            type_text("hi there")
+            press(28)
+            wait_for(lambda: any(r.startswith("/results?") for r in site.requests), 15, "Enter to send the form")
+            sent = [r for r in site.requests if r.startswith("/results?")][-1]
+            check(sent == "/results?q=hi+there&s=first&go=Go", f"the form sent {sent}")
+            wait_for(lambda: on_screen(s, RED, "results") == 0, 15, "the results page")
+
+            # Back to it, fresh: tick the box by its label, then the button sends it.
+            p.terminate()
+            p = s.start("xwebview", [os.path.join(base.OUT, "xwebview"), url("/form")])
+            wait_for(lambda: on_screen(s, RED, "form-again") > 1000, 30, "the form again")
+            before = len(site.requests)
+            mouse.click(*centre(s, CYAN, "label"))
+            time.sleep(0.3)
+            mouse.click(*centre(s, RED, "button"))
+            wait_for(lambda: any(r.startswith("/results?") for r in site.requests[before:]), 15, "the button to send the form")
+            sent = [r for r in site.requests[before:] if r.startswith("/results?")][-1]
+            check(sent == "/results?q=&agree=on&s=first&go=Go", f"the form sent {sent}")
+
+            # A POST form: its body reaches the site, and the redirect after it is followed.
+            p.terminate()
+            p = s.start("xwebview", [os.path.join(base.OUT, "xwebview"), url("/form")])
+            # Its own field too: the green alone could still be the last page going away.
+            wait_for(lambda: on_screen(s, GREEN, "post-form") > 1000 and on_screen(s, BLUE, "msg") > 1000, 30, "the form a third time")
+            mouse.click(*centre(s, BLUE, "msg"))
+            time.sleep(0.3)
+            type_text("x y&z")
+            mouse.click(*centre(s, GREEN, "send"))
+            wait_for(lambda: site.posts, 15, "the POST")
+            path, kind, body = site.posts[-1]
+            check(path == "/send" and kind == "application/x-www-form-urlencoded" and body == "msg=x+y%26z",
+                  f"the POST was {site.posts[-1]}")
+            wait_for(lambda: "/thanks" in site.requests, 15, "the redirect after the POST")
+            check("Capsicum sandbox active" in s.read_log("xwebview"), "the browser isn't sandboxed")
+            mouse.close()
+            p.terminate()
+    finally:
+        if keys:
+            keys.close()
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+
+
+def s_webcookies(work):
+    """Cookies: a site's cookie comes back to it on the next page and with its own files,
+    is kept on disk where only the user can read it, and isn't sent with a file another
+    site's page loads (no third-party tracking)."""
+    GREEN, RED = (40, 200, 40), (220, 40, 40)
+    page = lambda colour, more="": f"<!doctype html><title>t</title><body style='margin:0;background:rgb({colour})'>{more}".encode()
+    site = FakeWebServer(
+        extra={"/login": ("text/html", page("40,200,40"))},
+        set_cookies={"/login": ["sid=abc123; Path=/; Max-Age=3600", "temp=1; Path=/"]},
+        by_cookie={"/me": ("sid=abc123", page("40,200,40", "<img src=/own.png>"), page("220,40,40"))},
+    )
+    local = lambda path: f"http://localhost:{site.port}{path}"
+    other = lambda path: f"http://127.0.0.1:{site.port}{path}"
+    # Another site (127.0.0.1 isn't localhost) whose page loads a file from the first.
+    site.pages["/elsewhere"] = ("text/html", page("40,40,220", f"<img src='{local('/track.png')}'>"))
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "webcookies") as s:
+            s.shell()
+            p = s.start("xwebview", [os.path.join(base.OUT, "xwebview"), local("/login")])
+            wait_for(lambda: on_screen(s, GREEN, "login") > 1000, 30, "the sign-in page")
+            p.terminate()
+            wait_for(lambda: on_screen(s, GREEN, "login-gone") < 100, 10, "the sign-in window to close")
+            # The next page on that site gets it back, and so does the page's own image.
+            p = s.start("xwebview", [os.path.join(base.OUT, "xwebview"), local("/me")])
+            wait_for(lambda: any(path == "/me" for path, _ in site.cookies), 30, "the next page to be asked for")
+            wait_for(lambda: on_screen(s, GREEN, "me") > 1000 or on_screen(s, RED, "me-red") > 1000, 30, "the next page")
+            check(on_screen(s, GREEN, "me-check") > 1000, f"the cookie didn't come back: {site.cookies}")
+            wait_for(lambda: any(path == "/own.png" for path, _ in site.cookies), 15, "the page's own image")
+            own = [c for path, c in site.cookies if path == "/own.png"][-1]
+            check("sid=abc123" in own and "temp=1" in own, f"the site's own image went without its cookies: {own!r}")
+            p.terminate()
+            # Another site's page loading a file from it: no cookie goes along.
+            p = s.start("xwebview", [os.path.join(base.OUT, "xwebview"), other("/elsewhere")])
+            wait_for(lambda: any(path == "/track.png" for path, _ in site.cookies), 30, "the other site's page to load the file")
+            tracked = [c for path, c in site.cookies if path == "/track.png"][-1]
+            check("sid" not in tracked, f"a cookie went to a third party: {tracked!r}")
+            p.terminate()
+            # A redirect within the site keeps its cookies (xfetch follows those itself).
+            site.redirects["/home"] = "/me"
+            asked = len(site.cookies)
+            p = s.start("xwebview", [os.path.join(base.OUT, "xwebview"), local("/home")])
+            wait_for(lambda: any(path == "/me" for path, _ in site.cookies[asked:]), 30, "the redirect to be followed")
+            sent = [c for path, c in site.cookies[asked:] if path == "/me"][-1]
+            check("sid=abc123" in sent, f"a redirect within the site lost its cookies: {sent!r}")
+            p.terminate()
+            # One from another site doesn't: that process is the other site's, and what the
+            # first site shows its user mustn't come back to it.
+            site.redirects["/hop"] = local("/me")
+            asked = len(site.cookies)
+            p = s.start("xwebview", [os.path.join(base.OUT, "xwebview"), other("/hop")])
+            wait_for(lambda: any(path == "/me" for path, _ in site.cookies[asked:]), 30, "the other site's redirect to be followed")
+            sent = [c for path, c in site.cookies[asked:] if path == "/me"][0]
+            check("sid" not in sent, f"another site's redirect carried this site's cookie: {sent!r}")
+            # ...and the page goes on in a process of the site's own, in the same window,
+            # which does send them; the first process ends.
+            wait_for(lambda: any(path == "/me" and "sid=abc123" in c for path, c in site.cookies[asked:]), 30,
+                     "the site's own process to ask for its page")
+            wait_for(lambda: p.poll() is not None, 15, "the first process to end")
+            wait_for(lambda: on_screen(s, GREEN, "handed-off") > 1000, 30, "the signed-in page in the new process")
+            # A link to another site, the same way: 127.0.0.1's page in a new process.
+            YELLOW, BLUE = (230, 200, 40), (40, 40, 220)
+            site.pages["/to-other"] = ("text/html", page("240,240,240", f"<a href='{other('/elsewhere')}' style='display:block;width:300px;height:200px;background:rgb(230,200,40)'></a>"))
+            p = s.start("xwebview", [os.path.join(base.OUT, "xwebview"), local("/to-other")])
+            wait_for(lambda: on_screen(s, YELLOW, "link") > 1000, 30, "the page with the link")
+            Pointer().click(*centre_of(s, YELLOW, "link-at"))
+            wait_for(lambda: p.poll() is not None, 30, "the first process to hand the link on and end")
+            wait_for(lambda: on_screen(s, BLUE, "other-site") > 1000, 30, "the other site's page in its own process")
+            # Kept on disk, for the user alone.
+            jar = os.path.join(s.home, ".local", "share", "freebsdx", "cookies.txt")
+            wait_for(lambda: os.path.exists(jar) and "abc123" in open(jar).read(), 15, "the cookie to be written down")
+            check(oct(os.stat(jar).st_mode & 0o777) == "0o600", f"the cookie file is {oct(os.stat(jar).st_mode & 0o777)}")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+
+
+def s_webscript(work):
+    """A page's own JavaScript runs on our engine, sandboxed: a module (through an import
+    map, with an async generator and await) builds part of the page as a custom element
+    drawn in its shadow root, a click listener
+    recolours a button, a timer fires and fetches JSON whose date a Date reads (and PUTs
+    with a header of its own, reading the reply's headers back), typing
+    raises input events that regular expressions check, and a submit listener cancels
+    the form's sending."""
+    RED, GREEN, BLUE, PURPLE, YELLOW, ORANGE, CYAN = (220, 40, 40), (40, 200, 40), (40, 40, 220), (160, 40, 200), (250, 200, 0), (255, 120, 0), (0, 200, 200)
+    TEAL, LIME = (0, 90, 100), (160, 255, 30)
+    rgb = lambda c: "rgb(%d,%d,%d)" % c
+    page = f"""<!doctype html><title>Script</title><body style="margin:0;background:rgb(240,240,240)">
+        <div id=made></div>
+        <button id=b style="display:block;width:300px;height:60px;border:0;margin:10px;background:{rgb(RED)}"></button>
+        <div id=later style="width:300px;height:50px;margin:10px;background:rgb(240,240,240)"></div>
+        <form id=f action=/never><input name=q id=q style="display:block;width:300px;height:40px;border:0;margin:10px;background:{rgb(YELLOW)}"></form>
+        <script type=importmap>{{"imports": {{"blocks": "/blocks.js"}}}}</script>
+        <script type=module>
+            import {{ block }} from 'blocks';
+            async function* colours() {{ yield await new Promise(r => setTimeout(() => r('{rgb(GREEN)}'), 50)); }}
+            for await (const c of colours()) document.getElementById('made').appendChild(block(c));
+        </script>
+        <script src=/app.js></script>""".encode()
+    blocks = b"""
+        // A custom element that draws itself in a shadow root, styled from inside it.
+        class ColourBlock extends HTMLElement {
+            static observedAttributes = ['colour'];
+            constructor() { super(); this.attachShadow({mode: 'open'}); }
+            attributeChangedCallback() { this.render(); }
+            connectedCallback() { this.render(); }
+            render() {
+                this.shadowRoot.innerHTML = '<style>:host { display: block } div { width: 300px; height: 60px; margin: 10px; background: ' +
+                    this.getAttribute('colour') + ' }</style><div></div>';
+            }
+        }
+        customElements.define('colour-block', ColourBlock);
+        export function block(colour) {
+            const b = document.createElement('colour-block');
+            b.setAttribute('colour', colour);
+            return b;
+        }
+    """
+    app = f"""
+        document.getElementById('b').addEventListener('click', e => {{ e.target.style.background = '{rgb(BLUE)}'; }});
+        setTimeout(async () => {{
+            const data = await (await fetch('/data.json')).json();
+            const put = await fetch('/echo', {{method: 'PUT', headers: {{'X-Token': 'tk'}}, body: 'hi'}});
+            const echoed = await put.text();
+            if (new Date(data.when).getUTCFullYear() === 2026 && new Uint8Array(data.bytes).reduce((a, b) => a + b) === 6 &&
+                echoed === 'PUT:tk:hi' && put.headers.get('X-Reply') === 'yes')
+                document.getElementById('later').style.background = '{rgb(PURPLE)}';
+        }}, 300);
+        document.getElementById('q').addEventListener('input', e => {{
+            // Checked with regular expressions, as pages check what's typed.
+            const v = e.target.value;
+            if (/^h[aeiou]$/i.test(v) && v.replace(/(h)(\\w)/, '$2$1') === 'ih' && 'a-b_c'.split(/[-_]/).length === 3)
+                document.getElementById('later').style.background = '{rgb(ORANGE)}';
+        }});
+        document.getElementById('f').addEventListener('submit', e => {{
+            e.preventDefault();
+            document.body.style.background = '{rgb(CYAN)}';
+        }});
+    """.encode()
+    data = b'{"when": "2026-11-08T12:00:00Z", "bytes": [1, 2, 3]}'
+    site = FakeWebServer(extra={"/script": ("text/html", page), "/app.js": ("text/javascript", app), "/blocks.js": ("text/javascript", blocks),
+                                "/data.json": ("application/json", data)}, delays={"/ad.js": 8})
+    url = lambda path: f"http://127.0.0.1:{site.port}{path}"
+
+    def centre(s, colour, tag):
+        on_screen(s, colour, tag)
+        parts = open(os.path.join(s.logs, tag + ".ppm"), "rb").read().split(b"\n", 3)
+        w, h = map(int, parts[1].split())
+        xs, ys = [], []
+        for y in range(0, h, 2):
+            row = parts[3][y * w * 3:(y + 1) * w * 3]
+            for x in range(0, w, 2):
+                if all(abs(row[x * 3 + i] - colour[i]) < 10 for i in range(3)):
+                    xs.append(x)
+                    ys.append(y)
+        check(xs, f"nothing {colour} on screen ({tag})")
+        return (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2
+
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "webscript") as s:
+            s.shell()
+            keys = connect()
+            def press(code, ch=0):
+                for state in (1, 0):
+                    keys.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, code, state, 0, ch)))
+                    time.sleep(0.05)
+            p = s.start("xwebview", [os.path.join(base.OUT, "xwebview"), url("/script")])
+            # The module built a block of its own.
+            wait_for(lambda: on_screen(s, GREEN, "made") > 1000, 30, "the block the module made")
+            check("/blocks.js" in site.requests, "the module's import (through the import map) wasn't fetched")
+            check("Capsicum sandbox active" in s.read_log("xwebview"), "the browser isn't sandboxed")
+            check("/app.js" in site.requests, "the external script wasn't fetched")
+            # Its timer fires, fetches the JSON, and reads it.
+            wait_for(lambda: on_screen(s, PURPLE, "timer") > 1000, 15, "the colour the timer's fetch sets")
+            check("/data.json" in site.requests, "the script's fetch didn't reach the server")
+            check("PUT /echo" in site.requests, "the script's PUT with its own header didn't reach the server")
+            # A click reaches its listener.
+            mouse = Pointer()
+            mouse.click(*centre(s, RED, "button"))
+            wait_for(lambda: on_screen(s, BLUE, "clicked") > 1000 and on_screen(s, RED, "clicked-red") < 100, 10, "the click listener's colour")
+            # Typing raises input events.
+            mouse.click(*centre(s, YELLOW, "field"))
+            time.sleep(0.3)
+            press(30, ord("h"))
+            press(30, ord("i"))
+            wait_for(lambda: on_screen(s, ORANGE, "typed") > 1000, 10, "the input listener's colour")
+            # Enter submits; the listener cancels it, so nothing is sent.
+            press(28)
+            wait_for(lambda: on_screen(s, CYAN, "submit") > 10000, 10, "the submit listener's colour")
+            time.sleep(1)
+            check(not any(r.startswith("/never") for r in site.requests), f"a cancelled form was sent: {site.requests}")
+            mouse.close()
+            keys.close()
+            p.terminate()
+            # A picture a script names is fetched while the script runs on, not after.
+            site.pages["/busy"] = ("text/html", b"""<!doctype html><title>Busy</title><body><script>
+                const img = document.createElement('img'); img.src = '/dot.png?early'; document.body.append(img);
+                const until = Date.now() + 2000; while (Date.now() < until);
+                fetch('/data.json?after');</script>""")
+            s.start("busy", [os.path.join(base.OUT, "xwebview"), url("/busy")])
+            wait_for(lambda: "/data.json?after" in site.requests, 30, "the busy page's fetch")
+            check("/dot.png?early" in site.requests[:site.requests.index("/data.json?after")], "a picture waited for the script that named it")
+            # An async script that's slow to come holds nothing up, and runs when it's here.
+            site.pages["/ads"] = ("text/html", f"""<!doctype html><title>Ads</title><body style="margin:0"><script async src=/ad.js></script>
+                <div style="height:300px;background:{rgb(TEAL)}"></div><script>fetch('/data.json?own');</script>""".encode())
+            site.pages["/ad.js"] = ("text/javascript", f"document.body.style.background = '{rgb(LIME)}';".encode())
+            s.start("ads", [os.path.join(base.OUT, "xwebview"), url("/ads")])
+            wait_for(lambda: on_screen(s, TEAL, "ads") > 1000, 30, "the page with a slow async script")
+            wait_for(lambda: "/data.json?own" in site.requests, 10, "its own script")
+            check(on_screen(s, LIME, "ads-early") < 100, "the page waited for an async script")
+            wait_for(lambda: on_screen(s, LIME, "ads-late") > 1000, 20, "what the async script does")
+            # Its own scripts run in order as they come: a slow one holds up only what follows.
+            site.pages["/turns"] = ("text/html", f"""<!doctype html><title>Turns</title><body style="margin:0">
+                <script>document.body.style.background = '{rgb(TEAL)}';</script><script defer src=/ad.js></script>
+                <script defer src=/last.js></script><script>fetch('/data.json?first');</script>""".encode())
+            site.pages["/last.js"] = ("text/javascript", f"if (document.body.style.background.includes('{LIME[0]}')) fetch('/data.json?last');".encode())
+            s.start("turns", [os.path.join(base.OUT, "xwebview"), url("/turns")])
+            wait_for(lambda: "/data.json?first" in site.requests, 30, "the script before the slow one")
+            check("/data.json?last" not in site.requests, "a script didn't wait its turn")
+            wait_for(lambda: "/data.json?last" in site.requests, 20, "the script after the slow one, in its turn")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+
+
+def s_webfont(work):
+    """A page's own fonts come through the sandbox: text shows at once in another font, then
+    takes the web font's shape when it arrives. Only what the text needs is fetched, a bad
+    source falls through to the next, and a page doesn't get another page's fonts."""
+    RED, BLUE, TEAL = (220, 40, 40), (40, 40, 220), (20, 180, 180)
+    fonts = os.path.join(work, "webfonts")
+    subprocess.run([sys.executable, "-I", os.path.join(ROOT, "sdk/xweb/tests/make_webfonts.py"), fonts], check=True)
+    read = lambda name: open(os.path.join(fonts, name), "rb").read()
+    inline = base64.b64encode(read("serif.woff")).decode()
+    rules = """@font-face{font-family:Web;src:url(/broken.woff2) format("woff2"),url(/mono.woff) format("woff")}
+        @font-face{font-family:Web;src:url(/hangul.woff);unicode-range:U+AC00-D7A3}
+        @font-face{font-family:Hidden;src:url(/hidden.woff)}
+        @font-face{font-family:Unused;src:url(/unused.woff)}
+        @font-face{font-family:Inline;src:url(data:font/woff;base64,%s)}""" % inline
+    style = "body{margin:0;background:rgb(240,240,240);font:40px sans-serif}div{display:block;width:max-content;color:white}"
+    page = lambda link: f"""<!doctype html><title>Fonts</title><style>{rules}{style}</style>
+        <div id=a style="background:rgb(220,40,40);font-family:Web,sans-serif">MMMMMMMM</div>
+        <div id=b style="background:rgb(40,40,220);font-family:Inline,sans-serif">MMMMMMMM</div>
+        <div style="display:none;font-family:Hidden">not shown</div>
+        <a href={link} style="display:block;width:300px;height:80px;background:rgb(20,180,180)"></a>""".encode()
+    plain = f"""<!doctype html><title>Plain</title><style>{style}</style>
+        <div style="background:rgb(220,40,40);font-family:Web,sans-serif">MMMMMMMM</div>""".encode()
+    site = FakeWebServer(
+        extra={
+            "/fonts": ("text/html", page("/again")),
+            "/again": ("text/html", page("/plain-page")),
+            "/plain-page": ("text/html", plain),
+            "/broken.woff2": ("font/woff2", b"this is not a font at all"),
+            "/mono.woff": ("font/woff", read("mono-bold.woff")),
+        },
+        delays={"/mono.woff": 4 * base.TIME_SCALE},
+    )
+    url = lambda path: f"http://127.0.0.1:{site.port}{path}"
+
+    # What layout says those lines should measure, with the fonts as plain files.
+    probe = os.path.join(fonts, "probe.html")
+    with open(probe, "w") as f:
+        f.write(f"""<!doctype html><style>@font-face{{font-family:Web;src:url(mono-bold.woff)}}
+            @font-face{{font-family:Inline;src:url(serif.woff)}}{style}</style>
+            <div style="font-family:Web">MMMMMMMM</div><div style="font-family:Inline">MMMMMMMM</div>""")
+    tool = subprocess.run([os.path.join(base.OUT, "sdk/xweb/xweb_layout"), probe, "800", "600"], capture_output=True, text=True, check=True).stdout
+    widths = [float(line.split()[3]) for line in tool.splitlines() if line.startswith("div ")]
+    check(len(widths) == 2 and abs(widths[0] - widths[1]) > 20, f"the two test fonts aren't different enough: {widths}")
+    want_mono, want_serif = widths
+    # Eight letters of a font whose every letter is 0.6em: a fallback wouldn't come to this.
+    check(abs(want_mono - 8 * 0.6 * 40) < 2, f"the font didn't load: {want_mono} wide")
+
+    def extent(s, rgb, tag):
+        """How wide a colour runs on screen, and how many pixels inside it aren't that colour."""
+        on_screen(s, rgb, tag)
+        parts = open(os.path.join(s.logs, tag + ".ppm"), "rb").read().split(b"\n", 3)
+        w, h = map(int, parts[1].split())
+        data = parts[3]
+        near = lambda x, y, c: all(abs(data[(y * w + x) * 3 + i] - c[i]) < 8 for i in range(3))
+        xs, ys = [], []
+        for y in range(0, h, 2):
+            for x in range(0, w):
+                if near(x, y, rgb):
+                    xs.append(x)
+                    ys.append(y)
+        if not xs:
+            return 0, 0
+        lit = 0
+        for y in range(min(ys), max(ys) + 1):
+            for x in range(min(xs), max(xs) + 1):
+                if all(data[(y * w + x) * 3 + i] > 200 for i in range(3)):
+                    lit += 1
+        return max(xs) - min(xs) + 1, lit
+
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "webfont") as s:
+            s.shell()
+            p = s.start("xwebview", [os.path.join(base.OUT, "xwebview"), url("/fonts")])
+            wait_for(lambda: on_screen(s, RED, "first") > 1000, 30, "the page")
+            check("Capsicum sandbox active" in s.read_log("xwebview"), "the browser isn't sandboxed")
+
+            # The font is still on its way: the text is up in another one.
+            early, early_lit = extent(s, RED, "early")
+            check(abs(early - want_mono) > 10, f"the line is already {early} wide with the font still on its way")
+            check(early_lit > 200, f"no text showing while the font loads ({early_lit} pixels)")
+            # The one in the stylesheet itself is decoded at once, and it isn't the fallback.
+            wait_for(lambda: abs(extent(s, BLUE, "inline")[0] - want_serif) < 4, 15, f"the inline font: want {want_serif} wide")
+            # Then it arrives, and the page reflows and draws with it.
+            wait_for(lambda: abs(extent(s, RED, "swap")[0] - want_mono) < 4, 30, f"the font to arrive: want {want_mono} wide")
+            late_lit = extent(s, RED, "late")[1]
+            check(late_lit > 200, f"the web font drew nothing ({late_lit} pixels)")
+            check(late_lit != early_lit, "the text looks the same in both fonts")
+
+            check("/broken.woff2" in site.requests, f"the first source wasn't tried: {site.requests}")
+            check(site.requests.index("/broken.woff2") < site.requests.index("/mono.woff"), f"sources out of order: {site.requests}")
+            for name in ("/hangul.woff", "/hidden.woff", "/unused.woff"):
+                check(name not in site.requests, f"{name} was fetched with no text needing it")
+
+            # The next page using it doesn't fetch it again, and has it from its first frame.
+            def aim():
+                on_screen(s, TEAL, "aim")
+                parts = open(os.path.join(s.logs, "aim.ppm"), "rb").read().split(b"\n", 3)
+                w, h = map(int, parts[1].split())
+                xs, ys = [], []
+                for y in range(0, h, 2):
+                    row = parts[3][y * w * 3:(y + 1) * w * 3]
+                    for x in range(0, w, 2):
+                        if all(abs(row[x * 3 + i] - TEAL[i]) < 8 for i in range(3)):
+                            xs.append(x)
+                            ys.append(y)
+                check(xs, "no link to click")
+                return (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2
+
+            mouse = Pointer()
+            time.sleep(0.5)
+            mouse.click(*aim())
+            wait_for(lambda: "/again" in site.requests, 15, "the link to the second page")
+            wait_for(lambda: abs(extent(s, RED, "again")[0] - want_mono) < 4 and on_screen(s, TEAL, "again-teal") > 1000, 15, "the second page in the font")
+            check(site.requests.count("/mono.woff") == 1, f"a font was fetched twice: {site.requests}")
+
+            # A page that didn't ask for it doesn't get it, whatever it calls its fonts.
+            time.sleep(0.5)
+            mouse.click(*aim())
+            wait_for(lambda: "/plain-page" in site.requests, 15, "the link to the third page")
+            wait_for(lambda: on_screen(s, TEAL, "gone-teal") == 0 and on_screen(s, RED, "plain") > 1000, 15, "the third page")
+            plain_w = extent(s, RED, "plain-w")[0]
+            check(abs(plain_w - want_mono) > 10, f"a page got another page's font: {plain_w} wide")
+            check(abs(plain_w - early) < 4, f"the third page's fallback is {plain_w} wide, not {early}")
+            mouse.close()
+            p.terminate()
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
+def s_webnav(work):
+    """Our web engine browses: pages, stylesheets and images come through the sandbox's
+    broker, links and redirects are followed, history and the address bar work. Nothing
+    can reach this machine's own services unless a test asks, and nobody else may browse."""
+    RED, BLUE, GREEN, ORANGE = (220, 40, 40), (40, 40, 220), (40, 200, 40), (230, 130, 20)
+    PURPLE, TEAL, PINK = (140, 40, 180), (20, 180, 180), (200, 40, 160)
+    site = FakeWebServer()
+    url = lambda path: f"http://127.0.0.1:{site.port}{path}"
+    SCAN = dict(zip("abcdefghijklmnopqrstuvwxyz", [30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44]))
+    try:
+        # Unless told otherwise, a page can't reach this machine.
+        with Session(work, "webnav-private") as s:
+            s.shell()
+            p = s.start("xwebview", [os.path.join(base.OUT, "xwebview"), url("/first")])
+            wait_for(lambda: "Capsicum sandbox active" in s.read_log("xwebview"), 20, "the browser to enter its sandbox")
+            time.sleep(4 * base.TIME_SCALE)
+            check(on_screen(s, RED, "private") == 0, "a page was fetched from this machine")
+            check(not site.requests, f"the local server was reached: {site.requests}")
+            # And nobody but the browser may ask for the web at all.
+            payload = struct.pack("<I", 1) + url("/first").encode().ljust(252, b"\0")
+            reply = call("com.freebsdx.Fetch", 0x01, payload)
+            check(reply is not None and struct.unpack("<i", reply[44:48])[0] == 1, "another client was allowed to browse")
+            payload = struct.pack("<I", 0) + url("/first").encode().ljust(252, b"\0")
+            reply = call("com.freebsdx.Fetch", 0x01, payload)
+            check(reply is not None and struct.unpack("<i", reply[44:48])[0] == 1, "another client fetched an unlisted host")
+            check(not site.requests, f"the local server was reached by a client: {site.requests}")
+            p.terminate()
+
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "webnav") as s:
+            s.shell()
+            p = s.start("xwebview", [os.path.join(base.OUT, "xwebview"), url("/first")])
+            wait_for(lambda: on_screen(s, RED, "first") > 1000, 30, "the first page")
+            wait_for(lambda: on_screen(s, GREEN, "image") > 500, 20, "its image")
+            check(on_screen(s, ORANGE, "linked") > 500, "its stylesheet didn't apply")
+            check(on_screen(s, (250, 240, 100), "long") > 300, "the stylesheet with a long address didn't apply")
+            check(site.requests[:1] == ["/first"], f"odd requests: {site.requests}")
+            check("Capsicum sandbox active" in s.read_log("xwebview"), "the browser isn't sandboxed")
+
+            keys = connect()
+            def press(code, ch=0, mods=0):
+                for state in (1, 0):
+                    keys.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, code, state, mods, ch)))
+                    time.sleep(0.06)
+
+            def spot(rgb, tag):
+                """Somewhere in the middle of a colour's pixels."""
+                on_screen(s, rgb, tag)
+                parts = open(os.path.join(s.logs, tag + ".ppm"), "rb").read().split(b"\n", 3)
+                w, h = map(int, parts[1].split())
+                xs, ys = [], []
+                for y in range(0, h, 2):
+                    row = parts[3][y * w * 3:(y + 1) * w * 3]
+                    for x in range(0, w, 2):
+                        if all(abs(row[x * 3 + i] - rgb[i]) < 8 for i in range(3)):
+                            xs.append(x)
+                            ys.append(y)
+                check(xs, f"no {rgb} on screen to click")
+                return (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2
+
+            # A link. Clicking it has to find the right place on the page, settled.
+            time.sleep(0.5)
+            mouse = Pointer()
+            mouse.click(*spot(RED, "aim"))
+            wait_for(lambda: on_screen(s, BLUE, "second") > 1000, 15, "the link to the second page")
+            check(on_screen(s, RED, "second-red") == 0, "the old page is still showing")
+
+            # History, by keyboard
+            press(105, 0, 4)   # Alt+Left
+            wait_for(lambda: on_screen(s, RED, "back") > 1000, 15, "Back to the first page")
+            press(106, 0, 4)   # Alt+Right
+            wait_for(lambda: on_screen(s, BLUE, "forward") > 1000, 15, "Forward to the second page")
+
+            # A redirect, then a link within the page.
+            mouse.click(*spot(BLUE, "aim2"))
+            wait_for(lambda: on_screen(s, PURPLE, "third") > 1000, 15, "the redirect to the third page")
+            check("/moved" in site.requests and "/third" in site.requests, f"odd requests: {site.requests}")
+            check(on_screen(s, TEAL, "not-yet") == 0, "the far box shows before following #far")
+            before = len(site.requests)
+            mouse.click(*spot(PURPLE, "aim3"))
+            wait_for(lambda: on_screen(s, TEAL, "fragment") > 1000, 15, "the in-page link to scroll")
+            check(len(site.requests) == before, "an in-page link fetched something")
+            mouse.close()
+
+            # A page that isn't there still shows what the site sent, and typing an address
+            # takes us there: Ctrl+L selects what's in the field, so typing replaces it.
+            press(SCAN["l"], ord("l"), 2)
+            time.sleep(0.2)
+            for c in url("/nothing"):
+                press(SCAN.get(c, 2), ord(c))
+            press(28, 13)
+            wait_for(lambda: on_screen(s, PINK, "notfound") > 1000, 15, "the typed address's 404 page")
+            check("/nothing" in site.requests, f"odd requests: {site.requests}")
+
+            keys.close()
+            p.terminate()
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
+def s_browser(work):
+    """The Browser opens pages in our own engine, and hands one to Chromium when asked.
+    Chromium is real, through the Wayland bridge on this compositor: it shows a page,
+    the page gets the mouse and keyboard and keeps drawing, it fits the screen, and it
+    asks only for what it was told to open."""
+    engine = "/usr/local/bin/chrome"
+    if not os.access(engine, os.X_OK):
+        print("  (chromium isn't installed: only the missing-engine message is checked)")
+    RED, GREEN, BLUE = (220, 40, 40), (40, 200, 40), (40, 40, 220)
+    with Session(work, "browser", browser_engine=engine) as s:
+        s.shell()
+        # No engine: it says so, in a window.
+        none = AppDriver(s, "browser", "chromium:/nonexistent.html", env={"FBX_BROWSER_ENGINE": "/nonexistent"})
+        wait_for(lambda: any("isn't installed" in x for x in none.texts()), 10, "the missing-engine message")
+        none.close()
+        if not os.access(engine, os.X_OK):
+            return
+
+        page = os.path.join(s.home, "page.html")
+        with open(page, "w") as f:
+            f.write("""<!doctype html><title>Colour test</title>
+<body style="margin:0;height:100vh;background:rgb(220,40,40)"><script>
+addEventListener("mousedown", () => document.body.style.background = "rgb(40,200,40)");
+addEventListener("keydown",   () => document.body.style.background = "rgb(40,40,220)");
+</script>""")
+        launch_with_file("com.freebsdx.browser", "chromium:" + page)
+        wait_for(lambda: on_screen(s, RED, "page") > 5000, 60, "the page's pixels on screen")
+        # A new profile leaves the window's buttons to the desktop.
+        with open(os.path.join(s.home, ".config/chromium/Default/Preferences")) as f:
+            check(re.search(r'"custom_chrome_frame":\s*false', f.read()), "Chromium draws its own close button")
+        # The clicks below aim by this capture, so it has to show the window at rest,
+        # not still animating open.
+        size = [0]
+        def settled():
+            now = on_screen(s, RED, "page")
+            same = now == size[0]
+            size[0] = now
+            return same
+        wait_for(settled, 10, "the window to finish opening")
+
+        # Frame timing goes to the bridge alone: anyone else would be woken every
+        # frame, and could watch when other apps draw. (28 bytes is PresentFeedback.)
+        spy = connect()
+        spy.settimeout(0.2)
+        heard, end = 0, time.time() + 1.5
+        while time.time() < end:
+            try:
+                heard += len(spy.recv(4096)) == 28
+            except socket.timeout:
+                pass
+        spy.close()
+        check(not heard, f"an ordinary client was sent {heard} frame timings")
+
+        # It fits: nothing of the window is lost below the screen's bottom edge.
+        ppm = os.path.join(s.logs, "page.ppm")
+        parts = open(ppm, "rb").read().split(b"\n", 3)
+        w, h = map(int, parts[1].split())
+        red_rows = [y for y in range(h) if any(
+            abs(parts[3][(y * w + x) * 3] - 220) < 12 and abs(parts[3][(y * w + x) * 3 + 1] - 40) < 12
+            for x in range(0, w, 16))]
+        check(red_rows, "no page rows found")
+        check(max(red_rows) < h - 40, f"the window runs under the taskbar (page reaches row {max(red_rows)} of {h})")
+        cols = [x for x in range(w) if abs(parts[3][(red_rows[0] * w + x) * 3] - 220) < 12]
+        mid_x, mid_y = (cols[0] + cols[-1]) // 2, (red_rows[0] + red_rows[-1]) // 2
+
+        # The mouse and the keyboard reach the page, and it redraws for them.
+        mouse = Pointer()
+        mouse.click(mid_x, mid_y)
+        mouse.close()
+        wait_for(lambda: on_screen(s, GREEN, "clicked") > 5000, 15, "a click to reach the page")
+        c = connect()
+        for state in (1, 0):
+            c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 30, state, 0, ord("a"))))
+            time.sleep(0.1)
+        c.close()
+        wait_for(lambda: on_screen(s, BLUE, "typed") > 5000, 15, "a key to reach the page")
+
+        # Its menu opens at its button, not across the window, and closing it (a popup
+        # going away, which used to kill the bridge and every window with it) is safe.
+        def blue_at(tag, x, y):
+            on_screen(s, BLUE, tag)
+            p = open(os.path.join(s.logs, tag + ".ppm"), "rb").read().split(b"\n", 3)
+            r, g, b = p[3][(y * w + x) * 3:(y * w + x) * 3 + 3]
+            return abs(r - 40) < 12 and abs(g - 40) < 12 and abs(b - 220) < 12
+        left, right = (cols[0] + 60, red_rows[0] + 200), (cols[-1] - 60, red_rows[0] + 200)
+        check(blue_at("before-menu", *right), "the page isn't where it was before the menu")
+        mouse = Pointer()
+        mouse.click(cols[-1] - 24, red_rows[0] - 26)      # the ⋮ button, at the toolbar's right end
+        mouse.close()
+        wait_for(lambda: not blue_at("menu", *right), 10, "the menu to open at its button")
+        check(blue_at("menu", *left), "the menu opened at the window's left edge, away from its button")
+        keys = connect()
+        def press(code, ch=0, mods=0):
+            for state in (1, 0):
+                keys.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, code, state, mods, ch)))
+                time.sleep(0.06)
+        press(1, 27)                                      # Esc
+        wait_for(lambda: blue_at("menu-closed", *right), 10, "the menu to close")
+        # (A dead bridge takes the windows with it, and the steps below need them.)
+        check(blue_at("menu-closed", *left), "closing the menu took the window away")
+
+        # An item in the menu works: "New tab" covers the page, and Ctrl+W brings it back.
+        mouse = Pointer()
+        mouse.click(cols[-1] - 24, red_rows[0] - 26)
+        wait_for(lambda: not blue_at("menu-again", *right), 10, "the menu to open again")
+        mouse.click(cols[-1] - 300, red_rows[0] + 22)
+        mouse.close()
+        wait_for(lambda: on_screen(s, BLUE, "new-tab") < 1000, 10, "the menu's New tab to open one")
+        check(on_screen(s, GREEN, "new-tab") < 1000, "the menu had closed: its item's click went through to the page")
+        press(17, ord("w"), 2)
+        wait_for(lambda: on_screen(s, BLUE, "tab-closed") > 5000, 10, "Ctrl+W to close the new tab")
+
+        # A click lands exactly under the pointer. Chromium's buffer includes its shadow,
+        # and positions must count from there: every click was once 16 pixels to the left.
+        coords = os.path.join(s.home, "coords.html")
+        with open(coords, "w") as f:
+            f.write("""<!doctype html><title>Coordinates</title><body style="margin:0;height:100vh;background:rgb(1,2,3)"><script>
+addEventListener("mousedown", e => document.body.style.background =
+    `rgb(${e.clientX >> 8},${e.clientX & 255},${e.clientY & 255})`);
+</script>""")
+        launch_with_file("com.freebsdx.browser", "chromium:" + coords)
+        wait_for(lambda: on_screen(s, (1, 2, 3), "coords") > 5000, 30, "the coordinates page")
+        at_x, at_y = cols[0] + 300, red_rows[0] + 150
+        mouse = Pointer()
+        mouse.click(at_x, at_y)
+        mouse.close()
+        expected = ((300 >> 8), 300 & 255, 150)
+        wait_for(lambda: on_screen(s, expected, "coords-hit") > 5000, 10,
+                 f"a click to report exactly {expected}")
+        press(17, ord("w"), 2)                            # back to the page before it
+
+        second = os.path.join(s.home, "second.html")
+        with open(second, "w") as f:
+            f.write("""<!doctype html><title>Second page</title><body style="margin:0;height:100vh;background:rgb(200,40,200)">
+<input autofocus oninput="if (this.value == 'abc') document.body.style.background = 'rgb(40,200,200)'">
+<script>addEventListener("keydown", e => { if (e.ctrlKey && e.key == "b") document.body.style.background = "rgb(230,180,30)"; });</script>""")
+        launch_with_file("com.freebsdx.browser", "chromium:" + second)
+        wait_for(lambda: on_screen(s, (200, 40, 200), "second") > 5000, 30, "the second page")
+        time.sleep(1)
+        for code, ch in ((30, "a"), (48, "b"), (46, "c")):
+            press(code, ord(ch))
+        wait_for(lambda: on_screen(s, (40, 200, 200), "typed-text") > 5000, 10, "typed text to reach a field")
+        press(48, ord("b"), 2)                            # Ctrl+B: read with its modifier, not the next key's
+        wait_for(lambda: on_screen(s, (230, 180, 30), "shortcut") > 5000, 10, "a Ctrl shortcut to reach the page")
+        keys.close()
+        check(len(session_pids("type=renderer")) >= 1,
+              "no page process running")
+
+        # The window's close button closes it: the browser goes away.
+        chrome = lambda: session_pids("ozone-platform=wayland")
+        check(chrome(), "the browser isn't running before closing")
+        mouse = Pointer()
+        mouse.click(cols[-1] - 22, window_top(ppm, cols[0], red_rows[0]))
+        mouse.close()
+        wait_for(lambda: not chrome(), 20, "the close button to end the browser")
+        wait_for(lambda: on_screen(s, (230, 180, 30), "closed") < 100, 5, "the closed window to leave the screen")
+
+        # A page opens in our engine, not Chromium; its button hands the page over.
+        ORANGE = (230, 120, 20)
+        ours = os.path.join(s.home, "ours.html")
+        with open(ours, "w") as f:
+            f.write('<!doctype html><title>Ours</title><body style="margin:0;height:100vh;background:rgb(230,120,20)">')
+        # Sandboxed, like the other built-in apps (it asks the shell for Chromium; it can't start it).
+        direct = AppDriver(s, "browser", ours)
+        wait_for(lambda: on_screen(s, ORANGE, "direct") > 5000, 30, "the page in our engine")
+        check("Capsicum sandbox active" in s.read_log("browser"), "the Browser isn't sandboxed")
+        direct.close()
+        wait_for(lambda: on_screen(s, ORANGE, "direct-gone") < 100, 10, "that window to close")
+        launch_with_file("com.freebsdx.browser", ours)
+        wait_for(lambda: on_screen(s, ORANGE, "ours") > 5000, 30, "the page in our engine")
+        check(not chrome(), "Chromium started for a page our engine can show")
+        # (The window closed before may still be on its way out: one Browser, in a while.)
+        wait_for(lambda: procs_running(os.path.join(base.OUT, "browser")) == 1, 10, "the Browser alone to show the page")
+        o = open(os.path.join(s.logs, "ours.ppm"), "rb").read().split(b"\n", 3)
+        ow, oh = map(int, o[1].split())
+        near = lambda x, y: all(abs(o[3][(y * ow + x) * 3 + i] - ORANGE[i]) < 12 for i in range(3))
+        rows = [y for y in range(0, oh, 2) if any(near(x, y) for x in range(0, ow, 16))]
+        top = min(rows)
+        xs = [x for x in range(ow) if near(x, top + 4)]
+        mouse = Pointer()
+        mouse.click(max(xs) - 74, top - 22)                 # "Open in Chromium", at the toolbar's right end (the window's buttons are in the tab row above)
+        mouse.close()
+        wait_for(lambda: chrome(), 60, "Open in Chromium to start Chromium")
+        # Ours closed, the page still shows: Chromium has it.
+        kill_session("(^|/)" + re.escape(os.path.basename(base.OUT)) + "/browser( |$)")
+        wait_for(lambda: procs_running(os.path.join(base.OUT, "browser")) == 0, 10, "our engine's window to close")
+        wait_for(lambda: on_screen(s, ORANGE, "in-chromium") > 5000, 60, "the page in Chromium")
+        # All of it at once, as logging out does (the session's process group).
+        # A GPU process that dies first can be restarted by the browser while
+        # it shuts down; the new one, never signalled, would linger ~15 s on
+        # its own. So whatever turns up meanwhile is signalled too.
+        signalled = set()
+        def chrome_ended():
+            left = chrome()
+            for pid in left:
+                if pid not in signalled:
+                    signalled.add(pid)
+                    try:
+                        os.kill(int(pid), signal.SIGTERM)
+                    except ProcessLookupError:
+                        pass
+            return not left
+        wait_for(chrome_ended, 20, "Chromium to end")
+
+    # The compositor is gone, so the bridge has nothing to serve. (It used to stay,
+    # using a whole CPU core, until someone noticed.)
+    wait_for(lambda: not session_pids("xwayland-bridge", exact=True),
+             5, "the Wayland bridge to exit with the compositor")
+
+
+def s_webhover(work):
+    """The pointer and the keyboard show on a page: a menu only :hover opens, :active and
+    :focus-within, and the events scripts hear, in order."""
+    GREEN, BLUE, RED, GREY = (40, 200, 40), (40, 40, 220), (220, 40, 40), (200, 190, 180)
+    rgb = lambda c: "rgb(%d,%d,%d)" % c
+    path = os.path.join(work, "hover.html")
+    with open(path, "w") as f:
+        f.write(f"""<!doctype html><title>Hover</title><style>
+            body {{ margin: 0 }} div {{ box-sizing: border-box }}
+            #menu {{ position: absolute; left: 100px; top: 50px; width: 200px; height: 60px; background: {rgb(GREY)} }}
+            #sub {{ display: none; position: absolute; left: 0; top: 60px; width: 400px; height: 100px; background: {rgb(GREEN)} }}
+            #menu:hover #sub {{ display: block }}
+            #btn {{ position: absolute; left: 600px; top: 50px; width: 200px; height: 100px; background: {rgb(GREY)} }}
+            #btn:active {{ background: {rgb(RED)} }}
+            #form {{ position: absolute; left: 100px; top: 400px; width: 400px; height: 120px; background: {rgb(GREY)} }}
+            #form:focus-within {{ background: {rgb(BLUE)} }}
+            #q {{ margin: 40px; width: 100px }}
+            </style><div id=menu><div id=sub></div></div><div id=btn></div><div id=form><input id=q></div><script>
+            const log = [];
+            for (const [id, types] of [['menu', 'mouseenter mouseleave mouseover'], ['sub', 'mouseenter mouseover'], ['btn', 'pointerdown mousedown mouseup click'], ['q', 'focus blur']])
+                for (const t of types.split(' ')) document.getElementById(id).addEventListener(t, e => {{ log.push(t + '@' + e.target.id); console.log(log.join(' ') + ';'); }});
+            </script>""")
+    with Session(work, "webhover") as s:
+        s.shell()
+        s.start("browser", [os.path.join(base.OUT, "browser"), "file://" + path])
+        wait_for(lambda: on_screen(s, GREY, "hover0") > 2000, 20, "the page")
+        ptr, OX, OY = Pointer(), 360, 186        # where a window's page is (under its tab row and toolbar)
+        def move(x, y):
+            ptr._inject(INPUT_MOUSE_MOVE, -10000, -10000)
+            ptr._inject(INPUT_MOUSE_MOVE, OX + x, OY + y)
+        def said(text):
+            return text in s.read_log("browser")
+        check(on_screen(s, GREEN, "hover1") == 0, "the menu is open before the pointer's on it")
+        move(200, 80)
+        wait_for(lambda: on_screen(s, GREEN, "hover2") > 2000, 10, "the menu to open")
+        move(300, 150)                           # into the open menu, outside its parent's box
+        time.sleep(0.5)
+        check(on_screen(s, GREEN, "hover3") > 2000, "the menu closed with the pointer in it")
+        move(900, 700)
+        wait_for(lambda: on_screen(s, GREEN, "hover4") == 0, 10, "the menu to close")
+        check(said("mouseenter@menu") and said("mouseenter@sub") and said("mouseleave@menu"), "mouseenter and mouseleave")
+        move(700, 100)
+        ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 1)
+        wait_for(lambda: on_screen(s, RED, "hover5") > 500, 10, ":active while pressed")
+        check(not said("click@btn"), "click before it's let go")
+        ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 0)
+        wait_for(lambda: said("pointerdown@btn mousedown@btn mouseup@btn click@btn"), 10, "a press's events, in order")
+        wait_for(lambda: on_screen(s, RED, "hover6") == 0, 10, ":active to go")
+        ptr.click(OX + 180, OY + 455)
+        wait_for(lambda: on_screen(s, BLUE, "hover7") > 500, 10, ":focus-within")
+        check(said("focus@q"), "focus")
+        ptr.close()
+
+
+def s_webbusy(work):
+    """A page whose script is busy still scrolls, and its clicks wait their turn."""
+    GREEN, BLUE = (40, 180, 60), (40, 40, 220)
+    rgb = lambda c: "rgb(%d,%d,%d)" % c
+    path = os.path.join(work, "busy.html")
+    with open(path, "w") as f:
+        f.write(f"""<!doctype html><title>Busy</title><style>body {{ margin: 0 }}
+            #top {{ height: 900px; background: {rgb(GREEN)} }} #low {{ height: 6000px; background: {rgb(BLUE)} }}</style>
+            <div id=top></div><div id=low></div><script>
+            document.addEventListener('click', e => console.log('clicked ' + e.target.id + ';'));
+            setTimeout(() => {{ console.log('busy;'); const end = Date.now() + 4500; let n = 0; while (Date.now() < end) n += [3, 1, 2].sort().length; console.log('free ' + (n > 0) + ';'); }}, 1500);
+            </script>""")
+    with Session(work, "webbusy") as s:
+        s.shell()
+        s.start("browser", [os.path.join(base.OUT, "browser"), "file://" + path])
+        said = lambda text: text in s.read_log("browser")
+        wait_for(lambda: on_screen(s, GREEN, "busy0") > 2000, 20, "the page")
+        ptr, OX, OY = Pointer(), 360, 186
+        ptr._inject(INPUT_MOUSE_MOVE, -10000, -10000)
+        ptr._inject(INPUT_MOUSE_MOVE, OX + 300, OY + 300)
+        wait_for(lambda: said("busy;"), 10, "the script to start")
+        time.sleep(0.3)
+        for _ in range(8):                                # 8 notches, ~960 px: the click below lands in #low
+            ptr._inject(INPUT_MOUSE_WHEEL, 0, WHEEL_NOTCH)
+            time.sleep(0.05)
+        wait_for(lambda: on_screen(s, BLUE, "busy1") > 2000, 5, "it to scroll while its script runs")
+        check(not said("free"), "the script was still running")
+        ptr.click(OX + 300, OY + 400)
+        time.sleep(0.5)
+        check(not said("clicked"), "a click's handlers ran in the middle of a script")
+        wait_for(lambda: said("free true;"), 15, "the script to end")
+        wait_for(lambda: said("clicked low;"), 10, "the click, after it, where it was scrolled to")
+        ptr.close()
+
+
+def s_tabs(work):
+    """The Browser's tabs, a process each, are one window: a Ctrl+click opens a link in a tab
+    behind this one, the taskbar has one button for them all (one window: "Web Browser,
+    open", not "2 windows"), Ctrl+2 brings the second to the front in the same place, and Ctrl+W closes it,
+    the first coming back. Ctrl+T opens a blank tab, where an address typed opens."""
+    GREEN, BLUE = (40, 180, 60), (40, 40, 220)
+    rgb = lambda c: "rgb(%d,%d,%d)" % c
+    one = (f"<!doctype html><title>Tab One</title><style>body {{ margin: 0 }}</style>"
+           f"<a href=/two style='display:block;height:600px;background:{rgb(GREEN)}'>two</a>").encode()
+    two = f"<!doctype html><title>Tab Two</title><body style='margin:0;background:{rgb(BLUE)}'>".encode()
+    site = FakeWebServer(extra={"/one": ("text/html", one), "/two": ("text/html", two)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "tabs") as s:
+            s.start("xshell", [os.path.join(base.OUT, "xshell")], FBX_UI_DUMP="1")
+            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            time.sleep(2.0 * base.TIME_SCALE)
+            shell = s.procs[-1]
+
+            def bar():
+                """What the taskbar's buttons say."""
+                before = s.read_log("xshell").count("[ui-dump] end")
+                os.kill(shell.pid, signal.SIGUSR1)
+                wait_for(lambda: s.read_log("xshell").count("[ui-dump] end") > before, 5, "the shell's screen")
+                block = s.read_log("xshell").rsplit("[ui-dump] begin", 1)[1].split("[ui-dump] end")[0]
+                return [m[2] for m in re.findall(r"\[ui-dump\] control (\d+),(\d+),\S+ in Button\|[^|]*\|(.*)$", block, re.M) if int(m[1]) > 1000]
+            ONE = "Web Browser, open"
+            one = lambda: (lambda t: t.count(ONE) == 1 and not any(x.startswith("Web Browser, ") and x != ONE for x in t))(bar())
+
+            b = AppDriver(s, "browser", f"http://127.0.0.1:{site.port}/one")
+            wait_for(lambda: on_screen(s, GREEN, "tabs0") > 20000, 20, "the first page")
+            wait_for(one, 10, "its button on the taskbar")
+            ptr = Pointer()
+            ptr.to(360 + 300, 186 + 200)
+            time.sleep(0.2)
+            for down in (1, 0):   # Ctrl+click
+                ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, INPUT_MOUSE_BUTTON, BTN_LEFT, down, 2, 0)))
+                time.sleep(0.1)
+            wait_for(lambda: "/two" in site.requests, 15, "the link's page to be asked for")
+            time.sleep(3.0 * base.TIME_SCALE)
+            check(on_screen(s, GREEN, "tabs1") > 20000 and on_screen(s, BLUE, "tabs1b") < 1000, "the first tab stays in front")
+            check(one(), f"one button, one window: {bar()}")
+            b.key(3, ctrl=True)   # Ctrl+2
+            wait_for(lambda: on_screen(s, BLUE, "tabs2") > 20000, 10, "the second tab in front")
+            check(one(), f"still one button, one window: {bar()}")
+            b.key(17, ctrl=True)  # Ctrl+W: in the second tab's own process now, which has the keys
+            wait_for(lambda: on_screen(s, GREEN, "tabs3") > 20000, 10, "the first tab back when the second closes")
+            wait_for(one, 10, "the one button again")
+            # Ctrl+T: a blank new tab in front, its address field empty and taking what's typed.
+            b.key(20, ctrl=True)
+            wait_for(lambda: on_screen(s, GREEN, "tabs4") < 1000, 15, "the new tab, blank, in front")
+            check(on_screen(s, BLUE, "tabs4b") < 1000, "the new tab isn't blank")
+            check(one(), f"one button with the new tab too: {bar()}")
+            b.type(f"http://127.0.0.1:{site.port}/two")
+            b.enter()
+            wait_for(lambda: on_screen(s, BLUE, "tabs5") > 20000, 15, "the address typed in the new tab to open there")
+            ptr.close()
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()

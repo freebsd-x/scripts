@@ -1,0 +1,308 @@
+"""Made-up servers: a web server and a mail server."""
+
+from .base import *  # the plumbing, and the modules it imports
+
+
+class FakeWebServer:
+    """A small website on this machine, and a record of what was asked for."""
+
+    def __init__(self, extra=None, delays=None, set_cookies=None, by_cookie=None):
+        import http.server
+        outer = self
+        self.requests = []
+        self.cookies = []   # (path, the Cookie header it came with)
+        set_cookies = set_cookies or {}   # path -> Set-Cookie values it answers with
+        by_cookie = by_cookie or {}       # path -> (cookie, page if sent, page if not)
+        self.posts = []   # (path, content type, body) of each form sent
+        self.redirects = {}   # path -> where a 302 sends it
+        delays = delays or {}
+        png = os.path.join(tempfile.mkdtemp(prefix="fbx-web."), "dot.png")
+        write_png(png, 64, 64, (40, 200, 40))
+        dot = open(png, "rb").read()
+        box = lambda colour, h=100, more="": f"display:block;width:300px;height:{h}px;background:rgb({colour});{more}"
+        pages = {
+            "/first": ("text/html", f"""<!doctype html><title>First</title><link rel=stylesheet href=/s.css>
+                <link rel=stylesheet href=/l.css?{'x' * 600}>
+                <body style="margin:0;background:rgb(240,240,240)"><a id=go href=/second style="{box('220,40,40')}"></a>
+                <div id=long></div>
+                <div id=linked></div><img src=/dot.png style=display:block>""".encode()),
+            "/second": ("text/html", f"""<!doctype html><title>Second</title>
+                <body style="margin:0;background:rgb(240,240,240)"><a href=/moved style="{box('40,40,220')}"></a>""".encode()),
+            "/third": ("text/html", f"""<!doctype html><title>Third</title>
+                <body style="margin:0;background:rgb(240,240,240)"><a href=#far style="{box('140,40,180')}"></a>
+                <div id=far style="{box('20,180,180', 100, 'margin-top:3000px')}"></div>""".encode()),
+            "/s.css": ("text/css", f"#linked{{{box('230,130,20', 40, 'width:80px')}}}".encode()),
+            "/l.css": ("text/css", f"#long{{{box('250,240,100', 30, 'width:90px')}}}".encode()),
+            "/dot.png": ("image/png", dot),
+            "/plain": ("text/plain", b"plain <b>text</b>"),
+        }
+        pages.update(extra or {})
+        self.pages = pages   # more can be added once the port is known
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                outer.requests.append(self.path)
+                outer.cookies.append((self.path, self.headers.get("Cookie", "")))
+                if self.path in by_cookie:
+                    want, yes, no = by_cookie[self.path]
+                    body = yes if want in self.headers.get("Cookie", "") else no
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                if self.path in outer.redirects:
+                    self.send_response(302)
+                    self.send_header("Location", outer.redirects[self.path])
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                time.sleep(delays.get(self.path, 0))
+                if self.path.startswith("/l.css?"):   # an address too long for a message
+                    self.path = "/l.css"
+                if self.path == "/moved":
+                    self.send_response(302)
+                    self.send_header("Location", "/third")
+                    self.end_headers()
+                    return
+                if self.path not in pages and self.path.split("?")[0] in pages:
+                    self.path = self.path.split("?")[0]   # a form's query: the page all the same
+                if self.path in pages:
+                    kind, body = pages[self.path]
+                    self.send_response(200)
+                    for c in set_cookies.get(self.path, []):
+                        self.send_header("Set-Cookie", c)
+                else:
+                    kind, body = "text/html", f"""<!doctype html><title>Gone</title><body style=margin:0><div style="{box('200,40,160')}"></div>""".encode()
+                    self.send_response(404)
+                self.send_header("Content-Type", kind)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_PUT(self):
+                # A script's request with its own method and header: what came, echoed back
+                # with a header of the reply's own.
+                n = int(self.headers.get("Content-Length", "0") or 0)
+                got = self.rfile.read(n).decode("utf-8", "replace")
+                outer.requests.append("PUT " + self.path)
+                body = f"PUT:{self.headers.get('X-Token', '')}:{got}".encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("X-Reply", "yes")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self):
+                # A form sent: noted, then off to a page of thanks, as sites do.
+                n = int(self.headers.get("Content-Length", "0") or 0)
+                outer.posts.append((self.path, self.headers.get("Content-Type", ""), self.rfile.read(n).decode("utf-8", "replace")))
+                outer.requests.append("POST " + self.path)
+                self.send_response(303)
+                self.send_header("Location", "/thanks")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class FakeMailServer:
+    """Enough IMAP and SMTP for Mail: folders that keep what is done to them, one thread
+    per connection, and a record of what it was told. With `tls`, wrapped in that
+    certificate. `folders`: name -> [[uid, {flags}, message]]."""
+    IMAP_PORT, IMAPS_PORT, SMTP_PORT = 11143, 11993, 11025
+    USES = {"Sent Messages": "\\Sent", "Drafts": "\\Drafts", "Deleted Messages": "\\Trash", "Junk": "\\Junk"}
+
+    def __init__(self, cert=None, inbox=None):
+        self.logins, self.sent, self.told, self.socks, self.cert = [], [], [], [], cert
+        self.lock = threading.Lock()
+        self.folders = {name: [] for name in ("INBOX", "Sent Messages", "Drafts", "Deleted Messages", "Junk", "&vPStXA-")}
+        for message in inbox if inbox is not None else [self.hello()]:
+            self.put("INBOX", message)
+        self.refuse_sending = False
+        self.listen(self.IMAP_PORT, self.imap)
+        self.listen(self.SMTP_PORT, self.smtp)
+        if cert:
+            self.listen(self.IMAPS_PORT, self.imap, tls=True)
+
+    @staticmethod
+    def hello():
+        return (b"Date: Thu, 5 Nov 2026 01:00:00 +0900\r\nFrom: Ann <ann@example.com>\r\nTo: Me <me@example.com>\r\n"
+                b"Subject: =?utf-8?B?7JWI64WV?= Hello from IMAP\r\nMessage-ID: <1@x>\r\n\r\nThe body of the message.\r\n")
+
+    def put(self, folder, message, flags=()):
+        box = self.folders[folder]
+        uid = max([m[0] for m in box], default=6) + 1
+        box.append([uid, set(flags), message])
+        return uid
+
+    def listen(self, port, handler, tls=False):
+        srv = socket.socket()
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("127.0.0.1", port))
+        srv.listen(8)
+        self.socks.append(srv)
+        threading.Thread(target=self.accept, args=(srv, handler, tls), daemon=True).start()
+
+    def accept(self, srv, handler, tls):
+        while True:
+            try:
+                conn, _ = srv.accept()
+            except OSError:
+                return
+            threading.Thread(target=self.serve, args=(conn, handler, tls), daemon=True).start()
+
+    def serve(self, conn, handler, tls):
+        try:
+            if tls:
+                ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                ctx.load_cert_chain(self.cert)
+                conn = ctx.wrap_socket(conn, server_side=True)
+            self.socks.append(conn)
+            handler(conn, conn.makefile("rb"))
+        except (OSError, ssl.SSLError, ValueError):
+            pass
+        finally:
+            conn.close()
+
+    @staticmethod
+    def wanted(box, which, by_uid=True):
+        """The messages "3:7,9" or "1:*" names."""
+        out = []
+        for part in which.split(","):
+            lo, _, hi = part.partition(":")
+            hi = hi or lo
+            for at, m in enumerate(box):
+                n = m[0] if by_uid else at + 1
+                if int(lo) <= n and (hi == "*" or n <= int(hi)) and m not in out:
+                    out.append(m)
+        return out
+
+    def imap(self, conn, lines):
+        conn.sendall(b"* OK ready\r\n")
+        name = None
+        while True:
+            raw = lines.readline()
+            if not raw:
+                return
+            literals = []
+            while (ask := re.search(rb"\{(\d+)\}\r\n$", raw)):
+                conn.sendall(b"+ go on\r\n")
+                literals.append(lines.read(int(ask[1])))
+                raw = raw[:ask.start()] + b"\x00" + lines.readline()
+            tag, _, rest = raw.decode("utf-8").strip().partition(" ")
+            cmd = rest.split(" ")[0].upper()
+            names = [a or b for a, b in re.findall(r'"((?:[^"\\]|\\.)*)"|(\S+)', rest)]
+            answer, how = [], "OK done"
+            with self.lock:
+                box = self.folders.get(name, [])
+                if cmd not in ("CAPABILITY", "LOGIN", "NOOP"):
+                    self.told.append(rest)
+                if cmd == "CAPABILITY":
+                    answer = ["* CAPABILITY IMAP4rev1 MOVE UIDPLUS SPECIAL-USE"]
+                elif cmd == "LOGIN":
+                    self.logins.append(rest)
+                elif cmd == "NOOP":
+                    pass
+                elif cmd == "LIST":
+                    answer = [f'* LIST ({self.USES.get(n, "")}) "/" "{n}"' for n in self.folders]
+                elif cmd in ("SELECT", "STATUS", "CREATE", "APPEND") and cmd != "CREATE" and names[1] not in self.folders:
+                    how = "NO [TRYCREATE] no such folder"
+                elif cmd == "SELECT":
+                    name = names[1]
+                    answer = [f"* {len(self.folders[name])} EXISTS", "* OK [UIDVALIDITY 5] valid"]
+                elif cmd == "STATUS":
+                    n = sum("\\Seen" not in m[1] for m in self.folders[names[1]])
+                    answer = [f'* STATUS "{names[1]}" (UNSEEN {n})']
+                elif cmd == "CREATE":
+                    self.folders.setdefault(names[1], [])
+                elif cmd == "APPEND":
+                    self.put(names[1], literals[0], {"\\Seen"} if "\\Seen" in rest else ())
+                elif cmd == "STORE" or cmd == "UID" and names[1] == "STORE":
+                    uid = cmd == "UID"
+                    flag = re.search(r"\((.*)\)", rest)[1]
+                    for m in self.wanted(box, names[2 if uid else 1], uid):
+                        (m[1].add if "+FLAGS" in rest else m[1].discard)(flag)
+                elif cmd == "EXPUNGE":
+                    box[:] = [m for m in box if "\\Deleted" not in m[1]]
+                elif cmd == "UID" and names[1] == "MOVE":
+                    if names[3] not in self.folders:
+                        how = "NO [TRYCREATE] no such folder"
+                    else:
+                        for m in self.wanted(box, names[2]):
+                            box.remove(m)
+                            self.put(names[3], m[2], m[1])
+                elif cmd == "UID" and names[1] == "SEARCH":
+                    found = [m for m in box if "\\Deleted" not in m[1]]
+                    if "TEXT" in rest:
+                        word = (literals[0].decode() if literals else names[-1]).lower()
+                        found = [m for m in found if word in self.words(m[2])]
+                    answer = ["* SEARCH" + "".join(f" {m[0]}" for m in found)]
+                elif cmd == "UID" and names[1] == "FETCH":
+                    out = b""
+                    for m in self.wanted(box, names[2]):
+                        out += f"* {box.index(m) + 1} FETCH (UID {m[0]} FLAGS ({' '.join(sorted(m[1]))})".encode()
+                        if "BODYSTRUCTURE" in rest:
+                            out += b' BODYSTRUCTURE (("TEXT" "PLAIN")' + (b'("IMAGE" "PNG" ("ATTACHMENT" NIL))' if b"attachment" in m[2] else b"") + b' "MIXED")'
+                        if "HEADER.FIELDS" in rest:
+                            head = m[2].split(b"\r\n\r\n")[0] + b"\r\n\r\n"
+                            out += b" BODY[HEADER.FIELDS (DATE FROM)] {%d}\r\n" % len(head) + head
+                        elif "BODY.PEEK[]" in rest:
+                            out += b" BODY[] {%d}\r\n" % len(m[2]) + m[2]
+                        out += b")\r\n"
+                    conn.sendall(out)
+                elif cmd == "LOGOUT":
+                    conn.sendall(f"* BYE\r\n{tag} OK bye\r\n".encode())
+                    return
+                else:
+                    how = "BAD no"
+            conn.sendall("".join(line + "\r\n" for line in answer + [f"{tag} {how}"]).encode())
+
+    @staticmethod
+    def words(raw):
+        message = email.message_from_bytes(raw, policy=email.policy.default)
+        body = message.get_body(("plain", "html"))
+        return f"{message['subject']} {message['from']} {body.get_content() if body else ''}".lower()
+
+    def smtp(self, conn, lines):
+        conn.sendall(b"220 ready\r\n")
+        for raw in lines:
+            cmd = raw.decode("latin-1").strip().upper()
+            if cmd.startswith(("EHLO", "HELO")):
+                conn.sendall(b"250 ok\r\n")
+            elif cmd == "DATA":
+                if self.refuse_sending:
+                    conn.sendall(b"554 not today\r\n")
+                    continue
+                conn.sendall(b"354 go\r\n")
+                body = b""
+                for part in lines:
+                    if part in (b".\r\n", b".\n"):
+                        break
+                    body += part
+                self.sent.append(body.decode("latin-1"))
+                conn.sendall(b"250 queued\r\n")
+            elif cmd.startswith("QUIT"):
+                conn.sendall(b"221 bye\r\n")
+                return
+            else:
+                conn.sendall(b"250 ok\r\n")
+
+    def close(self):
+        for srv in self.socks:
+            try:
+                srv.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            srv.close()

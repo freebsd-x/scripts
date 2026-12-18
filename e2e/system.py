@@ -1,0 +1,270 @@
+"""Power, sleep, idle and the system's own tools."""
+
+from . import base
+from .base import *  # the plumbing, and the modules it imports
+
+
+def s_sleep(work):
+    """Sleep from Settings' Sleep button: it locks, a locked frame is shown,
+    and only then is the suspend asked for, once (a headless run only says it
+    would be). Untrusted clients can't ask at all (see gates); Settings can.
+    The button is reached the way a keyboard user does, Tab by Tab, with the
+    screen reader saying where focus is."""
+    asked = "[Sleep] suspend (headless: not done)"
+    spoken_log = os.path.join(work, "sleep.spoken")
+    sess = Session(work, "sleep", config="a11y.screen_reader=1\n")
+    sess.start("compositor", [os.path.join(base.OUT, "freebsdx"), "--headless"], FBX_READER_LOG=spoken_log)
+    try:
+        wait_for(lambda: os.path.exists(SOCK), 15, "the compositor socket")
+        time.sleep(1.0)
+        settings = sess.start("settings", [os.path.join(base.OUT, "settings_app"), "--open", "power"], FBX_UI_DUMP="1")
+        spoken = lambda: open(spoken_log).read().splitlines() if os.path.exists(spoken_log) else []
+        wait_for(lambda: "Settings, window" in spoken(), 15, "the window announcement")
+        time.sleep(0.5 * base.TIME_SCALE)
+        c = connect()
+        def press(code):
+            for state in (1, 0):
+                c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, code, state, 0, 0)))
+                time.sleep(0.03)
+        for _ in range(150):
+            press(15)                       # Tab
+            time.sleep(0.12 * base.TIME_SCALE)
+            if spoken() and spoken()[-1] == "Sleep, button":
+                break
+        check(spoken() and spoken()[-1] == "Sleep, button", f"Tab never reached Sleep: {spoken()[-3:]}")
+        check(asked not in sess.read_log("compositor"), "it suspended before Sleep was pressed")
+        # Focus scrolled it into view: the button is far down a long page.
+        before = sess.read_log("settings").count("[ui-dump] end")
+        os.kill(settings.pid, signal.SIGUSR1)
+        wait_for(lambda: sess.read_log("settings").count("[ui-dump] end") > before, 5, "Settings' screen")
+        shown = sess.read_log("settings").rsplit("[ui-dump] begin", 1)[1].split("[ui-dump] end")[0]
+        size = re.search(r"\[ui-dump\] window (\d+)x(\d+)", shown)
+        ys = [int(m.group(1)) for m in re.finditer(r"^\[ui-dump\] -?\d+,(-?\d+) Sleep$", shown, re.M)]
+        check(size and ys and 0 <= ys[0] < int(size.group(2)) - 20,
+              f"the focused Sleep button is out of sight: y={ys}, window {size.group(0)[10:] if size else '?'}")
+        press(28)                           # Enter
+        c.close()
+        wait_for(lambda: asked in sess.read_log("compositor"), 10, "the suspend to be asked for")
+        log = sess.read_log("compositor")
+        check("locked screen shown" in log, "it suspended without a locked frame shown")
+        locked = log.find("[LockService] Screen locked.")
+        check(0 <= locked < log.find(asked), "it didn't lock before it suspended")
+        wait_for(lambda: "[LockService] Lock screen registered." in sess.read_log("compositor"), 10, "the lock screen")
+        time.sleep(1.0)
+        check(sess.read_log("compositor").count(asked) == 1, "it asked to suspend more than once")
+    finally:
+        sess.__exit__(None, None, None)
+
+
+def s_power(work):
+    """Settings' Restart and Shut Down ask first, and Cancel means no. (Headless:
+    the compositor only says what it would have done.)"""
+    with Session(work, "power") as s:
+        st = AppDriver(s, "settings_app", "--open", "power")
+        ptr = Pointer()
+        ptr.to(960, 540)
+        time.sleep(0.5)
+        st.screen()
+        m = re.findall(r"\[ui-dump\] pointer (\d+),(\d+)", s.read_log("settings_app"))
+        ox, oy = 960 - int(m[-1][0]), 540 - int(m[-1][1])
+        def find(label, bottom=700):
+            # ("Shut Down" is also a choice for when the lid closes, higher up: the lowest)
+            return sorted(((x, y) for x, y, t in st.screen() if t == label and 100 < y < bottom), key=lambda p: -p[1])
+        def press(label):
+            hits = find(label)
+            check(hits, f"no {label} button in view")
+            if hits:
+                ptr.click(ox + hits[0][0] + 10, oy + hits[0][1] + 8)
+                time.sleep(0.3)
+        for _ in range(40):
+            if find("Restart", 620):     # (room for the question under it)
+                break
+            ptr.wheel(960, 540, WHEEL_NOTCH)
+        done = lambda what: s.read_log("compositor").count(f"headless: not {what}")
+        for button, yes, what in (("Restart", "Restart Now", "restarting"), ("Shut Down", "Shut Down Now", "powering off")):
+            press(button)
+            check(find(yes), f"{button} didn't ask")
+            press("Cancel")
+            check(not find(yes), "Cancel left the question there")
+            check(done(what) == 0, f"{button} went ahead without a yes")
+            press(button)
+            press(yes)
+            wait_for(lambda: done(what) == 1, 5, f"{yes} to be asked for")
+        ptr.close()
+        st.close()
+
+
+def s_auto_sleep(work):
+    """Settings > Sleep After: so long without input and the computer sleeps, once,
+    not again and again until there is some. (Headless: it only says so.)"""
+    asked = "[Sleep] suspend (headless: not done)"
+    with Session(work, "auto-sleep", config="power.sleep_after=4\n") as s:
+        s.shell()
+        c = connect()
+        def key():
+            for state in (1, 0):
+                c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 30, state, 0, 0)))
+        before = s.read_log("compositor").count(asked)     # (it may have while the shell started)
+        key()
+        wait_for(lambda: s.read_log("compositor").count(asked) == before + 1, 20, "it to sleep")
+        time.sleep(7)
+        check(s.read_log("compositor").count(asked) == before + 1, "it slept again without any input")
+        key()
+        wait_for(lambda: s.read_log("compositor").count(asked) == before + 2, 20, "it to sleep after the next input")
+        c.close()
+    with Session(work, "no-sleep") as s:
+        s.shell()
+        time.sleep(6)
+        check(asked not in s.read_log("compositor"), "it slept without being told to")
+
+
+def s_volume(work):
+    """The volume follows the sliders: the shell's (it sends 0xFF for "leave mute as
+    it is") and Settings' (0xFFFFFFFF) both change the level, neither mutes or
+    toggles; turning it up unmutes; muted, the level to come back to is kept; the
+    mute key toggles."""
+    A = "com.freebsdx.Audio"
+    GET, SET, MUTE = 0x06, 0x07, 0x0A
+    AUDIO_MUTE_KEY = 34
+
+    def state():
+        r = call(A, GET)
+        check(r is not None, "GetVolume wasn't answered")
+        payload = struct.unpack(XBUS_FMT, r[:struct.calcsize(XBUS_FMT)])[4]
+        return struct.unpack_from("<II", payload)   # (volume, muted)
+
+    def set_volume(level, muted):
+        check(call(A, SET, struct.pack("<II248x", level, muted)) is not None, "SetVolume wasn't answered")
+
+    def expect(want, what):
+        wait_for(lambda: state() == want, 3, f"{what}: {want}, not {state()}")
+
+    with Session(work, "volume") as s:
+        LEAVE_SHELL, LEAVE_SETTINGS = 0xFF, 0xFFFFFFFF
+        set_volume(40, 0)
+        expect((40, 0), "set to 40")
+        set_volume(65, LEAVE_SHELL)                          # the shell's slider
+        expect((65, 0), "the shell's slider")
+        set_volume(30, LEAVE_SETTINGS)                       # Settings' slider
+        expect((30, 0), "Settings' slider")
+        set_volume(55, LEAVE_SETTINGS)                       # again: it doesn't toggle
+        expect((55, 0), "Settings' slider, twice")
+        set_volume(LEAVE_SETTINGS, 1)                        # Settings' mute switch
+        expect((55, 1), "muted, the level kept")
+        set_volume(LEAVE_SETTINGS, LEAVE_SETTINGS)           # nothing to change
+        expect((55, 1), "a request that changes nothing")
+        set_volume(70, LEAVE_SHELL)                          # turned up: heard again
+        expect((70, 0), "turned up while muted")
+        check(call(A, MUTE, struct.pack("<II248x", 0, 0)) is not None, "Mute wasn't answered")
+        expect((70, 1), "the Mute call")
+        keys = connect()
+        keys.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, AUDIO_MUTE_KEY, 0, 0, 0, 0)))
+        expect((70, 0), "the mute key")
+        keys.close()
+
+
+def s_smoke_tools(work):
+    """Every freebsdx-*-smoke tool passes against a fresh compositor."""
+    tools = sorted(f for f in os.listdir(base.OUT) if f.startswith("freebsdx-") and f.endswith("-smoke"))
+    check(tools, "no smoke tools are built")
+    failed = []
+    for t in tools:
+        with Session(work, "smoke-" + t) as s:
+            r = subprocess.run([os.path.join(base.OUT, t)], cwd=ROOT, env=s.env(), capture_output=True, timeout=60)
+            if r.returncode != 0:
+                said = (r.stdout + r.stderr).decode(errors="replace").strip().splitlines()[-3:]
+                failed.append(f"{t} (exit {r.returncode}): {' / '.join(said)}")
+    check(not failed, "failed: " + ", ".join(failed))
+
+
+def s_idle_lock(work):
+    """Idle locks the screen, then darkens it; a key wakes it. While it's locked, nothing
+    but the lock screen is drawn or gets input (even if it dies: another starts), and
+    nothing else can pass for it or try passwords. An app's hold keeps it from locking."""
+    def ev(c, t, a=0, b=0, ch=0):
+        c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, t, a, b, 0, ch)))
+        time.sleep(0.15 * base.TIME_SCALE)
+
+    def count(s, text):
+        return s.read_log("compositor").count(text)
+
+    LOCK, IDLE = "com.freebsdx.Lock", "com.freebsdx.Idle"
+    UNLOCK, REGISTER, HOLD = 2, 7, 2
+    config = "screenlock.enabled=1\nscreenlock.timeout=6\nscreen.timeout_secs=600\nidle.locked_off_secs=4\n"
+    red = os.path.join(work, "red.png")
+    write_png(red, 192, 192, (220, 40, 40))   # (shown at its size: #25; over 5000 of every 4th pixel)
+    with Session(work, "idle-lock", strict=True, config=config) as s:
+        holder = connect()
+        holder.send(xbus_msg(IDLE, HOLD))
+        s.shell()
+        launch_with_file("com.freebsdx.imageviewer", red)
+        wait_for(lambda: on_screen(s, (220, 40, 40), "before") > 5000, 15, "the picture on screen")
+        time.sleep(9)
+        check(count(s, "Screen locked") == 0, "locked although held off")
+        holder.close()                                  # gone: its hold with it
+        wait_for(lambda: count(s, "Screen locked") == 1, 15, "the idle lock")
+        wait_for(lambda: count(s, "Lock screen registered") == 1, 15, "the lock screen")
+        check(on_screen(s, (220, 40, 40), "locked") == 0, "the desktop shows while locked")
+        wait_for(lambda: count(s, "[Idle] Screen off") == 1, 15, "the screen to go dark")
+        time.sleep(0.5)
+        check(on_screen(s, (0, 0, 0), "dark") > 50000, "a dark screen isn't black")
+        c = connect()
+        ev(c, INPUT_MOUSE_MOVE, 1, 0)                   # a mouse that trembles: still dark
+        time.sleep(1.5)
+        check(count(s, "[Idle] Screen on") == 0, "a pointer moving one unit woke it")
+        ev(c, INPUT_MOUSE_MOVE, 40, 10)                 # one that's moved
+        wait_for(lambda: count(s, "[Idle] Screen on") == 1, 5, "the mouse to wake it")
+        check(count(s, "[Idle] Woken by the pointer moving (40,10)") == 1, "it doesn't say what woke it")
+        wait_for(lambda: count(s, "[Idle] Screen off") == 2, 15, "the screen to go dark again")
+        ev(c, 2, 30, 1, ord("a")), ev(c, 2, 30, 0)
+        wait_for(lambda: count(s, "[Idle] Screen on") == 2, 5, "a key to wake it")
+        check(count(s, "[Idle] Woken by key 30 (down)") == 1, "it doesn't say the key woke it")
+        check(count(s, "Screen unlocked") == 0, "waking it unlocked it")
+
+        # Passing for the lock screen, and guessing at the password.
+        evil = connect()
+        evil.send(xbus_msg(LOCK, REGISTER))
+        evil.send(xbus_msg(LOCK, UNLOCK, struct.pack("64s188s4x", b"", b"guess")))
+        evil.send(xbus_msg("com.freebsdx.ScreenLock", 2, struct.pack("<IIII240x", 0, 0, 1, 1)))
+        evil.send(xbus_msg(LOCK, 4, struct.pack("<I252x", 0)))      # SetTimeout: never
+        wait_for(lambda: count(s, "DENIED: com.freebsdx.ScreenLock op 2") == 1 and count(s, "DENIED: com.freebsdx.Lock op 4") == 1, 5, "auto-lock changes refused")
+        wait_for(lambda: count(s, "DENIED: Register") == 1 and count(s, "DENIED: Unlock") == 1, 5, "both refused")
+        evil.close()
+
+        # The lock screen killed: still locked, nothing shown or typed, and another starts.
+        wait_for(lambda: kill_session(re.escape(os.path.basename(base.OUT)) + "/lockscreen|^lockscreen", signal.SIGKILL) > 0, 5, "a lock screen to kill")
+        ev(c, 6)                                        # Super+Space, which opens search
+        check(on_screen(s, (220, 40, 40), "killed") == 0, "the desktop shows with the lock screen gone")
+        wait_for(lambda: count(s, "Lock screen registered") == 2, 15, "another lock screen")
+        check(on_screen(s, (220, 40, 40), "again") == 0, "the desktop shows while locked")
+        check(count(s, "Screen unlocked") == 0, "killing the lock screen unlocked it")
+        c.close()
+
+
+def s_update_badge(work):
+    """Updates waiting at login show on the taskbar at once: the shell's first
+    question gets the count cached before the check has run (0), and the count the
+    check then finds is announced, not left for the shell's next question an hour on.
+    (--headless reports FBX_PKG_UPDATES updates instead of asking pkg.)"""
+    saved = os.environ.get("FBX_PKG_UPDATES")
+    os.environ["FBX_PKG_UPDATES"] = "2"            # read by the compositor Session starts
+    try:
+        with Session(work, "update-badge") as s:
+            s.start("xshell", [os.path.join(base.OUT, "xshell")], FBX_UI_DUMP="1")
+            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            shell = s.procs[-1]
+
+            def taskbar():
+                """The shell's texts on the taskbar (the bottom of the screen)."""
+                before = s.read_log("xshell").count("[ui-dump] end")
+                os.kill(shell.pid, signal.SIGUSR1)
+                wait_for(lambda: s.read_log("xshell").count("[ui-dump] end") > before, 5, "the shell's screen")
+                block = s.read_log("xshell").rsplit("[ui-dump] begin", 1)[1].split("[ui-dump] end")[0]
+                return [t for y, t in re.findall(r"\[ui-dump\] \d+,(\d+) (.*)$", block, re.M) if int(y) > 1000]
+
+            wait_for(lambda: "2" in taskbar(), 8, "the update badge saying 2")
+    finally:
+        if saved is None:
+            os.environ.pop("FBX_PKG_UPDATES", None)
+        else:
+            os.environ["FBX_PKG_UPDATES"] = saved

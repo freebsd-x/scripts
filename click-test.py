@@ -422,7 +422,7 @@ def main():
     ap.add_argument("--out", metavar="DIR")
     a = ap.parse_args()
     if a.out:
-        e2e.OUT = os.path.abspath(a.out)
+        e2e.base.OUT = os.path.abspath(a.out)   # (read live by the e2e plumbing)
     if busy := e2e.live_session():
         print(f"refusing to run: {busy}", file=sys.stderr)
         return 2

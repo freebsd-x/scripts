@@ -1,0 +1,2313 @@
+"""The built-in apps."""
+
+from . import base
+from .base import *  # the plumbing, and the modules it imports
+from .fakes import *
+
+
+def s_file_open(work):
+    """Opening a file launches its app and shows it; a second file gets a window of its own."""
+    a, b = os.path.join(work, "first.png"), os.path.join(work, "second.png")
+    # (128 square: the viewer shows a small picture at its size, #25, not stretched)
+    write_png(a, 128, 128, (220, 40, 40))
+    write_png(b, 128, 128, (40, 200, 40))
+    viewer = os.path.join(base.OUT, "imageviewer")
+    with Session(work, "file-open") as s:
+        s.shell()
+        launch_with_file("com.freebsdx.imageviewer", a)
+        wait_for(lambda: "Image Viewer — first.png" in s.read_log("compositor"), 15, "the viewer to open first.png")
+        # (Waited for, not read once: a busy machine can miss it in the
+        # process list for a moment. A second viewer that stays still fails.)
+        seen = []
+        try:
+            wait_for(lambda: seen.append(procs_running(viewer)) or seen[-1] == 1, 5, "one Image Viewer")
+        except Failed:
+            check(False, f"expected one Image Viewer, counted {seen[-5:]}")
+        wait_for(lambda: on_screen(s, (220, 40, 40), "first") > 5000, 10, "first.png's pixels on screen")
+        # A running, sandboxed viewer can't open a path it's told: its own window.
+        launch_with_file("com.freebsdx.imageviewer", b)
+        wait_for(lambda: "Image Viewer — second.png" in s.read_log("compositor"), 15, "second.png to open")
+        wait_for(lambda: on_screen(s, (40, 200, 40), "second") > 5000, 10, "second.png's pixels on screen")
+
+
+def s_tasks(work):
+    """Task Manager, in its sandbox, shows how busy the computer is and what runs (apps by
+    their names), ends one of ours after asking, forces one that doesn't react, and says
+    why it can't end the system's."""
+    with Session(work, "tasks") as s:
+        victim = s.start("victim", ["/bin/sleep", "987"])
+        deaf = s.start("deaf", ["/bin/sh", "-c", "trap '' TERM; while :; do sleep 1; done"])
+        calc = AppDriver(s, "calculator")
+        tm = MouseDriver(s, "taskmanager")
+
+        def shows(what, why, secs=10):
+            is_it = what if callable(what) else (lambda t: t == what)
+            wait_for(lambda: any(is_it(t) for t in tm.texts()), secs, f"{why} in {tm.texts()[:40]}")
+
+        def only(pid):
+            """The list with that one first, chosen."""
+            tm.ptr.click(*field)
+            tm.key(107)                                # End
+            for _ in range(8):
+                tm.key(14)                             # Backspace
+            tm.type(str(pid))
+            shows(str(pid), f"process {pid}")
+            tm.press(lambda t: t in ("Running", "Waiting", "Stopped", "Starting"))   # (its number is in the field too)
+            shows(lambda t: f"PID {pid}" in t, "what was chosen")
+
+        count = lambda: next((int(t.split()[-2]) for t in tm.texts() if re.fullmatch(r"(\d+ of )?\d+ running", t)), 0)
+        wait_for(lambda: count() > 20, 10, "the processes")
+        for t in ("Processor", "Memory", "Disk", "Network"):
+            shows(t, "the graphs")
+        shows(lambda t: t.endswith("/s"), "a speed")
+        tm.press("PID")
+        shows("PID ▴", "the list by number")
+        pids = [int(t) for x, y, t in sorted(tm.screen(), key=lambda v: v[1]) if re.fullmatch(r"\d+", t)]
+        check(len(pids) > 3 and pids == sorted(pids), f"not in order: {pids}")
+
+        field = tm.where(lambda t: t.startswith("Filter by name"))
+        only(calc.p.pid)
+        check("Calculator" in tm.texts(), f"the calculator isn't called that: {tm.texts()}")
+        only(victim.pid)
+        tm.press("End Process")
+        shows(lambda t: t.startswith("End sleep?"), "the question")
+        check(victim.poll() is None, "it ended before the answer")
+        tm.press("End")
+        wait_for(lambda: victim.poll() == -signal.SIGTERM, 5, "it to end")
+        shows("sleep has ended.", "what came of it")
+
+        only(deaf.pid)
+        tm.press("End Process")
+        shows("End", "the question")
+        tm.press("End")
+        shows("Force", "the offer to force it", 15)
+        check(deaf.poll() is None, "it was forced without asking")
+        tm.press("Force")
+        wait_for(lambda: deaf.poll() == -signal.SIGKILL, 5, "it to be forced")
+
+        pid = subprocess.run(["pgrep", "-x", "-o", "devd"], capture_output=True, text=True).stdout.strip()
+        if pid:
+            only(pid)
+            shows(lambda t: "belongs to the system" in t, "why it can't be ended")
+            tm.press("End Process")
+            time.sleep(1)
+            check(not any(t.startswith("End devd") for t in tm.texts()), "it offers to end the system's")
+        tm.close()
+        calc.close()
+
+
+def s_calculator(work):
+    """Calculator: percent, whole numbers in all bases, units, and what was worked out is
+    still there the next time."""
+    with Session(work, "calculator") as s:
+        c = MouseDriver(s, "calculator")
+
+        def shows(text, what):
+            wait_for(lambda: text in c.texts(), 6, f"{what} ({text!r} in {c.texts()[:40]})")
+
+        c.type("200+10%")
+        c.enter()
+        shows("200+10% = 220", "the sum in the history")
+        c.press("Programmer")
+        c.type("255")
+        shows("FF", "it in hexadecimal")
+        shows("11111111", "it in binary")
+        c.press("Units")
+        c.type("5")
+        shows("Centimetres", "the same in other units")
+        time.sleep(2)                                  # (what's kept is written by now)
+        c.close()
+        c = MouseDriver(s, "calculator")
+        shows("The same in", "the mode it was left in")
+        c.press("Basic")
+        shows("200+10% = 220", "the history")
+        c.close()
+
+
+def s_maps(work):
+    """Maps: a place typed as numbers, kept under a name, and there the next time, with the
+    map where it was; a distance measured by clicking. (Nothing is searched for: that would
+    ask the real service.)"""
+    with Session(work, "maps") as s:
+        m = MouseDriver(s, "maps")
+
+        def shows(text, what):
+            wait_for(lambda: any(text in t for t in m.texts()), 8, f"{what} ({text!r} in {m.texts()[:40]})")
+
+        shows("OpenStreetMap contributors", "whose map it is")
+        m.press(lambda t: t.startswith("Search for a place"))
+        m.type("37.5665, 126.978")
+        m.enter()
+        shows("37.56650, 126.97800", "the place")
+        m.press("Name")
+        m.type("City Hall")
+        m.press("Save")
+        wait_for(lambda: "City Hall" in m.texts(), 6, "it among the places kept")
+        time.sleep(2)
+        m.close()
+        m = MouseDriver(s, "maps")
+        shows("City Hall", "the place kept")
+        m.press("Measure")
+        shows("0 m", "nothing measured yet")
+        m.ptr.click(m.ox + 100, m.oy + 200)
+        m.ptr.click(m.ox + 400, m.oy + 260)
+        wait_for(lambda: any(re.fullmatch(r"[\d.]+ k?m", t) and t != "0 m" for t in m.texts()), 6, f"the distance in {m.texts()[:40]}")
+        m.press("Undo")
+        shows("0 m", "the last point taken back")
+        m.close()
+
+
+def s_archive(work):
+    """Archive: a zip's folders are looked through, one file taken out, a taken name asked
+    about, a wrong and the right password, a new archive; Files packs and unpacks."""
+    home = os.path.join(work, "archive", "home")
+    os.makedirs(os.path.join(home, "trip", "photos"), exist_ok=True)
+    for name, text in (("trip/plan.txt", "leave at nine"), ("trip/photos/one.txt", "a picture"), ("trip/photos/two.txt", "another")):
+        with open(os.path.join(home, name), "w") as f:
+            f.write(text)
+    import zipfile
+    with zipfile.ZipFile(os.path.join(home, "Trip.zip"), "w") as z:
+        for name in ("plan.txt", "photos/one.txt", "photos/two.txt"):
+            z.write(os.path.join(home, "trip", name), name)
+    locked = os.path.join(home, "locked.zip")
+    subprocess.run(["bsdtar", "--format=zip", "--options", "zip:encryption=zipcrypt", "--passphrase", "apple", "-cf", locked, "plan.txt"],
+                   cwd=os.path.join(home, "trip"), check=True, stdin=subprocess.DEVNULL)
+
+    def read(*path):
+        try:
+            return open(os.path.join(home, *path)).read()
+        except OSError:
+            return None
+
+    def shows(d, part, what, secs=8):
+        wait_for(lambda: any(part in t for t in d.texts()), secs, f"{what} ({part!r} in {d.texts()[:40]})")
+
+    with Session(work, "archive") as s:
+        s.shell()
+        a = MouseDriver(s, "archive", "--open", os.path.join(home, "Trip.zip"))
+        shows(a, "photos", "the folder inside")
+        check(not any("one.txt" in t for t in a.texts()), "what's in a folder shows beside it")
+        a.press("photos")
+        shows(a, "two.txt", "what's in the folder")
+        a.press("two.txt")
+        shows(a, "1 selected", "the choice")
+        a.press("Extract Here")
+        wait_for(lambda: any(n == "two.txt" for _, _, f in os.walk(home) for n in f if "trip" not in _), 8, "the file taken out")
+        check(not any(n == "one.txt" for d, _, f in os.walk(home) if "trip" not in d for n in f), "more than what was picked was taken out")
+        a.close()
+
+        before = read("trip", "plan.txt")
+        a = MouseDriver(s, "archive", "--open", locked)
+        shows(a, "plan.txt", "a locked archive's list")
+        a.press("Extract Here")
+        shows(a, "It needs a password", "the question")
+        a.type("pear")
+        a.enter()
+        shows(a, "That isn't its password", "the wrong password refused")
+        a.type("apple")
+        a.enter()
+        wait_for(lambda: read("locked", "plan.txt") == "leave at nine" or read("plan.txt") == "leave at nine", 8, "the file taken out with its password")
+        a.close()
+        check(read("trip", "plan.txt") == before, "a file elsewhere was changed")
+
+        a = AppDriver(s, "archive", "--open", os.path.join(home, "trip", "plan.txt"))
+        shows(a, "isn't an archive", "what a text file is")
+        a.close()
+
+        f = MouseDriver(s, "files")
+        shows(f, "trip", "the home folder")
+        x, y = f.where("trip")
+        f.ptr.to(x, y)
+        time.sleep(0.2)
+        for down in (1, 0):
+            f.ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, INPUT_MOUSE_BUTTON, 273, down, 0, 0)))
+            time.sleep(0.1)
+        shows(f, "Compress", "the menu")
+        f.press("Compress")
+        wait_for(lambda: os.path.exists(os.path.join(home, "trip.zip")), 10, "the new zip")
+        shows(f, "trip.zip", "the new zip in the list")
+        f.close()
+        with zipfile.ZipFile(os.path.join(home, "trip.zip")) as z:
+            check(z.testzip() is None and "trip/photos/one.txt" in z.namelist(), f"the new zip holds {z.namelist()}")
+        check(not [n for d, ds, fs in os.walk(home) for n in ds + fs if n.startswith(".fbx-")], "something half done was left behind")
+
+
+def s_weather(work):
+    """Weather shows the last report of a place it can't ask about now, hours, days and either
+    unit. (From a made-up report on the disk: nothing is asked of the weather service.)"""
+    home = os.path.join(work, "weather", "home")
+    kept, settings = os.path.join(home, ".freebsdx", "weather"), os.path.join(home, ".config", "freebsd-x", "app-settings")
+    for d in (kept, settings):
+        os.makedirs(d, exist_ok=True)
+    maker = os.path.join(ROOT, "apps", "Weather.xapp", "tests", "make_report.py")
+    now = int(time.time())
+    for place, hours in (("Testville", 9), ("Faraway", -5)):
+        h = 1469598103934665603
+        for b in place.encode():
+            h = ((h ^ b) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+        report = subprocess.run([sys.executable, "-I", maker, str(now), str(hours), place], capture_output=True, text=True).stdout
+        with open(os.path.join(kept, f"{h:016x}"), "w") as f:
+            f.write(f"{now} {place}\n{report}")
+    with open(os.path.join(settings, "com.freebsdx.weather"), "w") as f:
+        f.write("places=Testville|Faraway\n")
+
+    with Session(work, "weather") as s:
+        w = MouseDriver(s, "weather")
+
+        def shows(part, what):
+            wait_for(lambda: any(part in t for t in w.texts()), 8, f"{what} ({part!r} in {w.texts()[:60]})")
+
+        shows("Testville", "the first place")
+        shows("Faraway", "the second place")
+        w.press("Testville")
+        shows("Feels like", "its weather")
+        for part, what in (("Next hours", "the hours"), ("Sunrise", "the sun"), ("Rain", "the rain"), ("Today", "the days")):
+            shows(part, what)
+        shows("3°", "degrees Celsius")
+        w.press("In °C")
+        shows("In °F", "the other unit")
+        shows("37°", "degrees Fahrenheit")
+        w.press("Faraway")
+        w.press("Remove")
+        wait_for(lambda: "Faraway" not in w.texts(), 5, "the place gone")
+        wait_for(lambda: "places=Testville" in open(os.path.join(settings, "com.freebsdx.weather")).read().splitlines(), 5, "that saved")
+        w.close()
+
+
+def s_clock(work):
+    """Clock: a timer rings over the desktop with the app closed and is stopped there; an alarm
+    is made, kept and missed while the desktop was off; one rings on the lock screen."""
+    home = os.path.join(work, "clock", "home")
+    os.makedirs(os.path.join(home, ".freebsdx"), exist_ok=True)
+    data = os.path.join(home, ".freebsdx", "clock")
+
+    def saved():
+        try:
+            return open(data).read()
+        except OSError:
+            return ""
+
+    def shows(d, part, what, secs=8):
+        wait_for(lambda: any(part in t for t in d.texts()), secs, f"{what} ({part!r} in {d.texts()[:40]})")
+
+    with Session(work, "clock") as s:
+        desk = MouseDriver(s, "xshell")
+        c = MouseDriver(s, "clock")
+        c.press("Add a city")
+        c.type("lond")
+        c.press("London, United Kingdom")
+        shows(c, "United Kingdom  ·", "London's time")
+        c.press("Alarms")
+        c.press("New Alarm")
+        shows(c, "Once", "the new alarm")
+        c.press("Save")
+        shows(c, "Once  ·  in ", "the alarm, and how long it is until then")
+        c.press("Stopwatch")
+        c.press("Start")
+        time.sleep(1)
+        c.press("Lap")
+        shows(c, "Lap 1", "the lap")
+        c.press("Timers")
+        c.press("Minutes, or 1:30")
+        c.type("0:06")
+        c.press("What for (if you like)")
+        c.type("Tea")
+        c.enter()
+        shows(c, "Tea", "the timer")
+        c.close()
+        wait_for(lambda: s.read_log("compositor").count("rings") == 1, 15, "the timer to ring with the app closed")
+        shows(desk, "Tea", "what rings, over the desktop")
+        shows(desk, "Snooze", "its buttons")
+        hits = [(y, x) for x, y, t in desk.screen() if t == "Stop"]
+        check(hits, f"no Stop button: {desk.texts()[:40]}")
+        desk.ptr.click(desk.ox + hits[0][1] + 5, desk.oy + hits[0][0] + 6)
+        wait_for(lambda: not any(t == "Stop" for t in desk.texts()), 5, "it to stop")
+
+        # Another app can't make, read or end one.
+        check(call("com.freebsdx.Clock", 1) is None, "the alarms were told to another program")
+        desk.close()
+
+    # Kept over a restart; one that was to ring while the desktop was off is said to be missed.
+    now = int(time.time())
+    lines = saved().splitlines()
+    check(len(lines) == 3, f"an alarm and a timer should be saved: {lines}")
+    with open(data, "a") as f:
+        f.write(f"90 0 1 0 1 1 1 0 {now - 3600} Gone by\n")
+    with Session(work, "clock") as s:
+        s.shell()
+        wait_for(lambda: "alarm 90 was missed" in s.read_log("compositor"), 8, "the missed alarm")
+        c = MouseDriver(s, "clock")                            # (as it was left: at the timers)
+        c.press("Cities")
+        shows(c, "United Kingdom  ·", "the city after a restart")
+        c.close()
+
+    # On the lock screen.
+    with open(data, "w") as f:
+        f.write(f"clock 1\n7 0 1 0 1 1 1 0 {int(time.time()) + 22} Wake up\n")
+    os.environ["FBX_UI_DUMP"] = "1"                        # (the desktop starts the lock screen)
+    try:
+        with Session(work, "clock", strict=True, config="screenlock.enabled=1\nscreenlock.timeout=6\n") as s:
+            log = lambda: s.read_log("compositor")
+            wait_for(lambda: "Lock screen registered" in log(), 20, "the lock screen")
+            wait_for(lambda: "alarm 7 rings" in log(), 25, "the alarm, locked")
+            time.sleep(1.5 * base.TIME_SCALE)
+
+            def locked_texts():
+                n = log().count("[ui-dump] end")
+                kill_session(re.escape(os.path.basename(base.OUT)) + "/lockscreen|^lockscreen", signal.SIGUSR1)
+                wait_for(lambda: log().count("[ui-dump] end") > n, 5, "what the lock screen shows")
+                block = log().rsplit("[ui-dump] begin", 1)[1].split("[ui-dump] end")[0]
+                return {m.group(3): (int(m.group(1)), int(m.group(2))) for m in re.finditer(r"\[ui-dump\] (-?\d+),(-?\d+) (.*)", block)}
+
+            t = locked_texts()
+            check("Wake up" in t and "Stop" in t, f"the lock screen doesn't say what rings: {list(t)[:20]}")
+            p = Pointer()
+            p.click(t["Stop"][0] + 5, t["Stop"][1] + 6)
+            wait_for(lambda: "Stop" not in locked_texts(), 5, "it to stop")
+            check("Screen unlocked" not in log(), "stopping the alarm unlocked the screen")
+            p.close()
+    finally:
+        del os.environ["FBX_UI_DUMP"]
+
+
+def s_files_manage(work):
+    """Files: new folder, rename, pick several, copy, cut, paste, a taken name, the Trash
+    and back, a copy stopped halfway, a folder of thousands, names and paths of any
+    length. Only in the session's own home."""
+    with Session(work, "files-manage") as s:
+        s.shell()
+        def put(path, text):
+            path = os.path.join(s.home, path)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write(text)
+        def has(*path): return os.path.exists(os.path.join(s.home, *path))
+        def got(*path): return open(os.path.join(s.home, *path)).read()
+        for n in ("a.txt", "b.txt", "c.txt"):
+            put(n, n)
+        put("inbox/a.txt", "the old a")
+        long_name = "아주 긴 이름 " * 8 + ".txt"
+        put(long_name, "long")
+        deep = "/".join(f"folder {i} in a folder in a folder" for i in range(7))
+        put(f"deep/{deep}/far.txt", "far away words")
+        for i in range(4000):
+            put(f"many/file {i:04}", "")
+        with open(os.path.join(s.home, "big"), "wb") as f:
+            for _ in range(600):
+                f.write(os.urandom(1 << 20))
+
+        f = MouseDriver(s, "files")
+        def shows(what, why=None):
+            wait_for(lambda: any(what in t for t in f.texts()), 8, why or f"Files to show {what!r}: {f.texts()[:40]}")
+        def click(what, mods=0, button=BTN_LEFT):
+            x, y = f.where(what)
+            f.ptr.to(x, y)
+            time.sleep(0.2)
+            for down in (1, 0):
+                f.ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT,
+                                      struct.pack(INPUT_FMT, INPUT_MOUSE_BUTTON, button, down, mods, 0)))
+                time.sleep(0.1)
+            time.sleep(0.4 * base.TIME_SCALE)
+        CTRL, SHIFT, RIGHT = 2, 1, 273
+        shows("a.txt")
+        check(sum(t.startswith("아주 긴") and t.endswith(".txt") for t in f.texts()) == 1, f"the long name: {f.texts()}")
+
+        f.press("New Folder")                             # what's typed takes the place of the name
+        f.type("work")
+        f.enter()
+        wait_for(lambda: has("work"), 5, "the new folder")
+        shows("work")
+        click("c.txt", button=RIGHT)
+        f.press("Rename…")
+        f.type("notes")
+        f.enter()
+        wait_for(lambda: has("notes") and not has("c.txt"), 5, "the new name")
+
+        click("a.txt", CTRL)                              # two of them, copied
+        click("b.txt", SHIFT)
+        shows("2 selected")
+        f.key(46, "c", ctrl=True)
+        shows("2 items copied. Paste")
+        f.press("inbox")
+        shows("1 item")
+        f.key(47, "v", ctrl=True)
+        shows("That name is taken")
+        f.press("Keep Both")
+        shows("2 items copied.")
+        check(got("inbox/a.txt") == "the old a" and got("inbox/a (2).txt") == "a.txt" and got("inbox/b.txt") == "b.txt",
+              f"pasted: {os.listdir(os.path.join(s.home, 'inbox'))}")
+
+        click("a (2).txt", button=RIGHT)                  # cut, pasted over one that's there
+        f.press("Cut")
+        f.press("Home")
+        shows("notes")
+        f.press("Paste")
+        shows("1 item moved.")
+        check(has("a (2).txt") and not has("inbox/a (2).txt"), "it wasn't moved")
+        click("a.txt", button=RIGHT)
+        f.press("Copy")
+        f.press("inbox")
+        shows("b.txt")
+        f.press("Paste")
+        shows("That name is taken")
+        f.press("Replace")
+        shows("1 item copied.")
+        check(got("inbox/a.txt") == "a.txt", "it wasn't replaced")
+
+        f.press("Trash")                                  # the old one's there, and comes back
+        shows("from ~/inbox")
+        f.press("a.txt")
+        shows("Put it back to open it")
+        click("a.txt", CTRL)
+        f.press("Put Back")
+        shows("That name is taken")
+        f.press("Keep Both")
+        wait_for(lambda: has("inbox/a (2).txt"), 5, "it back in its folder")
+        check(got("inbox/a (2).txt") == "the old a", "something else came back")
+        shows("(nothing in the Trash)")
+
+        f.press("Home")
+        shows("notes")
+        f.press("notes")                                  # (a click makes it the one the keys are on)
+        f.key(111)                                        # Delete
+        wait_for(lambda: not has("notes"), 5, "notes in the Trash")
+        f.press("Trash")
+        shows("notes")
+        f.press("Empty Trash")
+        shows("This can't be undone")
+        f.press("Cancel")
+        check(has(".local/share/Trash/files/notes"), "emptied without a yes")
+        f.press("Empty Trash")
+        shows("This can't be undone")
+        x, y = [(x, y) for x, y, t in f.screen() if t == "Empty Trash"][-1]
+        f.ptr.click(f.ox + x + 5, f.oy + y + 6)
+        shows("(nothing in the Trash)")
+        check(not os.listdir(os.path.join(s.home, ".local/share/Trash/files")), "the Trash isn't empty")
+        check(has("a.txt") and has("inbox/a.txt"), "more than the Trash was deleted")
+
+        f.press("Home")                                   # a big copy, stopped
+        shows("big")
+        click("big", button=RIGHT)
+        f.press("Copy")
+        f.press("work")
+        shows("(empty)")
+        f.press("Paste")
+        try:
+            wait_for(lambda: "Cancel" in f.texts() and any(" of " in t for t in f.texts()), 4, "how far the copy is")
+        except Failed:
+            check(has("work/big"), "neither a copy under way nor one done")   # (a quick disk)
+        else:
+            f.press("Cancel")
+            shows("Stopped.")
+            check(os.listdir(os.path.join(s.home, "work")) == [], f"left over: {os.listdir(os.path.join(s.home, 'work'))}")
+
+        f.press("Home")
+        shows("many")
+        f.press("many")
+        shows("4000 items")
+        t0 = time.time()
+        f.key(107)                                        # End
+        shows("file 3999")
+        check(time.time() - t0 < 5 * base.TIME_SCALE, "a long folder is slow")
+
+        f.press("Home")
+        shows("deep")
+        for part in ["deep"] + deep.split("/"):
+            before = f.texts()
+            f.press(lambda t: t == part)
+            wait_for(lambda: f.texts() != before, 5, f"the folder {part}")
+        shows("far.txt")
+        f.press("far.txt")
+        shows("Opening with")                             # (the shell gets the whole path)
+        wait_for(lambda: "far.txt" in s.read_log("xshell"), 10, "the shell to open it")
+        f.close()
+
+
+def s_files_view(work):
+    """Files: the headings sort, the filter narrows, hidden files when asked for; all of
+    it remembered; what's dragged onto a place at the side moves there, and every step
+    can be undone. Only in the session's own home."""
+    with Session(work, "files-view") as s:
+        s.shell()
+        day = 86400
+        def put(name, size, age):
+            path = os.path.join(s.home, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(b"x" * size)
+            os.utime(path, (time.time() - age * day,) * 2)
+        def has(*path): return os.path.exists(os.path.join(s.home, *path))
+        trash = ".local/share/Trash/files"
+        put("photo 10.jpg", 3000, 1)
+        put("photo 2.jpg", 900000, 9)
+        put("report.txt", 20, 5)
+        put(".secret", 5, 2)
+        put("Documents/old.txt", 5, 2)
+        FILES = ("photo 10.jpg", "photo 2.jpg", "report.txt", ".secret")
+
+        def order(f):
+            """The files as they're listed, from the top."""
+            return [t for _, t in sorted((y, t) for x, y, t in f.screen() if t in FILES)]
+        def listed(f, want, why):
+            wait_for(lambda: order(f) == want, 6, f"{why}: {order(f)}")
+        def shows(f, what):
+            wait_for(lambda: any(what in t for t in f.texts()), 8, f"Files to show {what!r}: {f.texts()[:40]}")
+        def ctrl(f, code):
+            f.key(code, ctrl=True)
+            time.sleep(0.4 * base.TIME_SCALE)
+        def drag(f, what, to):
+            """Onto a place at the side."""
+            x, y = f.where(what)
+            tx, ty = f.where(lambda t: t == to)
+            tx = min(p[0] for p in f.screen() if p[2] == to) + f.ox + 5     # (a folder of the list may be called so too)
+            ty = [p[1] for p in f.screen() if p[2] == to and p[0] + f.ox + 5 == tx][0] + f.oy + 6
+            f.ptr.drag(x, y, (tx - x) // 20 * 20, (ty - y) // 20 * 20, steps=20)
+
+        f = MouseDriver(s, "files")
+        listed(f, ["photo 2.jpg", "photo 10.jpg", "report.txt"], "by name")
+        shows(f, "900 KB")
+        f.press("Size")
+        listed(f, ["photo 2.jpg", "photo 10.jpg", "report.txt"], "the largest first")
+        f.press(lambda t: t.startswith("Size"))
+        listed(f, ["report.txt", "photo 10.jpg", "photo 2.jpg"], "the smallest first")
+        f.press("Modified")
+        listed(f, ["photo 10.jpg", "report.txt", "photo 2.jpg"], "the latest first")
+
+        f.type("jpg")                                     # (nothing has been clicked to type in)
+        listed(f, ["photo 10.jpg", "photo 2.jpg"], "filtered")
+        # (4, or 5 with the Desktop folder the desktop's icons make, #39)
+        wait_for(lambda: any(re.fullmatch(r"2 of [45] items", t.strip()) for t in f.texts()), 8, f"2 of 4 items: {f.texts()[:40]}")
+        f.key(1)                                          # Esc
+        listed(f, ["photo 10.jpg", "report.txt", "photo 2.jpg"], "all of them again")
+        ctrl(f, 35)                                       # Ctrl+H
+        listed(f, ["photo 10.jpg", ".secret", "report.txt", "photo 2.jpg"], "hidden ones too")
+        time.sleep(1.0 * base.TIME_SCALE)
+        f.close()
+        f = MouseDriver(s, "files")
+        listed(f, ["photo 10.jpg", ".secret", "report.txt", "photo 2.jpg"], "as it was left")
+
+        drag(f, "report.txt", "Documents")
+        wait_for(lambda: has("Documents/report.txt") and not has("report.txt"), 8, "the file dropped on Documents to be there")
+        shows(f, "1 item moved.")
+        ctrl(f, 44)                                       # Ctrl+Z
+        wait_for(lambda: has("report.txt") and not has("Documents/report.txt"), 8, "it back")
+        shows(f, "Undone: 1 item moved back.")
+        drag(f, "report.txt", "Trash")
+        wait_for(lambda: has(trash, "report.txt"), 8, "the file dropped on the Trash")
+        shows(f, "1 item moved to the Trash.")
+        f.press("Undo")
+        wait_for(lambda: has("report.txt") and not has(trash, "report.txt"), 8, "it back from the Trash")
+
+        x, y = f.where("report.txt")                      # renamed, and its old name taken meanwhile
+        f.ptr.to(x, y)
+        for down in (1, 0):                               # (Ctrl+click picks it; a click would open it)
+            f.ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT,
+                                  struct.pack(INPUT_FMT, INPUT_MOUSE_BUTTON, BTN_LEFT, down, 2, 0)))
+            time.sleep(0.1)
+        time.sleep(0.4 * base.TIME_SCALE)
+        f.key(60)                                         # F2
+        f.type("words.txt")
+        f.enter()
+        wait_for(lambda: has("words.txt"), 5, "the new name")
+        shows(f, "Renamed.")
+        put("report.txt", 3, 0)
+        ctrl(f, 44)
+        shows(f, "Something else has that name now.")
+        check(has("words.txt") and os.path.getsize(os.path.join(s.home, "report.txt")) == 3, "the one in the way was touched")
+        f.press("OK")
+        os.remove(os.path.join(s.home, "report.txt"))
+        ctrl(f, 44)
+        wait_for(lambda: has("report.txt") and not has("words.txt"), 5, "its old name")
+        ctrl(f, 44)
+        shows(f, "nothing to undo")
+        f.close()
+
+
+def s_camera(work):
+    """Camera with a stand-in: the preview moves, also while recording; a photo is saved
+    and shown small; switched off in Privacy, all of it ends."""
+    os.environ["FBX_TEST_CAMERA"] = "1"
+    try:
+        granted = os.path.join(work, "camera", "home", ".freebsdx", "app-permissions")   # (asking is s_consent's)
+        os.makedirs(os.path.dirname(granted), exist_ok=True)
+        with open(granted, "w") as f:
+            f.write("com.freebsdx.camera - 1 - - - -\n")
+        with Session(work, "camera") as s:
+            cam = MouseDriver(s, "camera")
+            def shot(name):
+                ppm = os.path.join(s.logs, name + ".ppm")
+                subprocess.run([os.path.join(base.OUT, "freebsdx-headless-capture"), ppm], env=s.env(), check=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+                return open(ppm, "rb").read()
+            def moves(what):
+                a = shot(what + "-1")
+                time.sleep(1.2)
+                b = shot(what + "-2")
+                check(len(a) == len(b) and sum(x != y for x, y in zip(a[::97], b[::97])) > 50, f"{what}: the picture stands still")
+            wait_for(lambda: not any("No " in t for t in cam.texts()), 10, "a camera")
+            time.sleep(2.0)
+            moves("preview")
+            cam.press("Capture")
+            photos = lambda: [f for f in os.listdir(os.path.join(s.home, "Pictures"))] if os.path.isdir(os.path.join(s.home, "Pictures")) else []
+            wait_for(lambda: any(t.endswith(".jpg") for t in cam.texts()), 25, "the photo")
+            check(len(photos()) == 1, f"photos: {photos()}")
+            time.sleep(1.5)
+            moves("after-photo")
+            cam.press("Record")
+            wait_for(lambda: "Stop" in cam.texts(), 10, "recording")
+            time.sleep(2.0)
+            moves("recording")
+            cam.press("Stop")
+            wait_for(lambda: any(t.endswith(".mp4") for t in cam.texts()), 15, "the recording")
+            videos = os.listdir(os.path.join(s.home, "Videos"))
+            check(len(videos) == 1, f"recordings: {videos}")
+            secs = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
+                                   os.path.join(s.home, "Videos", videos[0])], capture_output=True, text=True).stdout.strip()
+            check(secs and float(secs) > 1.5, f"the recording is {secs or 'unreadable'}")
+            running = lambda: subprocess.run(["pgrep", "-f", "testsrc=size=640x480"], capture_output=True, text=True).stdout.split()
+            wait_for(lambda: running(), 5, "the preview again")
+            c = connect()
+            c.send(render_msg(999, SHELL_SURFACE_CREATED))   # (the switch is the shell's)
+            time.sleep(0.5)
+            c.send(xbus_msg("com.freebsdx.Privacy", 0x02, struct.pack("<I", 1) + b"\0" * 252))
+            wait_for(lambda: "The camera stopped" in cam.texts(), 5, "Privacy to end it")
+            check(not running(), "ffmpeg still has the camera")
+            c.close()
+            cam.close()
+    finally:
+        del os.environ["FBX_TEST_CAMERA"]
+
+
+def s_sticks(work):
+    """USB sticks, made up in a folder: a notice names one that's plugged in and nothing is
+    opened until it's asked for; Files shows it, opened or not, and ejects it; one in use
+    stays; one that can't be read says so; one pulled out is told about, and gone from
+    Files. Opened at once if Settings says so, but not while the screen is locked."""
+    own = "0 DISK nda0 256060514304 512 hd 0 sc 0\n1 PART nda0p1 253639000064 512 i 1 o 20480 ty freebsd-zfs xs GPT xt 5\n"
+
+    def stick(n, name, size=15518924800):
+        return (f"0 DISK da{n} {size} 512 hd 255 sc 63\n1 PART da{n}s1 {size - 1048576} 512 i 1 o 1048576 ty fat32lba xs MBR xt 12\n"
+                f"2 LABEL msdosfs/{name.replace(' ', '%20')} {size - 1048576} 512 i 0 o 0\n")
+
+    def folder(which):
+        at = os.path.join(work, which)
+        for n in range(3):
+            os.makedirs(os.path.join(at, f"da{n}s1"), exist_ok=True)
+        open(os.path.join(at, "da0s1", "beach.txt"), "w").write("made up\n")
+        os.environ["FBX_TEST_STICKS"] = at
+        return at
+
+    def plug(at, *there):
+        with open(os.path.join(at, "new"), "w") as f:
+            f.write(own + "".join(there))
+        os.rename(os.path.join(at, "new"), os.path.join(at, "conftxt"))
+
+    def shows(d, what, secs=8):
+        wait_for(lambda: any(what in t for t in d.texts()), secs, f"{what!r} in {d.texts()[:40]}")
+
+    def gone(d, what, secs=8):
+        wait_for(lambda: not any(what in t for t in d.texts()), secs, f"{what!r} to go")
+
+    old = os.environ.get("FBX_TEST_STICKS")
+    try:
+        at = folder("sticks-made-up")
+        is_open = lambda dev: os.path.exists(os.path.join(at, "open-" + dev))
+        old_one = stick(2, "WAS THERE")
+        plug(at, old_one)
+        with Session(work, "sticks") as s:
+            d = MouseDriver(s, "xshell")
+            time.sleep(1.5 * base.TIME_SCALE)
+            check(not any("WAS THERE" in t for t in d.texts()), "a notice for a stick that was in before")
+
+            # Another program isn't told what's plugged in, and can't open it.
+            call("com.freebsdx.Sticks", 2, struct.pack("20s236x", b"da2s1"))
+            check(not is_open("da2s1"), "another program opened a stick")
+
+            plug(at, old_one, stick(0, "HOLIDAY"))
+            shows(d, "HOLIDAY is plugged in")
+            check(not is_open("da0s1"), "it was opened without being asked for")
+            d.press("Open")
+            wait_for(lambda: is_open("da0s1") and session_pids("files", exact=True), 15, "the stick opened, and Files")
+            time.sleep(2 * base.TIME_SCALE)
+
+            f = MouseDriver(s, "files", "--open", os.path.join(at, "da0s1"))
+            shows(f, "beach.txt")
+            shows(f, "HOLIDAY")
+            shows(f, "WAS THERE")                              # not opened, there all the same
+            shows(f, "free")
+
+            # In use: it stays, and says so.
+            open(os.path.join(at, "busy"), "w").close()
+            f.press("⏏  Eject")
+            shows(f, "still in use")
+            check(is_open("da0s1"), "it was ejected while in use")
+            os.unlink(os.path.join(at, "busy"))
+            f.press("⏏  Eject")
+            shows(f, "HOLIDAY can be taken out now")
+            check(not is_open("da0s1"), "it's still open after Eject")
+            gone(f, "beach.txt")
+            plug(at, old_one)
+            gone(f, "HOLIDAY is")
+            time.sleep(1.5 * base.TIME_SCALE)
+            check(not any("too early" in t for t in d.texts()), "ejected, and it still complains")
+
+            # Opened from the side; pulled out: told, and gone from Files.
+            f.press("WAS THERE")
+            wait_for(lambda: is_open("da2s1"), 8, "the stick opened from Files' side")
+            plug(at)
+            shows(d, "WAS THERE was taken out too early")
+            gone(f, "WAS THERE")
+            shows(f, "It was taken out.")
+            os.unlink(os.path.join(at, "open-da2s1"))
+            f.close()
+
+            # One nothing here can read.
+            open(os.path.join(at, "unreadable-da1s1"), "w").close()
+            plug(at, stick(1, "STRANGE"))
+            shows(d, "STRANGE is plugged in")
+            d.press("Open")
+            shows(d, "STRANGE can't be opened")
+            check("Nothing on it was changed" in " ".join(d.texts()), "it doesn't say that nothing was changed")
+            d.press("Eject")
+            shows(d, "STRANGE can be taken out now")
+
+        at = folder("sticks-at-once")
+        plug(at)
+        with Session(work, "sticks-at-once", config="sticks.open=1\n") as s:
+            d = MouseDriver(s, "xshell")
+            plug(at, stick(0, "HOLIDAY"))
+            shows(d, "HOLIDAY is ready")
+            check(is_open("da0s1"), "it wasn't opened")
+            for down in (1, 0):                                # Super+L
+                d.ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 38, down, 8, 0)))
+            wait_for(lambda: "Screen locked" in s.read_log("compositor"), 10, "the screen to lock")
+            time.sleep(1 * base.TIME_SCALE)
+            plug(at, stick(0, "HOLIDAY"), stick(1, "LATER"))
+            time.sleep(3 * base.TIME_SCALE)
+            check(not is_open("da1s1"), "a stick was opened while the screen is locked")
+            check(not any("LATER" in t for t in d.texts()), "a notice named it while the screen is locked")
+    finally:
+        os.environ.pop("FBX_TEST_STICKS", None)
+        if old is not None:
+            os.environ["FBX_TEST_STICKS"] = old
+
+
+def s_apps_start(work):
+    """The shell and every app start with no denied calls and no crash."""
+    problems = []
+    with Session(work, "apps-start", strict=True) as s:
+        s.shell()
+        for name, path in built_apps():
+            before = s.read_log("compositor").count("DENIED")
+            p = s.start(name, [path])
+            time.sleep(4)
+            try:
+                os.killpg(p.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            p.wait()
+            app_log = s.read_log(name)
+            if "FreeBSD-X crash" in app_log or "Terminating due to uncaught exception" in app_log:
+                problems.append(f"{name} crashed")
+            if s.read_log("compositor").count("DENIED") > before:
+                problems.append(f"{name} was denied a call")
+        if "DENIED" in s.read_log("xshell"):
+            problems.append("the shell was denied a call")
+    check(not problems, "; ".join(problems))
+
+
+def s_editor_tabs(work):
+    """Text Editor's tabs: each file keeps its own text, undo and colours; closing a
+    changed one asks, and so does closing the window, about each. Korean half typed
+    stays in the tab it was typed in. The switches for wrapping and numbers work."""
+    with Session(work, "editor-tabs") as s:
+        s.shell()
+        ed = MouseDriver(s, "texteditor")
+
+        def ctrl(code, **mods):
+            ed.key(code, ctrl=True, **mods)
+            time.sleep(0.8 * base.TIME_SCALE)
+
+        def shows(text, what):
+            wait_for(lambda: text in ed.texts(), 6, f"{what} ({text!r} in {ed.texts()[:25]})")
+
+        code = os.path.join(s.home, "one.c")
+        ed.type("int one;")
+        ctrl(31)                                      # Ctrl+S: Save As, the first time
+        ed.type("one.c")
+        ed.enter()
+        wait_for(lambda: os.path.exists(code) and open(code).read() == "int one;", 6, "one.c saved")
+        shows("C/C++", "its language")
+        ctrl(49)                                      # Ctrl+N: a second tab
+        shows("Plain text", "a new tab")
+        check("int one;" not in ed.texts(), "the new tab shows the old text")
+        ed.type("two")
+        shows("* Untitled", "the second tab marked as changed")
+
+        ctrl(15)                                      # Ctrl+Tab: the first again
+        shows("int one;", "the first tab")
+        ed.type("x")                                  # (its caret is where it was: the end)
+        shows("int one;x", "typing in the first tab")
+        ctrl(44)                                      # Ctrl+Z
+        shows("int one;", "undo in the first tab")
+        check("* one.c" not in ed.texts(), "undone back to what's saved, it's still marked as changed")
+        ctrl(15)
+        shows("two", "the second tab's text after undo in the first")
+
+        ed.key(122)                                   # the Hangul key
+        for c, ch in ((34, "g"), (37, "k"), (31, "s")):
+            ed.key(c, ch)
+        time.sleep(0.5 * base.TIME_SCALE)
+        ctrl(15)                                      # half a word, then away
+        check(not any("한" in x for x in ed.texts()), f"the syllable came along: {ed.texts()}")
+        ctrl(15)
+        shows("two한", "the syllable in its own tab")
+        check(open(code).read() == "int one;", "one.c changed on disk")
+        ed.key(122)
+
+        ed.press("Word wrap: on")
+        shows("Word wrap: off", "the wrap switch")
+        ed.press("Line numbers: on")
+        shows("Line numbers: off", "the numbers switch")
+
+        ctrl(17)                                      # Ctrl+W, changed: it asks
+        shows("Save changes to Untitled?", "the question before closing a tab")
+        ed.press("Cancel")
+        time.sleep(0.5 * base.TIME_SCALE)
+        shows("two한", "the tab after Cancel")
+
+        red = (ed.ox + 1200 - 23, ed.oy - 14)                # the window's close button
+        ed.ptr.click(*red)
+        shows("Save changes to Untitled?", "the question before closing the window")
+        ed.press("Cancel")
+        time.sleep(0.5 * base.TIME_SCALE)
+        shows("two한", "the window after Cancel")
+        ctrl(17)
+        ed.press("Don't Save")
+        shows("int one;", "the tab left after closing the other")
+        check("two한" not in ed.texts(), "the closed tab's text is still there")
+        ed.close()
+
+
+def s_printing(work):
+    """Print in the four apps that have it: the desktop's window comes up, and only what's
+    answered there is printed (stand-ins for CUPS's lp and lpstat take it). Save as PDF goes
+    through the file picker; Esc prints nothing; with no print system it says so."""
+    tools = os.path.join(work, "print-tools")
+    os.makedirs(tools, exist_ok=True)
+    args, doc = os.path.join(tools, "args"), os.path.join(tools, "doc")
+
+    def tool(name, body):
+        with open(os.path.join(tools, name), "w") as f:
+            f.write("#!/bin/sh\n" + body + "\n")
+        os.chmod(os.path.join(tools, name), 0o755)
+    tool("lpstat", "case \"$1\" in -r) echo 'scheduler is running';; -d) echo 'system default destination: Desk';;\n"
+                   "-p) printf 'printer Desk is idle.  enabled since today\\n\\tDescription: The desk one\\n';; esac")
+    tool("lp", f"for f; do :; done; cp \"$f\" {doc}; printf '%s\\n' \"$@\" > {args}.new; mv {args}.new {args}; echo 'request id is Desk-7 (1 file(s))'")
+    old_path = os.environ["PATH"]
+    os.environ["PATH"] = tools + ":" + old_path
+    try:
+        with Session(work, "printing") as s:
+            d = MouseDriver(s, "xshell")
+            memo = os.path.join(s.home, "memo.txt")
+            with open(memo, "w") as f:
+                f.write("첫째 줄\nsecond line\n" * 80)
+
+            def shows(what):
+                wait_for(lambda: any(what in t for t in d.texts()), 8, f"the print window to say {what!r}: {d.texts()[:40]}")
+            def gone(what):
+                wait_for(lambda: not any(what in t for t in d.texts()), 8, f"{what!r} to go")
+            def button(what):
+                """(The window's title is "Print" too: the lowest is the button.)"""
+                hits = [(y, x) for x, y, t in d.screen() if t == what]
+                check(hits, f"no {what} button: {d.texts()[:40]}")
+                y, x = max(hits)
+                d.ptr.click(d.ox + x + 5, d.oy + y + 6)
+            def printed():
+                wait_for(lambda: os.path.exists(args), 10, "lp to be run")
+                said = open(args).read()
+                os.remove(args)
+                data = open(doc, "rb").read()
+                check(data.startswith(b"%PDF-"), f"not a PDF: {data[:20]}")
+                return said, data
+            def ctrl_p(app):
+                app.key(25, ctrl=True)
+
+            ed = AppDriver(s, "texteditor", "--open", memo)
+            ctrl_p(ed)
+            shows("memo.txt · from Text Editor")
+            shows("The desk one")
+            d.press("Both sides")
+            d.press("Grey")
+            d.press("Only some")
+            time.sleep(0.5 * base.TIME_SCALE)
+            button("Print")                                   # with no pages said
+            shows("Which pages?")
+            d.press("All")
+            time.sleep(0.5 * base.TIME_SCALE)
+            button("Print")
+            said, data = printed()
+            for want in ("-d\nDesk\n", "-t\nmemo.txt\n", "media=A4\n", "sides=two-sided-long-edge\n", "print-color-mode=monochrome\n"):
+                check(want in said, f"lp wasn't told {want!r}: {said}")
+            check(data.count(b"/Type/Page/") >= 3, "160 lines should be three pages or more")
+            gone("from Text Editor")
+
+            ctrl_p(ed)
+            shows("from Text Editor")
+            d.key(1)                                          # Esc
+            gone("from Text Editor")
+            time.sleep(1.0 * base.TIME_SCALE)
+            check(not os.path.exists(args), "Esc printed it")
+
+            ctrl_p(ed)
+            shows("The desk one")
+            d.press("Save as PDF")
+            time.sleep(0.5 * base.TIME_SCALE)
+            button("Save…")
+            shows("memo.pdf")                                 # the name the picker suggests
+            button("Save")
+            pdf = os.path.join(s.home, "memo.pdf")
+            wait_for(lambda: os.path.exists(pdf) and open(pdf, "rb").read().endswith(b"%%EOF\n"), 8, "memo.pdf saved")
+            check(not os.path.exists(args), "saving it printed it")
+            ed.close()
+
+            def prints(name, shown, *argv, before=None):
+                app = AppDriver(s, name, *argv)
+                if before:
+                    before(app)
+                ctrl_p(app)
+                shows(shown)
+                shows("The desk one")
+                d.press("Desk")                               # (it was Save as PDF the last time)
+                time.sleep(0.5 * base.TIME_SCALE)
+                button("Print")
+                said, data = printed()
+                gone(shown)
+                app.close()
+                return said, data
+            said, data = prints("pdfviewer", "from PDF Viewer", "--open", pdf)
+            check(data == open(pdf, "rb").read(), "the PDF printed isn't the file")
+            red = os.path.join(s.home, "red.png")
+            write_png(red, 64, 48, (0xc0, 0x20, 0x20))
+            said, data = prints("imageviewer", "red.png, 1 page", "--open", red)
+            check(b"/Subtype/Image" in data, "the picture isn't in its PDF")
+            def note(app):
+                app.tab(); app.tab()
+                wait_for(lambda: "+ New Note" in app.texts(), 6, "Notes")
+                x, y = next((x, y) for x, y, t in app.screen() if t == "+ New Note")
+                d.ptr.to(960, 540)
+                time.sleep(0.5 * base.TIME_SCALE)
+                app.screen()
+                px, py = map(int, re.findall(r"\[ui-dump\] pointer (\d+),(\d+)", s.read_log("notes"))[-1])
+                d.ptr.click(960 - px + x + 5, 540 - py + y + 6)
+                time.sleep(0.5 * base.TIME_SCALE)
+                app.type("shopping")
+            prints("notes", "shopping · from Notes", before=note)
+
+            tool("lpstat", "echo 'scheduler is not running'")
+            ed = AppDriver(s, "texteditor", "--open", memo)
+            ctrl_p(ed)
+            shows("isn't running")
+            d.press("Cancel")
+            gone("isn't running")
+            ed.close()
+            d.close()
+    finally:
+        os.environ["PATH"] = old_path
+
+
+def s_players(work):
+    """Music and Video Player read the folder each was given, and nothing else of it: songs by
+    album, one after the other, playlists and the place kept over a restart; subtitles, the
+    next video, full screen. Taken back in Settings, the folder is gone from a running app."""
+    home = os.path.join(work, "players", "home")
+    music, videos = os.path.join(home, "Music", "Tides"), os.path.join(home, "Videos")
+    for d in (music, videos, os.path.join(home, ".config", "freebsd-x")):
+        os.makedirs(d, exist_ok=True)
+
+    def make(args, out):
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *args, out], check=True, stdin=subprocess.DEVNULL)
+
+    for n, (title, secs) in enumerate((("First Tide", 4), ("Second Tide", 60), ("Third Tide", 60)), 1):
+        make(["-f", "lavfi", "-i", f"sine=f={200 * n}:d={secs}", "-metadata", f"title={title}", "-metadata", "artist=The Shore",
+              "-metadata", "album=Tides", "-metadata", f"track={n}"], os.path.join(music, f"{4 - n}.flac"))
+    for n in (1, 2, 10):
+        make(["-f", "lavfi", "-i", "color=c=0x2040A0:s=320x180:r=10:d=200", "-f", "lavfi", "-i", "sine=f=300:d=200", "-c:v", "libx264",
+              "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"], os.path.join(videos, f"Part {n}.mkv"))
+    smi = "<SAMI><BODY><SYNC Start=0><P Class=KRCC>\ubc14\ub2e4\uac00 \ubcf4\uc5ec\uc694<SYNC Start=190000><P Class=KRCC>&nbsp;</BODY></SAMI>"
+    with open(os.path.join(videos, "Part 1.smi"), "wb") as f:
+        f.write(smi.encode("cp949"))
+    kept = os.path.join(home, ".config", "freebsd-x", "media-folders")
+    with open(kept, "w") as f:
+        f.write(f"musicplayer\t{os.path.join(home, 'Music')}\nvideoplayer\t{videos}\n")
+
+    def shows(d, part, what, secs=8):
+        wait_for(lambda: any(part in t for t in d.texts()), secs, f"{what} ({part!r} in {d.texts()[:40]})")
+
+    with Session(work, "players") as s:
+        s.shell()
+        m = MouseDriver(s, "musicplayer")
+        shows(m, "3 songs", "the songs of the folder")
+        m.press("Albums")
+        shows(m, "The Shore", "the album's artist")
+        m.press("Tides")
+        shows(m, "1.  First Tide", "its songs, by their numbers")
+        m.press("1.  First Tide")
+        shows(m, "The Shore \u2014 Tides", "the song playing")
+        shows(m, "\u25b6  Second Tide", "the next one, by itself", 15)
+        m.key(106, ctrl=True)                                     # Ctrl+Right
+        shows(m, "\u25b6  Third Tide", "the one after")
+        m.press("Queue")
+        shows(m, "Clear the Queue", "the queue")
+        m.press("Playlists")
+        m.press("+ New Playlist")
+        time.sleep(0.5 * base.TIME_SCALE)
+        m.type("Mine")
+        m.enter()
+        shows(m, "Mine", "the playlist")
+        wait_for(lambda: "P Mine" in open(os.path.join(home, ".freebsdx-music", "playlists")).read(), 5, "the playlist saved")
+        time.sleep(11 * base.TIME_SCALE)                               # (where it is, is kept every ten seconds)
+        m.close()
+        left = open(os.path.join(home, ".freebsdx-music", "queue")).readline().split()
+        check(left[0] == "2" and int(left[1]) > 5000, f"the place it was at was kept: {left}")
+        m = MouseDriver(s, "musicplayer")
+        shows(m, "Third Tide", "the song it was at")
+        check(not any(t.startswith("0:00 /") for t in m.texts()), f"and how far into it: {m.texts()}")
+        check("\u25b6" in m.texts(), "it doesn't start by itself")
+
+        v = MouseDriver(s, "videoplayer")
+        shows(v, "Part 10.mkv", "the videos of the folder")
+        names = [t for t in v.texts() if t.startswith("Part")]
+        check(names == ["Part 1.mkv", "Part 2.mkv", "Part 10.mkv"], f"in their order: {names}")
+        v.press("Part 1.mkv")
+        shows(v, "\ubc14\ub2e4\uac00", "the old Korean subtitles")
+        for _ in range(4):
+            v.key(106)                                            # on by ten seconds
+            time.sleep(0.3 * base.TIME_SCALE)
+        wait_for(lambda: any(t.startswith("0:4") for t in v.texts()), 6, "forty seconds in")
+        v.press("Full Screen")
+        shows(v, "Leave", "the controls in full screen")
+        x = [x for x, _, t in v.screen() if t == "Leave"][0]
+        check(x > 1600, f"as wide as the screen: {x}")
+        wait_for(lambda: "Leave" not in v.texts(), 10, "the controls to go by themselves")
+        v.key(1)                                                  # Esc
+        shows(v, "Full Screen", "the window again")
+        v.key(49)                                                 # N
+        shows(v, "Part 2.mkv", "the next video")
+        v.key(48)                                                 # B
+        shows(v, "Going on from 0:4", "the first one where it was left")
+
+        st = MouseDriver(s, "settings_app", "--open", "folders")
+        time.sleep(2 * base.TIME_SCALE)
+        st.reveal("Take Back")
+        before = open(kept).read()
+        st.press("Take Back")
+        wait_for(lambda: open(kept).read() != before, 6, "a folder taken back")
+        gone = v if "videoplayer" not in open(kept).read() else m
+        shows(gone, "taken back in Settings", "the running app without its folder")
+        check(not any(t.startswith("Part 10") or t.startswith("Second") for t in gone.texts()), "and nothing of it shown")
+        for d in (st, v, m):
+            d.close()
+        for name in ("Music/Tides", "Videos"):
+            extra = [n for n in os.listdir(os.path.join(home, name)) if not re.fullmatch(r"([123]\.flac|Part \d+\.(mkv|smi))", n)]
+            check(not extra, f"nothing was written to {name}: {extra}")
+
+
+def s_viewers(work):
+    """Image Viewer reads the folder it was given, and only reads it: a turned and cropped
+    picture is saved as a copy, and one opened as a file is replaced only after a yes. PDF
+    Viewer shows text in fonts the file doesn't have, finds it, and opens where it was left."""
+    RED, GREEN = (200, 30, 30), (30, 160, 60)
+    home = os.path.join(work, "viewers", "home")
+    pictures = os.path.join(home, "Pictures")
+    for d in (pictures, os.path.join(home, ".config", "freebsd-x")):
+        os.makedirs(d, exist_ok=True)
+    for n, colour in ((1, RED), (2, GREEN), (10, (40, 60, 200))):
+        write_png(os.path.join(pictures, f"Beach {n}.png"), 160, 80, colour)
+    own = os.path.join(home, "own.png")
+    write_png(own, 160, 80, GREEN)
+    with open(os.path.join(home, ".config", "freebsd-x", "media-folders"), "w") as f:
+        f.write(f"imageviewer\t{pictures}\n")
+
+    objects = ["<</Type/Catalog/Pages 2 0 R/Outlines 4 0 R>>", "<</Type/Pages/Count 4/Kids[6 0 R 8 0 R 10 0 R 12 0 R]>>",
+               "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>", "<</Type/Outlines/First 5 0 R/Last 5 0 R/Count 1>>",
+               "<</Title(The last part)/Parent 4 0 R/Dest[12 0 R/Fit]>>"]
+    for n in range(1, 5):
+        text = f"BT /F1 60 Tf 40 600 Td (Garden gate {n}) Tj ET"
+        objects += [f"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents {5 + 2 * n} 0 R/Resources<</Font<</F1 3 0 R>>>>>>",
+                    f"<</Length {len(text)}>>stream\n{text}\nendstream"]
+    out, at = "%PDF-1.5\n", []
+    for n, o in enumerate(objects, 1):
+        at.append(len(out))
+        out += f"{n} 0 obj\n{o}\nendobj\n"
+    end = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n" + "".join(f"{a:010d} 00000 n \n" for a in at)
+    out += f"trailer<</Size {len(objects) + 1}/Root 1 0 R>>\nstartxref\n{end}\n%%EOF\n"
+    pdf = os.path.join(home, "garden.pdf")
+    with open(pdf, "w") as f:
+        f.write(out)
+
+    def size(path):
+        return subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", path],
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout.strip()
+
+    with Session(work, "viewers") as s:
+        desk = MouseDriver(s, "xshell")
+
+        def shows(d, part, what, secs=8):
+            wait_for(lambda: any(part in t for t in d.texts()), secs, f"{what} ({part!r} in {d.texts()[:40]})")
+
+        def titled(name):
+            wait_for(lambda: (re.findall(r"(?:Image|PDF) Viewer — ([^\n\"']+?\.(?:png|pdf))", s.read_log("compositor")) or [""])[-1] == name, 10, f"{name} in the title")
+
+        before = {n: open(os.path.join(pictures, n), "rb").read() for n in os.listdir(pictures)}
+        v = MouseDriver(s, "imageviewer")
+        titled("Beach 1.png")
+        check(on_screen(s, RED, "first") > 2500, "the folder's first picture isn't on screen")
+        v.key(106)                                                # Right
+        titled("Beach 2.png")
+        v.key(106)
+        titled("Beach 10.png")                                    # (as people count)
+        v.key(105)
+        titled("Beach 2.png")
+        v.press("Edit")
+        shows(v, "Save a Copy", "what can be done")
+        v.press("⟳")
+        time.sleep(0.5 * base.TIME_SCALE)
+        v.press("Crop…")
+        v.press("1:1")
+        v.key(28)                                                 # Enter
+        shows(v, "Brightness", "the crop done")
+        v.key(31, ctrl=True)                                      # Ctrl+S: a file of the folder can't be written
+        shows(desk, "Beach 2 edited.png", "the name to suggest")
+        hits = [(y, x) for x, y, t in desk.screen() if t == "Save"]
+        check(hits, f"no Save button: {desk.texts()[:40]}")
+        desk.ptr.click(desk.ox + max(hits)[1] + 5, desk.oy + max(hits)[0] + 6)
+        copy = os.path.join(pictures, "Beach 2 edited.png")
+        wait_for(lambda: size(copy) == "80x80", 10, "the copy, turned and cropped")
+        check({n: open(os.path.join(pictures, n), "rb").read() for n in before} == before, "a picture of the folder was changed")
+        v.close()
+
+        v = MouseDriver(s, "imageviewer", "--open", own)
+        titled("own.png")
+        was = open(own, "rb").read()
+        v.key(19)                                                 # R
+        time.sleep(0.5 * base.TIME_SCALE)
+        v.key(31, ctrl=True)
+        shows(v, "Replace own.png?", "the question")
+        v.press("Cancel")
+        time.sleep(0.7 * base.TIME_SCALE)
+        check(open(own, "rb").read() == was, "replaced without a yes")
+        v.key(31, ctrl=True)
+        shows(v, "Replace own.png?", "the question again")
+        v.press("Replace")
+        wait_for(lambda: size(own) == "80x160", 10, "the picture turned")
+        v.close()
+
+        p = MouseDriver(s, "pdfviewer", "--open", pdf)
+        titled("garden.pdf")
+        shows(p, "1 / 4", "its pages")
+        check(on_screen(s, (0, 0, 0), "letters") > 300, "no letters on the page: the fonts aren't found")
+        p.key(33, ctrl=True)                                      # Ctrl+F
+        time.sleep(0.3 * base.TIME_SCALE)
+        p.type("gate 3")
+        p.enter()
+        shows(p, "1 / 1", "what was found")
+        shows(p, "3 / 4", "its page")
+        p.key(1)
+        time.sleep(0.8 * base.TIME_SCALE)
+        p.close()
+        p = MouseDriver(s, "pdfviewer", "--open", pdf)
+        shows(p, "from page 3", "where it was left")
+        p.close()
+        desk.close()
+
+
+def s_own_data(work):
+    """Notes, events and contacts: the files of earlier versions are read and left alone, long
+    notes and repeating events are kept over a restart, and one of a series can be changed."""
+    home = os.path.join(work, "own-data", "home")
+    os.makedirs(home, exist_ok=True)
+    today = time.localtime()
+    month = f"{today.tm_year}|{today.tm_mon}|{today.tm_mday}"
+    old = {".freebsdx-notes": "# FreeBSD-X Notes v1\n3|100|200|1|2|Old note|from before\n",
+           ".freebsdx-contacts": "1|Mina|Example|m@example.org|555 0100|Example|short\n",
+           ".freebsdx-calendar": f"# FreeBSD-X Calendar\n5|{month}|18|30|20|0|0|0|Old dinner|bring wine|Home\n"}
+    for name, text in old.items():
+        with open(os.path.join(home, name), "w") as f:
+            f.write(text)
+    data = os.path.join(home, ".freebsdx")
+
+    def saved(name):
+        try:
+            return open(os.path.join(data, name)).read()
+        except OSError:
+            return ""
+
+    def all_notes():
+        d = os.path.join(data, "notes")
+        return [saved("notes/" + n) for n in os.listdir(d)] if os.path.isdir(d) else []
+
+    def shows(d, part, what):
+        wait_for(lambda: any(part in t for t in d.texts()), 6, f"{what} ({part!r} in {d.texts()[:30]})")
+
+    body = "a longer line than the old notes could take, and then some more. " * 4
+    with Session(work, "own-data") as s:
+        s.shell()
+        n = MouseDriver(s, "notes")
+        shows(n, "Old note", "the note of an earlier version")
+        n.press("+ New Note")
+        time.sleep(0.5 * base.TIME_SCALE)
+        n.type("Long one")
+        n.tab()
+        n.type(body)
+        wait_for(lambda: any("title=Long one" in t and "body=" + body in t for t in all_notes()), 8, "the note to save itself")
+        n.press("Search…")
+        n.type("some more")                           # (it's only far into the text)
+        wait_for(lambda: not any("Old note" in t for t in n.texts()), 6, "the search")
+        shows(n, "Long one", "the note found by its text")
+        n.close()
+
+        c = MouseDriver(s, "calendar")
+        c.press("Day")
+        shows(c, "Old dinner", "the event of an earlier version")
+        c.press("+ Event")
+        time.sleep(0.5 * base.TIME_SCALE)
+        c.type("Practice")
+        c.press(lambda t: t.startswith("Never"))
+        shows(c, "Every week", "the ways to repeat")
+        c.press("Every week")
+        shows(c, "No end", "the choice of an end")
+        c.press("Save")
+        shows(c, "Practice", "the event")
+        wait_for(lambda: "repeat=weekly" in saved("calendar"), 6, "the event saved")
+        c.press("Week")
+        c.press("→")
+        shows(c, "Practice", "the event a week later")
+        c.press("Day")
+        shows(c, "Every week", "how it repeats")
+        c.press("Edit")
+        shows(c, "Change which?", "the question")
+        c.press("Only this one")
+        shows(c, "Edit Only This One", "the form")
+        c.type(" moved")
+        c.press("Update")
+        shows(c, "Practice moved", "the one changed")
+        check("skip=" in saved("calendar"), "the series still has the day that was changed")
+        c.press("✕")
+        shows(c, "Delete this event?", "the question before deleting")
+        c.press("Delete")
+        shows(c, "No events on this day", "the day without it")
+        c.close()
+
+        p = MouseDriver(s, "contacts")
+        p.press("Mina Example")
+        shows(p, "555 0100", "the number of an earlier version")
+        p.press("Edit")
+        p.press("+ Phone number")
+        time.sleep(0.5 * base.TIME_SCALE)
+        p.type("555 0199")
+        p.press("Save")
+        wait_for(lambda: "555 0199" in saved("contacts") and "555 0100" in saved("contacts"), 6, "both numbers saved")
+        p.close()
+
+    with Session(work, "own-data") as s:              # the desktop started again
+        s.shell()
+        c = MouseDriver(s, "calendar")
+        c.press("Day")
+        shows(c, "Practice", "the event after a restart")
+        check(sum(t == "Old dinner" for t in c.texts()) == 1, "the old event was converted twice")
+        c.close()
+        n = MouseDriver(s, "notes")
+        shows(n, "Long one", "the note after a restart")
+        n.close()
+    for name, text in old.items():
+        check(open(os.path.join(home, name)).read() == text, f"{name} was changed")
+
+
+def s_app_settings(work):
+    """Apps remember their settings and where their windows were, over a restart of the
+    desktop too; each only its own; and Settings can reset them all."""
+    home = os.path.join(work, "app-settings", "home")
+    kept = os.path.join(home, ".config", "freebsd-x", "app-settings")
+    GET, SET, RESET = 1, 2, 3
+
+    def ctrl(d, code):
+        d.key(code, ctrl=True)
+        time.sleep(0.5 * base.TIME_SCALE)
+
+    def file_of(app):
+        try:
+            return dict(l.rstrip("\n").split("=", 1) for l in open(os.path.join(kept, app)))
+        except OSError:
+            return {}
+
+    def place(app):
+        return [int(v) for v in file_of(app).get("@window", "0 0 0 0 0").split()]
+
+    def super_q(d, bar=-12):
+        d.ptr.click(d.ox + 300, d.oy + bar)           # its title bar: in front
+        for state in (1, 0):
+            d.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 16, state, 8, 0)))
+        wait_for(lambda: d.p.poll() is not None, 8, f"{d.name} to close")
+        d.ptr.close()
+
+    def shows(d, part, what):
+        wait_for(lambda: any(part in t for t in d.texts()), 6, f"{what} ({part!r} in {d.texts()[:20]})")
+
+    ED = "com.freebsdx.texteditor"
+    with Session(work, "app-settings") as s:
+        s.shell()
+        ed = MouseDriver(s, "texteditor")
+        shows(ed, "100%", "the zoom to start at 100%")
+        first = (ed.ox, ed.oy)
+        for _ in range(3):
+            ctrl(ed, 13)                              # Ctrl+=
+        ed.press("Word wrap: on")
+        shows(ed, "Word wrap: off", "the wrap switch")
+        bigger = next(t for t in ed.texts() if "%" in t).split()[-1]
+        check(bigger != "100%", "Ctrl+= didn't zoom")
+        ed.move_by(-120)
+        wait_for(lambda: file_of(ED).get("word-wrap") == "0", 4, "the wrap switch saved")
+        other = MouseDriver(s, "texteditor")          # another, while the first is open
+        check((other.ox, other.oy) == first, f"a window of its own place moved: {first} {(other.ox, other.oy)}")
+        third = MouseDriver(s, "texteditor")
+        check((third.ox - other.ox, third.oy - other.oy) == (30, 30),
+              f"the second window in a place isn't beside the first: {(other.ox, other.oy)} {(third.ox, third.oy)}")
+        super_q(third)
+        super_q(other)
+        x, y, w, h, full = place(ED)
+        check((x, y) == first, f"the last one closed was at {first}, kept {(x, y)}")
+        super_q(ed)
+        check(place(ED)[:2] == [first[0] - 120, first[1]], f"moved by -120 from {first}, kept {place(ED)}")
+
+        # One that draws its own title bar comes back to its place too, each time.
+        was = None
+        for _ in range(3):
+            tm = MouseDriver(s, "terminal", env={"SHELL": "/bin/sh"})
+            now = (tm.ox, tm.oy)
+            super_q(tm, 34)
+            now += tuple(place("com.freebsdx.terminal"))
+            check(now[4] > 0, f"no place kept for Terminal: {os.listdir(kept)}")
+            check(was in (None, now), f"Terminal opened elsewhere: {was}, then {now}")
+            was = now
+
+        # A program that's no installed app has nothing, and can't reset anything.
+        r = call("com.freebsdx.AppSettings", GET, b"word-wrap".ljust(256, b"\0"))
+        check(r is None or struct.unpack_from("<I", r, 44 + 248)[0] == 0, "a stranger read an app's setting")
+        call("com.freebsdx.AppSettings", RESET)
+        check(file_of(ED).get("word-wrap") == "0", "a stranger reset the apps' settings")
+
+        cp = MouseDriver(s, "colorpicker")
+        cp.press("Copy Hex")
+        wait_for(lambda: file_of("com.freebsdx.colorpicker").get("recent", "").startswith("#"), 4, "the copied colour kept")
+        cp.ptr.close()                                # (open when the desktop stops)
+    check(place("com.freebsdx.colorpicker")[2] > 0, "no place kept for a window open at the end")
+
+    with Session(work, "app-settings") as s:          # the desktop again, the same user
+        s.shell()
+        ed = MouseDriver(s, "texteditor")
+        shows(ed, bigger, "the zoom remembered")
+        shows(ed, "Word wrap: off", "the wrap switch remembered")
+        shows(ed, "Line numbers: on", "the numbers as they were")
+        check([ed.ox, ed.oy] == [first[0] - 120, first[1]], f"reopened at {(ed.ox, ed.oy)}, not 120 left of {first}")
+        super_q(ed)
+
+        st = MouseDriver(s, "settings_app", "--open", "apps")
+        time.sleep(1 * base.TIME_SCALE)
+        st.reveal("Reset App Settings")
+        st.press("Reset App Settings")
+        check(file_of(ED), "it was reset before the answer")
+        time.sleep(0.5 * base.TIME_SCALE)
+        st.reveal("Reset Them")
+        st.press("Reset Them")
+        wait_for(lambda: not os.listdir(kept), 5, "everything reset")
+        super_q(st)
+        check(not os.listdir(kept), f"a window open at the reset was kept: {os.listdir(kept)}")
+        ed = MouseDriver(s, "texteditor")
+        shows(ed, "100%", "the zoom after the reset")
+        shows(ed, "Word wrap: on", "the wrap switch after the reset")
+        check((ed.ox, ed.oy) == first, "the window isn't in the middle after the reset")
+        ed.close()
+
+
+def s_app_tasks(work):
+    """Apps do their job, driven from the keyboard and checked on screen:
+    Calculator computes (typing previews, Enter commits once and chains), Text
+    Editor types into the document, Notes' "+ New Note" and Contacts' "+ Add
+    Contact" let you type straight away, Files opens folders, Terminal runs
+    commands, gets Tab (Shift+Tab leaves it) and renames sessions, Weather's
+    field holds what's typed, Calendar's grid gets the window."""
+    problems = []
+    # A plain shell: the user's zsh would stop at its first-run wizard in the
+    # scenario's empty $HOME.
+    saved_shell = os.environ.get("SHELL")
+    os.environ["SHELL"] = "/bin/sh"
+    with Session(work, "app-tasks") as s:
+        calc = AppDriver(s, "calculator")
+        calc.type("12+30")
+        t = calc.texts()
+        if "42" not in t:
+            problems.append(f"calculator: no live result for 12+30 ({t[:6]})")
+        if any("=" in x and x != "=" for x in t):
+            problems.append("calculator: typing added history entries")
+        calc.enter()
+        t = calc.texts()
+        if t.count("12+30 = 42") != 1:
+            problems.append(f"calculator: history after Enter is {[x for x in t if ' = ' in x]}")
+        calc.type("*2")
+        calc.enter()
+        t = calc.texts()
+        if "42*2 = 84" not in t:
+            problems.append(f"calculator: the result didn't chain into the next expression ({[x for x in t if ' = ' in x]})")
+        calc.close()
+
+        ed = AppDriver(s, "texteditor")
+        ed.type("hello freebsd")
+        time.sleep(1.5 * base.TIME_SCALE)   # the wrap fed back on itself over frames
+        rows = ed.screen()
+        body = [t for x, y, t in rows if y > 40]          # below the File: toolbar
+        if "hello freebsd" not in body:
+            problems.append(f"texteditor: typing didn't reach the document as one line ({body[:6]})")
+        ed.close()
+
+        notes = AppDriver(s, "notes")
+        notes.tab(); notes.tab(); notes.enter()           # focus "+ New Note", press it
+        notes.type("Buy milk")
+        t = notes.texts()
+        if "Buy milk" not in t or "Search…" not in t:
+            problems.append(f"notes: a new note's title didn't take the typing ({t[:10]})")
+        notes.close()
+
+        contacts = AppDriver(s, "contacts")
+        contacts.tab(); contacts.tab(); contacts.enter()   # "+ Add Contact"
+        contacts.type("Ada")
+        t = contacts.texts()
+        if "Ada" not in t or "Search contacts…" not in t:
+            problems.append(f"contacts: the new-contact form didn't take the typing ({t[:10]})")
+        contacts.close()
+
+        for name in ("alpha.txt", "docs/inner.txt"):
+            path = os.path.join(s.home, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            open(path, "w").write("x\n")
+        files = AppDriver(s, "files")
+        rows = files.screen()
+        names = [(x, t.strip()) for x, _, t in rows if t.strip() in ("alpha.txt", "docs")]
+        if len(names) != 2 or any(not 180 < x < 260 for x, _ in names):   # beside the places
+            problems.append(f"files: names not listed next to the places ({rows[:12]})")
+        files.key(108); files.enter()                      # Down: the first row, docs
+        time.sleep(0.7 * base.TIME_SCALE)
+        t = [x.strip() for x in files.texts()]
+        if "inner.txt" not in t or "1 item" not in t:
+            problems.append(f"files: Enter on a folder didn't open it ({t[:8]})")
+        files.close()
+
+        term = AppDriver(s, "terminal")                    # SHELL=/bin/sh: see below
+        term.type("cat -t")
+        term.enter()
+        time.sleep(0.5 * base.TIME_SCALE)
+        term.tab()                                         # Tab goes to the program, not to focus…
+        term.type("x")
+        term.enter()
+        time.sleep(0.7 * base.TIME_SCALE)
+        t = term.texts()
+        if not any(l.strip() == "^Ix" for l in t):
+            problems.append(f"terminal: Tab or typing didn't reach the shell ({t[-6:]})")
+        term.key(32, "d", ctrl=True)                       # end cat: sessions outlive the app
+        time.sleep(0.4 * base.TIME_SCALE)
+        term.tab(shift=True)                               # …and Shift+Tab leaves the pane
+        term.type("zz")                                    # (no Enter: it would press that button)
+        time.sleep(0.7 * base.TIME_SCALE)
+        t = term.texts()
+        if any("zz" in l for l in t):
+            problems.append("terminal: Shift+Tab didn't move focus out of the pane")
+        term.close()
+
+        term = AppDriver(s, "terminal")                    # Ctrl+Shift+R renames the session
+        time.sleep(0.5 * base.TIME_SCALE)
+        term.key(19, "R", shift=True, ctrl=True)
+        time.sleep(0.4 * base.TIME_SCALE)
+        term.type("x")
+        term.enter()
+        time.sleep(0.4 * base.TIME_SCALE)
+        term.type("echo back")
+        term.enter()
+        time.sleep(0.7 * base.TIME_SCALE)
+        t = [l.strip() for l in term.texts()]
+        if "session-1x" not in t:
+            problems.append(f"terminal: rename didn't reach the tab ({t[:6]})")
+        if "back" not in t:
+            problems.append(f"terminal: typing didn't return to the shell after renaming ({t[-4:]})")
+        term.close()
+
+        weather = AppDriver(s, "weather")
+        weather.tab()
+        weather.type("Seoul")
+        t = weather.texts()
+        if "Seoul" not in t:
+            problems.append(f"weather: the city field reads {t[:1]} (its hint must not be its text)")
+        weather.close()
+
+        cal = AppDriver(s, "calendar")
+        grid_y = [y for _, y, t in cal.screen() if t == "Sun"]
+        if not grid_y or grid_y[0] > 150:
+            problems.append(f"calendar: the month grid starts at y={grid_y} (toolbars took the window)")
+        # The 1st under its weekday (the blank cells before it had no width: it was under Sunday).
+        seen = cal.screen()
+        days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        heads = sorted((x, t) for x, _, t in seen if t in days)
+        first = [x for x, y, t in seen if t == "1" and grid_y and y > grid_y[0]]
+        today = datetime.date.today()
+        want = days[(datetime.date(today.year, today.month, 1).weekday() + 1) % 7]
+        under = [t for x, t in heads if first and x <= first[0]]
+        if len(heads) != 7 or not first or not under or under[-1] != want:
+            problems.append(f"calendar: the 1st is under {under[-1:] or '?'}, not {want}")
+        cal.close()
+    if saved_shell is None:
+        del os.environ["SHELL"]
+    else:
+        os.environ["SHELL"] = saved_shell
+    check(not problems, " | ".join(problems))
+
+
+def s_media(work):
+    """What the media apps open really shows and plays, opened at launch and,
+    inside the sandbox, through the picker: right colours, moving time, readable
+    errors."""
+    problems = []
+    RED, GREEN = (224, 32, 32), (40, 200, 40)
+
+    def pick(d, index, again=False):
+        # Open… is first in the tab order (and keeps the focus after a pick); in the
+        # picker, Tab * (index + 1) reaches a file, Enter selects it, Enter opens it.
+        if not again:
+            d.tab()
+        d.enter()
+        time.sleep(1.2 * base.TIME_SCALE)
+        for _ in range(index + folders_in(d.s.home) + 1):   # (the Desktop folder, #39)
+            d.tab()
+        d.enter()
+        d.enter()
+        time.sleep(1.2 * base.TIME_SCALE)
+
+    def clock(d):
+        # "m:ss" values on screen, each as seconds.
+        return [int(m) * 60 + int(ss) for t in d.texts() for m, ss in re.findall(r"(\d+):(\d\d)", t)]
+
+    def advancing(d, what, longest):
+        # Its position, the shortest time shown once a total is on screen, moves on.
+        start = min(clock(d), default=None)
+        time.sleep(3.0 * base.TIME_SCALE)
+        now = min(clock(d), default=None)
+        if start is None or now is None or now <= start or now >= longest:
+            problems.append(f"{what}: the time doesn't advance ({start} then {now}): {d.texts()[:10]}")
+
+    with Session(work, "media") as s:
+        s.shell()
+        home = s.home
+        def fixture(name):
+            return os.path.join(home, name)
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0xE02020:s=320x240:d=0.1",
+                        "-frames:v", "1", fixture("a_red.jpg")], check=True)
+        write_png(fixture("b_green.png"), 160, 160, GREEN)   # (shown at its size, #25; every 4th pixel counted)
+        with open(fixture("c_junk.jpg"), "wb") as f:
+            f.write(b"this is not a picture")
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=60:size=160x120:rate=5",
+                        "-pix_fmt", "yuv420p", fixture("clip.mp4")], check=True)
+        with open(fixture("doc.pdf"), "wb") as f:
+            f.write(b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
+                    b"3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 300]>>endobj\ntrailer<</Root 1 0 R>>\n")
+        with wave.open(fixture("tone.wav"), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(8000)
+            w.writeframes(b"\0\0" * 8000 * 60)
+
+        def titled():
+            return (re.findall(r"(?:Image|PDF) Viewer — ([^\n\"']+?\.(?:png|jpg|pdf))", s.read_log("compositor")) or [""])[-1]
+
+        # Image Viewer, started on a JPEG: the picture, then its folder through
+        # what it was allowed to keep.
+        d = AppDriver(s, "imageviewer", "--open", fixture("a_red.jpg"))
+        if on_screen(s, RED, "jpeg") < 5000:
+            problems.append("viewer: a red JPEG isn't red on screen")
+        if on_screen(s, (RED[2], RED[1], RED[0]), "jpeg") > 500:
+            problems.append("viewer: red and blue are swapped")
+        d.key(106)                  # Right: the next one in the folder
+        time.sleep(1.0 * base.TIME_SCALE)
+        if titled() != "b_green.png" or on_screen(s, GREEN, "next") < 5000:
+            problems.append(f"viewer: next file in the folder doesn't show: {d.texts()[:6]}")
+        d.key(106)
+        time.sleep(1.0 * base.TIME_SCALE)
+        if not any("Can't show c_junk.jpg" in t for t in d.texts()):
+            problems.append(f"viewer: a damaged file gives no message: {d.texts()[:12]}")
+        d.close()
+
+        # The wheel zooms, about the pointer; the mouse drags what doesn't fit.
+        two = os.path.join(work, "zoom", "two.png")      # (alone: the strip below shows its folder, #25)
+        os.makedirs(os.path.dirname(two), exist_ok=True)
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0xE02020:s=160x240:d=0.1",
+                        "-f", "lavfi", "-i", "color=c=0x28C828:s=160x240:d=0.1", "-filter_complex", "hstack", "-frames:v", "1", two], check=True)
+        d = AppDriver(s, "imageviewer", "--open", two)
+        seen = lambda tag: (on_screen(s, RED, tag + "-r"), on_screen(s, GREEN, tag + "-g"))
+        r0, g0 = seen("two")
+        mouse = Pointer()
+        mouse.wheel(960, 520, -WHEEL_NOTCH, 4)
+        r1, g1 = seen("zoomed")
+        if not (r1 > r0 * 1.1 and g1 > g0 * 1.1 and abs(r1 - g1) < r1 * 0.1):
+            problems.append(f"viewer: the wheel doesn't zoom: {r0},{g0} then {r1},{g1}")
+        mouse.drag(960, 520, 200, 0)
+        r2, g2 = seen("dragged")
+        if not (r2 > r1 * 1.2 and g2 < g1 * 0.8):
+            problems.append(f"viewer: a picture can't be dragged: {r1},{g1} then {r2},{g2}")
+        mouse.wheel(960, 520, WHEEL_NOTCH, 12)
+        r3, g3 = seen("small")
+        if not (r3 < r0 / 2 and abs(r3 - g3) < r3 * 0.2):
+            problems.append(f"viewer: zoomed out, it isn't small and in the middle: {r3},{g3}")
+        mouse.close()
+        d.close()
+
+        # Started empty: only the picker can give it anything.
+        d = AppDriver(s, "imageviewer")
+        pick(d, 1)
+        if titled() != "b_green.png" or on_screen(s, GREEN, "picked") < 5000:
+            problems.append(f"viewer: a picked PNG doesn't show: {d.texts()[:6]}")
+        pick(d, 0, again=True)
+        if titled() != "a_red.jpg" or on_screen(s, RED, "picked2") < 5000:
+            problems.append(f"viewer: a picked JPEG doesn't show: {d.texts()[:6]}")
+        d.close()
+
+        # Music: from the command line and added in the sandbox.
+        d = AppDriver(s, "musicplayer", "--open", fixture("tone.wav"))
+        advancing(d, "music from the command line", 60)
+        d.close()
+        d = AppDriver(s, "musicplayer")
+        d.key(24, ctrl=True)                 # Ctrl+O: the picker (#24)
+        time.sleep(1.2 * base.TIME_SCALE)
+        for _ in range(5 + folders_in(s.home) + 1):
+            d.tab()
+        d.enter()
+        d.enter()
+        time.sleep(1.2 * base.TIME_SCALE)
+        if "tone" not in d.texts():                  # (its name, playing: #24)
+            problems.append(f"music: Add Files didn't add: {d.texts()[:8]}")
+        advancing(d, "music added through the picker", 60)
+        d.close()
+
+        # Video.
+        d = AppDriver(s, "videoplayer", "--open", fixture("clip.mp4"))
+        advancing(d, "video from the command line", 60)
+        d.close()
+        d = MouseDriver(s, "videoplayer")
+        d.press("Open…")                     # (no longer first in the tab order: #24)
+        time.sleep(1.2 * base.TIME_SCALE)
+        for _ in range(3 + folders_in(s.home) + 1):
+            d.tab()
+        d.enter()
+        d.enter()
+        time.sleep(1.2 * base.TIME_SCALE)
+        if "clip.mp4" not in d.texts():
+            problems.append(f"video: a picked file doesn't open: {d.texts()[:6]}")
+        advancing(d, "video opened through the picker", 60)
+        d.close()
+
+        # PDF: opened in the sandbox. A blank page, drawn white, in a window of grey.
+        def pick_by_mouse(d, index):           # (Open… isn't first in the tab order now: #25)
+            d.press("Open…")
+            time.sleep(1.2 * base.TIME_SCALE)
+            for _ in range(index + folders_in(s.home) + 1):
+                d.tab()
+            d.enter()
+            d.enter()
+            time.sleep(1.2 * base.TIME_SCALE)
+        d = MouseDriver(s, "pdfviewer")
+        pick_by_mouse(d, 4)
+        if titled() != "doc.pdf" or "1 / 1" not in d.texts():
+            problems.append(f"pdf: a picked file doesn't open: {d.texts()[:6]}")
+        if on_screen(s, (255, 255, 255), "pdf") < 3000:
+            problems.append("pdf: no page on screen")
+        pick_by_mouse(d, 2)
+        if not any("isn't a readable PDF" in t for t in d.texts()) or "1 / 1" not in d.texts():
+            problems.append(f"pdf: a bad file gives no message, or takes the good one away: {d.texts()[:6]}")
+        d.close()
+
+    check(not problems, "; ".join(problems))
+
+
+def s_mail(work):
+    """Mail works inside its sandbox: fetches and sends through the compositor's
+    connections, verifies certificates, keeps accounts and messages, and says when
+    it can't reach a server."""
+    problems = []
+    os.environ["FBX_TEST_CONNECT_PORTS"] = f"{FakeMailServer.IMAP_PORT},{FakeMailServer.IMAPS_PORT},{FakeMailServer.SMTP_PORT}"
+    cert = os.path.join(work, "mail-cert.pem")
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost",
+                    "-addext", "subjectAltName=DNS:localhost", "-keyout", cert, "-out", cert],
+                   check=True, capture_output=True)
+
+    def seed(s, imap_port, ssl_on=False):
+        store = os.path.join(s.home, ".freebsdx-mail")
+        os.makedirs(store, exist_ok=True)
+        with open(os.path.join(store, "accounts"), "w") as f:
+            f.write("\t".join(["me", "Me", "me@example.com", "localhost", str(imap_port), "1" if ssl_on else "0",
+                               "localhost", str(FakeMailServer.SMTP_PORT), "0", "me", "secret"]) + "\n")
+        return store
+
+    def status(d):
+        return " | ".join(d.texts())
+
+    def wait_text(d, want, what):
+        try:
+            wait_for(lambda: want in status(d), 10, what)
+        except Failed:
+            problems.append(f"{what}: {status(d)[:300]}")
+
+    try:
+        with Session(work, "mail") as s:
+            s.shell()
+            server = FakeMailServer(cert)
+            store = seed(s, FakeMailServer.IMAP_PORT)
+
+            # Fetching: it starts with a sync.
+            server.put("INBOX", b"Date: Fri, 6 Nov 2026 01:00:00 +0900\r\nFrom: Bora <bora@example.com>\r\nTo: me@example.com\r\nCc: dana@example.com\r\n"
+                       b"Subject: A file\r\nMessage-ID: <2@x>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=q\r\n\r\n--q\r\n"
+                       b"Content-Type: text/html; charset=euc-kr\r\n\r\n<p>" + "토요일".encode("euc-kr") + b" <a href='https://example.org/x'>here</a></p>\r\n--q\r\n"
+                       b"Content-Type: text/plain\r\nContent-Disposition: attachment; filename=\"notes.txt\"\r\n\r\nfrom the mail\r\n--q--\r\n")
+            d = MouseDriver(s, "mail")
+            wait_text(d, "안녕 Hello from IMAP", "a message from the server to be listed, its subject decoded")
+            wait_text(d, "2 messages", "the count")
+            wait_text(d, "Trash", "the server's folders")
+            if not any("me" in login and "secret" in login for login in server.logins):
+                problems.append(f"the server saw no login: {server.logins}")
+
+            def box(name):
+                with server.lock:
+                    return {m[0]: set(m[1]) for m in server.folders[name]}
+
+            def wait_server(what, is_so):
+                try:
+                    wait_for(is_so, 10, what)
+                except Failed:
+                    problems.append(f"{what}: {dict((n, box(n)) for n in server.folders)} {server.told[-4:]} {status(d)[:200]}")
+
+            # Opened, it's read, here and there.
+            d.press("안녕 Hello from IMAP")
+            wait_text(d, "The body of the message.", "a clicked message to open")
+            wait_server("the opened message to be marked read on the server", lambda: "\\Seen" in box("INBOX")[7])
+            d.press("Mark unread")
+            wait_server("it to be marked unread again", lambda: "\\Seen" not in box("INBOX")[7])
+            kept = glob.glob(os.path.join(store, "me", "kept", "INBOX-*", "7.eml"))
+            if not kept:
+                problems.append("the message wasn't kept on disk")
+
+            # A web page of a message, in an old Korean encoding, with a file.
+            d.press("A file")
+            wait_text(d, "토요일 here", "formatted mail to be shown as text")
+            d.press("Open")
+            wait_server("its file to be opened in an app", lambda: "[ui-dump]" in s.read_log("texteditor") or any("notes.txt" in line for line in s.read_log("compositor").splitlines()) or bool(glob.glob(os.path.join(store, "opened", "notes.txt"))))
+
+            # Away and back: to the Trash, and emptied after asking.
+            d.close()
+            d = MouseDriver(s, "mail")
+            wait_text(d, "A file", "the list")
+            d.press("A file")
+            wait_text(d, "토요일 here", "it to open from what was kept")
+            d.press("Delete")
+            wait_server("a deleted message to be in the Trash", lambda: list(box("INBOX")) == [7] and len(box("Deleted Messages")) == 1)
+            d.press("Trash")
+            wait_text(d, "Empty Trash", "the Trash")
+            d.press("Empty Trash")
+            wait_text(d, "gone for good", "the question before emptying")
+            if len(box("Deleted Messages")) != 1:
+                problems.append("the Trash was emptied before the answer")
+            d.ptr.click(*[(d.ox + x + 5, d.oy + y + 6) for x, y, t in d.screen() if t == "Empty Trash"][-1])
+            wait_server("the Trash to be emptied", lambda: not box("Deleted Messages"))
+            d.close()
+
+            # With the server gone: what it kept is there, and it says why it's stale.
+            server.close()
+            d = AppDriver(s, "mail")
+            wait_text(d, "Sync failed", "a failed sync to say so")
+            if "Hello from IMAP" not in status(d):
+                problems.append(f"a failed sync hid the kept messages: {status(d)[:300]}")
+            d.close()
+
+            # Sending, with attachments picked in the sandbox. Refused, it's kept as a draft.
+            server = FakeMailServer(cert)
+            server.refuse_sending = True
+            with open(os.path.join(s.home, "att.bin"), "wb") as f:
+                f.write(b"attached bytes!")     # 15 bytes: base64 has no padding...
+            with open(os.path.join(s.home, "att2.bin"), "wb") as f:
+                f.write(b"attached bytes")      # ...and 14 has "="
+            d = MouseDriver(s, "mail", "--open", "mailto:bob@example.com?subject=Greetings&attach=/etc/passwd")
+            wait_text(d, "Hello from IMAP", "the sync behind the compose form")
+            for index in (0, 1):
+                d.press("Attach…")
+                time.sleep(1.2 * base.TIME_SCALE)
+                for _ in range(index + folders_in(s.home) + 1):
+                    d.tab()
+                d.enter()
+                d.enter()
+                time.sleep(1.2 * base.TIME_SCALE)
+            if not ("att.bin  (15 bytes)" in d.texts() and "att2.bin  (14 bytes)" in d.texts()):
+                problems.append(f"attachments weren't taken: {status(d)[:300]}")
+            d.type("Hi Bob")
+            wait_text(d, "Draft saved", "what's typed to be kept")
+            d.press("Send ➤")
+            wait_text(d, "Not sent", "a refused message to say so")
+            d.close()
+            server.refuse_sending = False
+            d = MouseDriver(s, "mail")
+            wait_text(d, "Hello from IMAP", "the sync")
+            d.press("Drafts")
+            wait_text(d, "Draft to bob@example.com", "the unsent message among the drafts")
+            d.press("Draft to bob@example.com")
+            wait_text(d, "att2.bin", "the draft to open with its files")
+            d.press("Send ➤")
+            wait_server("the message to be sent, with a copy in Sent", lambda: server.sent and len(box("Sent Messages")) == 1)
+            mail = "".join(server.sent)
+            for want in ("To: bob@example.com", "Subject: Greetings", "Message-ID: <", "Hi Bob",
+                         'filename="att.bin"', "YXR0YWNoZWQgYnl0ZXMh", 'filename="att2.bin"', "YXR0YWNoZWQgYnl0ZXM="):
+                if want not in mail:
+                    problems.append(f"the server didn't get {want!r}: {mail[:400]!r}")
+            if "root:" in mail or "passwd" in mail:
+                problems.append("a link attached a file")
+            if glob.glob(os.path.join(store, "me", "drafts", "*")):
+                problems.append("the sent message is still a draft")
+            d.close()
+            server.close()
+
+            # Certificates: a server this machine trusts, then one it doesn't.
+            server = FakeMailServer(cert)
+            shutil.rmtree(os.path.join(store, "me"))
+            seed(s, FakeMailServer.IMAPS_PORT, ssl_on=True)
+            os.environ["CURL_CA_BUNDLE"] = cert
+            d = AppDriver(s, "mail")
+            wait_text(d, "Hello from IMAP", "fetching over TLS from a trusted server")
+            d.close()
+            del os.environ["CURL_CA_BUNDLE"]
+            d = AppDriver(s, "mail")
+            wait_text(d, "Sync failed", "refusing a server with an untrusted certificate")
+            d.close()
+            server.close()
+
+            # A port that isn't for mail: refused by the compositor, and it says so.
+            seed(s, 8080)
+            d = AppDriver(s, "mail")
+            wait_text(d, "that port isn't allowed", "a port outside the mail ports to be refused")
+            d.close()
+            denied = [l for l in s.read_log("compositor").splitlines() if "DENIED: com.freebsdx.mail connecting" in l]
+            if not denied:
+                problems.append("the compositor logged no refusal")
+
+            # Only Mail may ask at all.
+            r = call("com.freebsdx.Fetch", 2, struct.pack("<HH252s", FakeMailServer.IMAP_PORT, 0, b"localhost"))
+            if r is None or struct.unpack("<i", r[-256:-252])[0] != 1:
+                problems.append("a client that isn't Mail wasn't refused a connection")
+
+            # Set up by hand: written down, for next time, privately.
+            shutil.rmtree(store)
+            d = MouseDriver(s, "mail")
+            d.press("+ Add Account")
+            time.sleep(0.8 * base.TIME_SCALE)          # "Your name" has the keyboard
+            for i, value in enumerate(("Me", "typed@example.com", "pw", "imap.example.com", "", "smtp.example.com", "", "typed")):
+                if i:
+                    d.tab()
+                d.type(value)
+            d.press("Add Account")
+            time.sleep(1.0 * base.TIME_SCALE)
+            accounts = os.path.join(store, "accounts")
+            if not os.path.exists(accounts) or "typed@example.com" not in open(accounts).read():
+                problems.append(f"the account wasn't saved: {status(d)[:300]}")
+            elif os.stat(accounts).st_mode & 0o077:
+                problems.append("the account file (it holds the password) is readable by others")
+            d.close()
+            d = AppDriver(s, "mail")
+            if "typed@example.com" not in status(d):
+                problems.append(f"the account was gone next time: {status(d)[:300]}")
+            d.close()
+    finally:
+        os.environ.pop("FBX_TEST_CONNECT_PORTS", None)
+
+    check(not problems, "; ".join(problems))
+
+
+def s_assistant_chat(work):
+    """The Assistant talks to a server the user chose (a fake OpenAI-style one on
+    this machine): the desktop asks before the first connection; with Allow the
+    question goes out, the server's tool call (the time) is answered, and the reply
+    is shown; the server is remembered. With Don't Allow nothing reaches it and the
+    app says how to turn the network back on."""
+    import http.server
+    import json
+
+    class FakeServer:
+        """Answers /v1/chat/completions: first with a call to get_current_time, then
+        (once that result comes back) with words the test looks for."""
+
+        def __init__(self):
+            self.requests = []          # (headers, body) of each POST
+            outer = self
+
+            class Handler(http.server.BaseHTTPRequestHandler):
+                def do_POST(self):
+                    body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+                    outer.requests.append((dict((k.lower(), v) for k, v in self.headers.items()), body, self.path))
+                    last = (body.get("messages") or [{}])[-1]
+                    if last.get("role") == "tool":
+                        msg = {"role": "assistant", "content": "FAKE-REPLY: it is " + last.get("content", "")[:40]}
+                        reply = {"choices": [{"finish_reason": "stop", "message": msg}]}
+                    else:
+                        call = {"id": "call_1", "type": "function",
+                                "function": {"name": "get_current_time", "arguments": "{}"}}
+                        reply = {"choices": [{"finish_reason": "tool_calls",
+                                              "message": {"role": "assistant", "content": None, "tool_calls": [call]}}]}
+                    data = json.dumps(reply).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+
+                def log_message(self, *a):
+                    pass
+
+            self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)   # a free port
+            self.port = self.httpd.server_address[1]
+            threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+        def close(self):
+            self.httpd.shutdown()
+            self.httpd.server_close()
+
+    def set_up(s, server):
+        store = os.path.join(s.home, ".freebsdx-assistant")
+        os.makedirs(store, mode=0o700, exist_ok=True)
+        settings = {"server": "custom-openai", "servers": {"custom-openai": {
+            "url": f"http://127.0.0.1:{server.port}/v1", "model": "fake-model", "key": "test-key"}}}
+        with open(os.path.join(store, "settings.json"), "w") as f:
+            json.dump(settings, f)
+        os.chmod(os.path.join(store, "settings.json"), 0o600)
+
+    def ask(app, question):
+        app.type(question)
+        app.enter()
+
+    def answer_card(s, allow, asked_before):
+        wait_for(lambda: s.read_log("compositor").count("Consent: asking") > asked_before, 20, "the network consent prompt")
+        # The card is a 460-wide layer of the shell's input region; this one is taller
+        # than s_consent's by the line naming the server, so its buttons are placed
+        # from its bottom edge.
+        m = wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")), 10, "the consent card")
+        h, x, y = map(int, m[-1])
+        ptr = Pointer()
+        ptr.click(x + (425 if allow else 345), y + h - 61)             # Allow / Don't Allow
+        ptr.close()
+
+    def shown(app, text, what):
+        wait_for(lambda: any(text in t for t in app.texts()), 20, f"{what} ({text!r} in {app.texts()[:20]})")
+
+    # app-permissions: "app net cam mic fs gpu"; the servers agreed to are in the config.
+    net = lambda s: re.search(r"^com\.freebsdx\.assistant (\S)",
+                              open(os.path.join(s.home, ".freebsdx", "app-permissions")).read(), re.M)
+    def config(s):
+        path = os.path.join(s.home, ".config", "freebsd-x", "config")
+        return open(path).read() if os.path.exists(path) else ""   # nothing saved yet
+
+    with Session(work, "assistant-allow", strict=True) as s:
+        server = FakeServer()
+        try:
+            set_up(s, server)
+            s.shell()
+            app = AppDriver(s, "assistant")
+            asked = s.read_log("compositor").count("Consent: asking")
+            ask(app, "what time is it")
+            answer_card(s, True, asked)
+            shown(app, "FAKE-REPLY: it is ", "the server's reply in the conversation")
+            check(len(server.requests) == 2, f"expected 2 requests (question, tool result), got {len(server.requests)}")
+            headers, first, path = server.requests[0]
+            check(path == "/v1/chat/completions", f"posted to {path}")
+            check(headers.get("authorization") == "Bearer test-key", f"key header: {headers.get('authorization')!r}")
+            check(first.get("model") == "fake-model", f"model: {first.get('model')!r}")
+            check(first["messages"][0]["role"] == "system", "no system message first")
+            check(first["messages"][-1] == {"role": "user", "content": "what time is it"},
+                  f"the question went as {first['messages'][-1]!r}")
+            check(any(t["function"]["name"] == "get_current_time" for t in first.get("tools", [])), "tools not offered")
+            _, second, _ = server.requests[1]
+            tool = second["messages"][-1]
+            check(tool.get("role") == "tool" and tool.get("tool_call_id") == "call_1" and
+                  re.search(r"\d\d:\d\d", tool.get("content", "")), f"the tool's answer went as {tool!r}")
+            check(second["messages"][-2].get("tool_calls", [{}])[0].get("id") == "call_1",
+                  "the tool call wasn't kept in the history")
+            check("You: what time is it" in "\n".join(app.texts()), "the question isn't in the conversation")
+            check(net(s) and net(s).group(1) == "1", "Allow wasn't saved")
+            check(f"network.servers.com.freebsdx.assistant=127.0.0.1:{server.port}" in config(s),
+                  "the server agreed to wasn't saved")
+
+            # Agreed to: the next question goes straight out, without asking again.
+            asked = s.read_log("compositor").count("Consent: asking")
+            ask(app, "and now")
+            wait_for(lambda: len(server.requests) == 4, 20, "the second question to reach the server")
+            time.sleep(1.0 * base.TIME_SCALE)
+            check(s.read_log("compositor").count("Consent: asking") == asked, "asked again for a server agreed to")
+            app.close()
+        finally:
+            server.close()
+
+    with Session(work, "assistant-deny", strict=True) as s:
+        server = FakeServer()
+        try:
+            set_up(s, server)
+            s.shell()
+            app = AppDriver(s, "assistant")
+            asked = s.read_log("compositor").count("Consent: asking")
+            ask(app, "what time is it")
+            answer_card(s, False, asked)
+            shown(app, "Settings, Privacy", "how to turn the network back on")
+            check(not server.requests, f"the server was reached {len(server.requests)} time(s) after Don't Allow")
+            check(net(s) and net(s).group(1) == "0", "Don't Allow wasn't saved")
+            check("network.servers.com.freebsdx.assistant" not in config(s), "a refused server was saved")
+            app.close()
+        finally:
+            server.close()
+
+
+def s_assistant_stream(work):
+    """The Assistant's answer shows as it's written: a fake OpenAI-style server streams
+    its call for the time (in pieces), then its answer a few words at a time, and
+    holds back the rest partway; by then the first words must be on screen and the
+    rest not. Then the whole answer, and the call put back together in the history."""
+    import http.server
+    import json
+
+    words = ["STREAMED", " one", " two", " three", " four", " five."]
+    hold_at = 4                                  # "four" waits for the test
+
+    class StreamingServer:
+        def __init__(self):
+            self.requests = []
+            self.gate = threading.Event()        # set: the held-back words may go
+            self.holding = threading.Event()     # set: the first words are sent
+            outer = self
+
+            class Handler(http.server.BaseHTTPRequestHandler):
+                def do_POST(self):
+                    body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+                    outer.requests.append(body)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Cache-Control", "no-cache")
+                    self.end_headers()
+
+                    def send(obj):
+                        self.wfile.write(b"data: " + json.dumps(obj).encode() + b"\n\n")
+                        self.wfile.flush()
+
+                    def delta(d, finish=None):
+                        send({"choices": [{"index": 0, "delta": d, "finish_reason": finish}]})
+
+                    if body["messages"][-1].get("role") != "tool":
+                        # The call for the time, its arguments split across pieces.
+                        delta({"role": "assistant", "content": None, "tool_calls": [{"index": 0, "id": "call_s1",
+                               "type": "function", "function": {"name": "get_current_time", "arguments": ""}}]})
+                        delta({"tool_calls": [{"index": 0, "function": {"arguments": "{"}}]})
+                        delta({"tool_calls": [{"index": 0, "function": {"arguments": "}"}}]}, "tool_calls")
+                    else:
+                        delta({"role": "assistant", "content": ""})
+                        for i, w in enumerate(words):
+                            if i == hold_at:
+                                outer.holding.set()
+                                outer.gate.wait(30)
+                            delta({"content": w})
+                            time.sleep(0.05)
+                        delta({}, "stop")
+                    self.wfile.write(b"data: [DONE]\n\n")
+                    self.wfile.flush()
+
+                def log_message(self, *a):
+                    pass
+
+            self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            self.port = self.httpd.server_address[1]
+            threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+        def close(self):
+            self.gate.set()
+            self.httpd.shutdown()
+            self.httpd.server_close()
+
+    with Session(work, "assistant-stream", strict=True) as s:
+        server = StreamingServer()
+        try:
+            store = os.path.join(s.home, ".freebsdx-assistant")
+            os.makedirs(store, mode=0o700, exist_ok=True)
+            with open(os.path.join(store, "settings.json"), "w") as f:
+                json.dump({"server": "custom-openai", "servers": {"custom-openai": {
+                    "url": f"http://127.0.0.1:{server.port}/v1", "model": "fake-model"}}}, f)
+            s.shell()
+            app = AppDriver(s, "assistant")
+            asked = s.read_log("compositor").count("Consent: asking")
+            app.type("what time is it")
+            app.enter()
+            wait_for(lambda: s.read_log("compositor").count("Consent: asking") > asked, 20, "the network consent prompt")
+            h, x, y = map(int, wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")),
+                                        10, "the consent card")[-1])
+            ptr = Pointer()
+            ptr.click(x + 425, y + h - 61)                         # Allow
+            ptr.close()
+
+            # Partway through: the words so far are shown, the rest isn't yet.
+            wait_for(server.holding.is_set, 20, "the server to be partway through its answer")
+            screen = lambda: "\n".join(app.texts())
+            wait_for(lambda: "Assistant: STREAMED one two three" in screen(), 10,
+                     f"the first words on screen while the answer is still coming ({app.texts()[:12]})")
+            check("four" not in screen(), "words shown before the server sent them")
+            server.gate.set()
+            wait_for(lambda: "Assistant: STREAMED one two three four five." in screen(), 10, "the whole answer")
+            check(screen().count("STREAMED") == 1, "the answer was shown twice (streamed, then again whole)")
+
+            check(len(server.requests) == 2 and all(r.get("stream") is True for r in server.requests),
+                  f"not asked for streamed answers: {[r.get('stream') for r in server.requests]}")
+            call = server.requests[1]["messages"][-2]["tool_calls"][0]
+            check(call["id"] == "call_s1" and call["function"] == {"name": "get_current_time", "arguments": "{}"},
+                  f"the streamed call wasn't put back together: {call}")
+            check(server.requests[1]["messages"][-1].get("tool_call_id") == "call_s1", "the time didn't go back to its call")
+            app.close()
+        finally:
+            server.close()
+
+
+def s_assistant_keep(work):
+    """Stop, and chats kept: while an answer is coming, Stop is where Send was; pressing
+    it stops the answer, and the words already shown stay in the conversation, so the
+    next question carries on from them. The chat is kept (0600), still there after the
+    Assistant is opened again: opened from Chats, it's back on screen and the server is
+    sent all of it. Deleted, it's gone from the list and from the disk."""
+    import http.server
+    import json
+
+    class Server:
+        def __init__(self):
+            self.requests = []
+            self.gate = threading.Event()        # set: the held answer may end
+            self.holding = threading.Event()     # set: its first words are sent
+            outer = self
+
+            class Handler(http.server.BaseHTTPRequestHandler):
+                def do_POST(self):
+                    body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+                    outer.requests.append(body)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.end_headers()
+
+                    def delta(d, finish=None):
+                        self.wfile.write(b"data: " + json.dumps({"choices": [{"index": 0, "delta": d, "finish_reason": finish}]}).encode() + b"\n\n")
+                        self.wfile.flush()
+
+                    try:
+                        delta({"role": "assistant", "content": ""})
+                        if len(outer.requests) == 1:     # the first answer: some words, then it waits
+                            for w in ["PARTIAL", " one", " two"]:
+                                delta({"content": w})
+                            outer.holding.set()
+                            outer.gate.wait(30)
+                            delta({"content": " NEVER"})
+                        else:
+                            delta({"content": f"ANSWER {len(outer.requests)}."})
+                        delta({}, "stop")
+                        self.wfile.write(b"data: [DONE]\n\n")
+                        self.wfile.flush()
+                    except (BrokenPipeError, ConnectionResetError):
+                        pass                                  # (stopped: the Assistant hung up)
+
+                def log_message(self, *a):
+                    pass
+
+            self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            self.port = self.httpd.server_address[1]
+            threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+        def close(self):
+            self.gate.set()
+            self.httpd.shutdown()
+            self.httpd.server_close()
+
+    def asked(req):
+        """What each side said, from a request: [(role, text)], without the instructions."""
+        return [(m["role"], m.get("content") or "") for m in req["messages"] if m["role"] != "system"]
+
+    with Session(work, "assistant-keep", strict=True) as s:
+        server = Server()
+        try:
+            store = os.path.join(s.home, ".freebsdx-assistant")
+            os.makedirs(store, mode=0o700, exist_ok=True)
+            with open(os.path.join(store, "settings.json"), "w") as f:
+                json.dump({"server": "custom-openai", "servers": {"custom-openai": {
+                    "url": f"http://127.0.0.1:{server.port}/v1", "model": "fake-model"}}}, f)
+            kept = os.path.join(store, "chats.json")
+            s.shell()
+            app = MouseDriver(s, "assistant")
+            screen = lambda: "\n".join(app.texts())
+            shown = lambda t: any(x.strip() == t for x in app.texts())
+            consents = s.read_log("compositor").count("Consent: asking")
+            app.type("first question")
+            app.enter()
+            wait_for(lambda: s.read_log("compositor").count("Consent: asking") > consents, 20, "the network consent prompt")
+            h, x, y = map(int, wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")),
+                                        10, "the consent card")[-1])
+            ptr = Pointer()
+            ptr.click(x + 425, y + h - 61)                         # Allow
+            ptr.close()
+
+            # While it's coming: Stop in place of Send. Stopped: Send again, the words kept.
+            wait_for(server.holding.is_set, 20, "the answer to start")
+            wait_for(lambda: "Assistant: PARTIAL one two" in screen(), 10, f"the first words ({app.texts()[:12]})")
+            check(shown("Stop") and not shown("Send"), f"Stop isn't where Send was: {app.texts()[:20]}")
+            app.press("Stop")
+            wait_for(lambda: shown("Stopped."), 10, f"it to stop ({app.texts()[:20]})")
+            wait_for(lambda: shown("Send") and not shown("Stop"), 5, f"Send to come back ({app.texts()[:20]})")
+            server.gate.set()
+            time.sleep(0.5 * base.TIME_SCALE)
+            check("NEVER" not in screen(), "words came after Stop")
+
+            app.type("go on")
+            app.enter()
+            wait_for(lambda: "Assistant: ANSWER 2." in screen(), 15, "the second answer")
+            check(asked(server.requests[1]) == [("user", "first question"), ("assistant", "PARTIAL one two"), ("user", "go on")],
+                  f"the stopped words weren't carried on from: {asked(server.requests[1])}")
+
+            # Kept, privately.
+            wait_for(lambda: os.path.exists(kept) and "ANSWER 2." in open(kept).read(), 5, "the chat to be kept")
+            check(stat.S_IMODE(os.stat(kept).st_mode) == 0o600, "others can read the kept chats")
+            check(json.load(open(kept))["chats"][0]["title"] == "first question", f"its title: {open(kept).read()[:200]}")
+            app.close()
+
+            # Opened again: from Chats, as it was, and the server is sent all of it.
+            app = MouseDriver(s, "assistant")
+            wait_for(lambda: shown("Chats"), 10, "the Assistant")
+            check("PARTIAL" not in screen(), "an old chat was on screen at the start (it starts new)")
+            app.press("Chats")
+            wait_for(lambda: shown("first question"), 10, f"the chat in the list ({app.texts()[:20]})")
+            app.press("first question")
+            wait_for(lambda: "Assistant: ANSWER 2." in screen() and "You: first question" in screen(), 10,
+                     f"the chat back on screen ({app.texts()[:20]})")
+            app.type("third")
+            app.enter()
+            wait_for(lambda: "Assistant: ANSWER 3." in screen(), 15, "the third answer")
+            check(asked(server.requests[2])[:4] == [("user", "first question"), ("assistant", "PARTIAL one two"),
+                                                   ("user", "go on"), ("assistant", "ANSWER 2.")],
+                  f"the chat didn't carry on where it was: {asked(server.requests[2])}")
+            chats = json.load(open(kept))["chats"]
+            check(len(chats) == 1, f"carrying on made another chat: {[c['title'] for c in chats]}")
+
+            # Deleted: gone from the list, the screen and the disk.
+            app.press("Chats")
+            wait_for(lambda: shown("Delete"), 10, "the list")
+            app.press("Delete")
+            wait_for(lambda: any("No chats yet" in t for t in app.texts()), 10, f"the chat to go ({app.texts()[:20]})")
+            check(json.load(open(kept))["chats"] == [], f"still on the disk: {open(kept).read()[:200]}")
+            app.close()
+        finally:
+            server.close()

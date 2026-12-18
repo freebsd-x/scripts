@@ -1,0 +1,329 @@
+"""Keyboard, pointer, touch, input methods and dragging."""
+
+from . import base
+from .base import *  # the plumbing, and the modules it imports
+
+
+def s_scroll_keys(work):
+    """A long page scrolls from the keyboard: End to its bottom, Home to its
+    top, Page Down by a window's height (less a little kept in sight)."""
+    with Session(work, "scroll-keys") as s:
+        st = AppDriver(s, "settings_app", "--open", "keyboard")
+        time.sleep(1 * base.TIME_SCALE)
+        def at(label):
+            ys = [y for _, y, t in st.screen() if t == label]
+            return ys[0] if ys else None
+        def window_h():
+            m = re.findall(r"\[ui-dump\] window (\d+)x(\d+)", s.read_log("settings_app"))
+            return int(m[-1][1]) if m else 0
+        top = at("Keyboard Layout")
+        h = window_h()
+        check(top is not None and 0 <= top < h, f"Settings didn't start at its top: Keyboard Layout at {top}, window {h}")
+        rows = [r for r in st.screen() if r[0] > 280]         # (not the pages at the left)
+        last_label = max(rows, key=lambda r: r[1])[2]   # the page's last text
+        last = max(y for _, y, _ in rows)
+        check(last > h, f"the page isn't longer than the window: its end at {last}, window {h}")
+        st.key(107)                                   # End
+        time.sleep(0.3)
+        last_now, top_now = at(last_label), at("Keyboard Layout")
+        check(last_now is not None and 0 <= last_now < h, f"End didn't reach the bottom: {last_label!r} at {last_now}")
+        check(top_now is not None and top_now < 0, f"End left the top in sight: Keyboard Layout at {top_now}")
+        st.key(102)                                   # Home
+        time.sleep(0.3)
+        check(at("Keyboard Layout") == top, f"Home didn't go back to the top: {at('Keyboard Layout')} vs {top}")
+        st.key(109)                                   # Page Down
+        time.sleep(0.3)
+        moved = top - (at("Keyboard Layout") or top)
+        check(h - 170 <= moved <= h - 40, f"Page Down moved {moved}, a window is {h}")      # (the heading stays)
+        st.key(104)                                   # Page Up
+        time.sleep(0.3)
+        check(at("Keyboard Layout") == top, f"Page Up didn't come back: {at('Keyboard Layout')} vs {top}")
+        st.close()
+
+
+def s_touch(work):
+    """One finger on a touchscreen: a slow drag scrolls the page with the
+    finger, a flick glides on past where the finger stopped, and a tap clicks
+    the button under it (Settings' Sleep)."""
+    TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP = 16, 17, 18
+    with Session(work, "touch") as s:
+        st = AppDriver(s, "settings_app", "--open", "keyboard")
+        time.sleep(1 * base.TIME_SCALE)
+        c = connect()
+        def touch(typ, x, y):
+            c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, typ, x, y, 0, 0)))
+        def swipe(x, y, dy, steps, gap, hold):
+            touch(TOUCH_DOWN, x, y)
+            time.sleep(gap)
+            for i in range(1, steps + 1):
+                touch(TOUCH_MOVE, x, y + dy * i // steps)
+                time.sleep(gap)
+            time.sleep(hold)
+            touch(TOUCH_UP, 0, 0)
+            time.sleep(1.0)                          # (a glide runs down)
+        def at(label):
+            ys = [y for _, y, t in st.screen() if t == label]
+            return ys[0] if ys else None
+        # Where the window is on the screen: the pointer put at the middle of
+        # the screen, where Settings is, against where the app saw it.
+        ptr = Pointer()
+        ptr.to(960, 540)
+        time.sleep(0.5)
+        st.screen()
+        m = re.findall(r"\[ui-dump\] pointer (\d+),(\d+)", s.read_log("settings_app"))
+        check(m, "the app didn't say where the pointer was")
+        ox, oy = 960 - int(m[-1][0]), 540 - int(m[-1][1])
+        top = at("Keyboard Layout")
+        check(top is not None, "Settings' first section isn't on screen")
+        swipe(960, 700, -300, 15, 0.03, 0.4)         # slowly, then held still: no glide
+        moved = top - (at("Keyboard Layout") or top)
+        check(abs(moved - 300) <= 30, f"a 300 px drag scrolled {moved}")
+        st.key(102)                                   # Home
+        time.sleep(0.3)
+        swipe(960, 700, -150, 5, 0.02, 0.0)          # a flick
+        flung = top - (at("Keyboard Layout") or top)
+        check(flung > 150 + 60, f"a flick of 150 px only went {flung}: no glide")
+        # A tap: Settings' Sleep button, the one beside Restart ("When Lid Closes"
+        # has a Sleep too), dragged into view.
+        def sleep_button():
+            scr = st.screen()
+            rows = [y for _, y, t in scr if t == "Restart"]
+            return [(x, y) for x, y, t in scr if t == "Sleep" and y in rows and 150 < y < 700]
+        st.close()
+        st = AppDriver(s, "settings_app", "--open", "power")
+        time.sleep(1 * base.TIME_SCALE)
+        hits = sleep_button()
+        for _ in range(20):
+            if hits:
+                break
+            swipe(960, 700, -300, 8, 0.02, 0.4)
+            hits = sleep_button()
+        check(hits, "Settings' Sleep button can't be scrolled into view")
+        if hits:
+            x, y = hits[0]
+            asked = "[Sleep] suspend (headless: not done)"
+            touch(TOUCH_DOWN, ox + x + 10, oy + y + 8)
+            time.sleep(0.1)
+            touch(TOUCH_UP, 0, 0)
+            wait_for(lambda: asked in s.read_log("compositor"), 10, "the tapped Sleep to be asked for")
+        ptr.close()
+        c.close()
+        st.close()
+
+
+def s_key_repeat(work):
+    """A key held down types again and again (libinput only reports press and
+    release: the compositor repeats it), and stops when let go."""
+    with Session(work, "key-repeat") as s:
+        ed = AppDriver(s, "texteditor")
+        def held_x(rows):
+            runs = [t for _, y, t in rows if y > 40 and t and set(t) == {"x"}]
+            return len(runs[0]) if runs else 0
+        ed.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 45, 1, 0, ord("x"))))
+        time.sleep(1.0)                               # 0.5 s before it repeats, then ~30 a second
+        ed.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 45, 0, 0, ord("x"))))
+        time.sleep(0.5)
+        n = held_x(ed.screen())
+        check(8 <= n <= 30, f"holding x for a second typed {n} of them")
+        time.sleep(0.7)
+        check(held_x(ed.screen()) == n, f"it went on after the key was let go: {n} then {held_x(ed.screen())}")
+        ed.close()
+
+
+def s_drop_file(work):
+    """A click in Files opens the file; dragged onto Text Editor it opens there at once,
+    without the picker, and can be saved."""
+    with Session(work, "drop-file") as s:
+        note = os.path.join(s.home, "note.txt")
+        with open(note, "w") as f:
+            f.write("dropped words\n")
+        files = MouseDriver(s, "files")
+        files.press("note.txt")
+        wait_for(lambda: any(t.startswith("Opening with") or "No app can open" in t for t in files.texts()), 5,
+                 "a click to open the file")
+        files.move_by(-500)
+        ed = MouseDriver(s, "texteditor")
+        ed.move_by(500)
+        x, y = files.where("note.txt")
+        tx, ty = ed.ox + 250, ed.oy + 250
+        steps = 20
+        ed.ptr.drag(x, y, (tx - x) // steps * steps, (ty - y) // steps * steps, steps=steps)
+        wait_for(lambda: "dropped words" in ed.texts(), 5, "the dropped file in the editor")
+        check("FileChooser" not in s.read_log("compositor").split("[DnD] Drop")[-1], "the picker was asked for")
+        ed.ptr.click(ed.ox + 250, ed.oy + 250)
+        ed.type("x")
+        ed.key(31, ctrl=True)                           # Ctrl+S
+        wait_for(lambda: "x" in open(note).read(), 5, "the change saved to the file")
+        files.close()
+        ed.close()
+
+
+def s_hanja(work):
+    """Korean typed in Text Editor turns into Hanja: F9 opens the list, and
+    nothing else (rows 6 and 7 once opened the search and the notifications),
+    a number picks one. Typed without a click: the text has the keyboard from
+    the start, so it has the input method too."""
+    with Session(work, "hanja") as s:
+        s.shell()
+        ed = AppDriver(s, "texteditor")
+        regions = lambda: re.findall(r"\[Shell\] Input region:(.*)", s.read_log("compositor"))
+        ed.key(122)                                    # the Hangul key
+        for code, ch in ((34, "g"), (37, "k"), (31, "s"), (19, "r"), (49, "n"), (19, "r")):
+            ed.key(code, ch)
+        time.sleep(0.5)
+        ed.key(67)                                     # F9
+        wait_for(lambda: regions() and "@" in regions()[-1], 10, "the list of Hanja")
+        time.sleep(1.0)
+        # (The taskbar's band, 1892x56@14,1012, is always there.)
+        check(len([r for r in regions()[-1].split() if not r.endswith("@14,1012")]) == 1, f"more than the list is open: {regions()[-1]}")
+        ed.key(2)                                      # 1
+        wait_for(lambda: any(re.fullmatch("[\u4e00-\u9fff]{2}", t) for t in ed.texts()), 10, "the Hanja in the text")
+        wait_for(lambda: all(r.endswith("@14,1012") for r in regions()[-1].replace("(none)", "").split()), 10, "the list to go away")
+        ed.close()
+
+
+def s_ctrl_space(work):
+    """Ctrl+Space switches the text being typed between English and Korean, as the Hangul
+    key does: a, then 한 (g k s), then b again, in Text Editor."""
+    with Session(work, "ctrl-space") as s:
+        s.shell()
+        ed = AppDriver(s, "texteditor")
+        ed.key(30, "a")
+        ed.key(57, " ", ctrl=True)                      # to Korean
+        for code, ch in ((34, "g"), (37, "k"), (31, "s")):
+            ed.key(code, ch)
+        ed.key(57, " ", ctrl=True)                      # back: 한 is finished first
+        ed.key(48, "b")
+        wait_for(lambda: any("a\ud55cb" in t for t in ed.texts()), 10, "a한b in the text")
+        check(s.read_log("compositor").count("[ime] Toggled") == 2, "Ctrl+Space didn't toggle twice")
+        ed.close()
+
+
+def s_screen_reader(work):
+    """With the screen reader on, Tab moves focus through Settings and each
+    control is spoken by name; Enter activates it (and Settings may save it)."""
+    log = os.path.join(work, "screen-reader.spoken")
+    # The speech log goes in the compositor's environment, so start it here
+    # rather than with Session.__enter__.
+    sess = Session(work, "screen-reader", config="a11y.screen_reader=1\n")
+    sess.start("compositor", [os.path.join(base.OUT, "freebsdx"), "--headless"], FBX_READER_LOG=log)
+    try:
+        wait_for(lambda: os.path.exists(SOCK), 15, "the compositor socket")
+        time.sleep(1.0)
+        sess.start("settings", [os.path.join(base.OUT, "settings_app"), "--open", "appearance"])
+        spoken = lambda: open(log).read().splitlines() if os.path.exists(log) else []
+        wait_for(lambda: "Settings, window" in spoken(), 15, "the window announcement")
+        time.sleep(0.5 * base.TIME_SCALE)   # the announcement can precede the first full layout
+        keys = Keys()
+        for _ in range(12):       # Tab → … → Dark Mode (the search and the pages come first)
+            keys.press(15)
+            time.sleep(0.2 * base.TIME_SCALE)
+            if spoken() and spoken()[-1].startswith("Dark Mode, switch"):
+                break
+        check(spoken()[-1].startswith("Dark Mode, switch"), f"Tab doesn't reach Dark Mode: {spoken()[-8:]}")
+        keys.press(28)            # Enter → toggles it
+        keys.press(15, shift=True)
+        keys.press(15)            # back onto Dark Mode: its new state is spoken
+        keys.close()
+        time.sleep(0.5)
+        said = spoken()
+        check("Dark Mode, switch, on" in said, f"the switch wasn't spoken by name: {said}")
+        check("Dark Mode, switch, off" in said, f"Enter didn't toggle it (or it wasn't re-read): {said}")
+        check(not any(set(l.strip()) <= set("▾▸✕ ") for l in said), f"a symbol was spoken as a name: {said}")
+        theme = os.path.join(sess.home, ".freebsdx-theme")
+        check(os.path.exists(theme) and open(theme).read().startswith("0"),
+              "Settings couldn't save the theme (a sandbox gate refused it)")
+    finally:
+        sess.__exit__(None, None, None)
+
+
+def s_shell_keyboard(work):
+    """Super+Space search works from the keyboard over a focused app: typing
+    goes into the search (not the app), the arrows and Enter open a result, Esc
+    closes it."""
+    def procs(name):
+        return len(session_pids(name, exact=True))
+
+    def pause(t):
+        time.sleep(t * base.TIME_SCALE)
+
+    def ev(c, t, a=0, b=0, ch=0):
+        c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, t, a, b, 0, ch)))
+        pause(0.12)
+
+    def key(c, code, ch=""):
+        ev(c, 2, code, 1, ord(ch) if ch else 0)
+        ev(c, 2, code, 0)
+        pause(0.25)
+
+    with Session(work, "shell-keyboard", strict=True) as s:
+        s.shell()
+        s.start("calculator", [os.path.join(base.OUT, "calculator")])
+        wait_for(lambda: procs("calculator") == 1, 10, "the calculator to start")
+        pause(2)
+        c = connect()
+        ev(c, 6)                                    # Super+Space (SearchToggle)
+        pause(1.0)
+        for code, ch in ((46, "c"), (30, "a"), (38, "l"), (46, "c")):
+            key(c, code, ch)
+        pause(1.5)
+        key(c, 108)                                 # Down, and back up to the best match
+        key(c, 103)
+        key(c, 28)                                  # Enter → open it
+        wait_for(lambda: procs("calculator") == 2, 10, "the search result to open")
+        check("calc" not in s.read_log("calculator"), "the typing went to the app")
+        ev(c, 6)
+        pause(1.0)
+        key(c, 1)                                   # Esc closes search
+        pause(1.0)
+        c.close()
+        regions = re.findall(r"\[Shell\] Input region:.*", s.read_log("compositor"))
+        # (Only the taskbar's band, which is always there.)
+        check(regions and (regions[-1].endswith("(none)") or regions[-1].split(":", 1)[1].split() == ["1892x56@14,1012"]),
+              f"Esc didn't close search ({regions[-1:]})")
+
+        # Super on its own: the launcher, and away again; in place of search if that's open.
+        # (Start is 640x680 at the bottom left; only the taskbar's band is left when it's away.)
+        LAUNCHER = 48
+        START = "640x680@14,338"
+        def region():
+            return re.findall(r"\[Shell\] Input region:.*", s.read_log("compositor"))[-1]
+        def bare():
+            r = region().split(":", 1)[1].split()
+            return r in (["(none)"], ["1892x56@14,1012"])
+        c = connect()
+        for how, close in (("Super", lambda: ev(c, LAUNCHER)), ("Esc", lambda: key(c, 1))):
+            ev(c, LAUNCHER)
+            wait_for(lambda: region().count(START) == 1, 5, "the launcher to open")
+            close()
+            wait_for(bare, 5, f"{how} to close the launcher")
+        ev(c, 6)
+        wait_for(lambda: not bare(), 5, "search to open")
+        ev(c, LAUNCHER)
+        wait_for(lambda: START in region() and "660x560" not in region(), 5, "the launcher in place of search")
+        c.close()
+
+
+def s_dnd_stays(work):
+    """Do Not Disturb in Quick Settings stays on past a minute (the shell's old schedule
+    turned it off when there was none)."""
+    with Session(work, "dnd-stays") as s:
+        d = MouseDriver(s, "xshell")
+
+        def tile():
+            d.screen()
+            block = s.read_log("xshell").rsplit("[ui-dump] begin", 1)[1]
+            for x, y, w, h, label in re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in [^|\n]*\|[^|\n]*\|(Do Not Disturb[^\n]*)", block):
+                return int(x) + int(w) // 2, int(y) + int(h) // 2, label
+            raise Failed("there's no Do Not Disturb tile")
+
+        d.press("🔊")
+        time.sleep(1.5 * base.TIME_SCALE)
+        x, y, before = tile()
+        d.ptr.click(d.ox + x, d.oy + y)
+        time.sleep(1.0 * base.TIME_SCALE)
+        on = tile()[2]
+        check(on != before, f"pressing it changed nothing ({before})")
+        time.sleep(65)
+        check(tile()[2] == on, "it went off by itself within a minute")
+        d.close()

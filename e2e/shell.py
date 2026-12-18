@@ -1,0 +1,1260 @@
+"""The desktop shell: taskbar, Start, Quick Settings, notices, sign-in and Settings."""
+
+from . import base
+from .base import *  # the plumbing, and the modules it imports
+
+
+def s_taskbar_apps(work):
+    """The taskbar: an icon for each app, brought to the front, minimized and back with a
+    click, its windows' pictures over it, a menu, its place by dragging; Alt+Tab goes to the
+    window used last, Esc leaves it; windows dragged to the screen's edges fill a part of it."""
+    BLUE, GREY = (10, 132, 255), (153, 158, 173)   # (the mark is the accent: Blue, #0A84FF)
+    with Session(work, "taskbar-apps") as s:
+        shots = 0
+
+        def pixel(x, y):
+            nonlocal shots
+            shots += 1
+            ppm = os.path.join(s.logs, f"taskbar-{shots:03}.ppm")
+            subprocess.run([os.path.join(base.OUT, "freebsdx-headless-capture"), ppm], capture_output=True, timeout=15 * base.TIME_SCALE)
+            head, dims, _, rgb = open(ppm, "rb").read().split(b"\n", 3)
+            w = int(dims.split()[0])
+            return tuple(rgb[(y * w + x) * 3:(y * w + x) * 3 + 3])
+
+        near = lambda got, want: all(abs(a - b) <= 12 for a, b in zip(got, want))
+        # (Right of the widgets board's button, #40: as wide as what the weather says.)
+        def widgets_button():
+            bar.screen()
+            block = s.read_log("xshell").rsplit("[ui-dump] begin", 1)[1]
+            for x, y, w, h, rest in re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in [^|\n]*\|([^\n]*)", block):
+                if rest.split("|")[-1].startswith("Widgets"):
+                    return int(w) + 10
+            return 0
+        icon = lambda i: 112 + shift + 48 * i
+        mark = lambda i: pixel(icon(i), 1055)
+        front = lambda i: near(pixel(icon(i) - 7, 1055), BLUE)          # (its mark is wider)
+        free = lambda i: not near(mark(i), BLUE) and not near(mark(i), GREY)
+
+        bar = MouseDriver(s, "xshell")
+        ptr = bar.ptr
+        time.sleep(1.0 * base.TIME_SCALE)
+        shift = widgets_button()
+        one = s.start("calculator", [os.path.join(base.OUT, "calculator")])
+        wait_for(lambda: front(0), 15, "the calculator's icon")
+        two = s.start("notes", [os.path.join(base.OUT, "notes")])
+        wait_for(lambda: front(1) and not front(0), 15, "the notes' icon")
+
+        # One window: to the front, minimized, back.
+        ptr.click(icon(0), 1040)
+        wait_for(lambda: front(0), 10, "a click to bring the calculator to the front")
+        ptr.click(icon(0), 1040)
+        wait_for(lambda: front(1) and near(mark(0), GREY), 10, "another click to minimize it")
+        ptr.click(icon(0), 1040)
+        wait_for(lambda: front(0), 10, "the calculator back")
+
+        # Two of the same app are under one icon, with a picture of each.
+        more = s.start("notes-two", [os.path.join(base.OUT, "notes")])
+        wait_for(lambda: front(1), 15, "the second notes")
+        check(free(2), "the second window of an app got an icon of its own")
+        ptr.click(icon(1), 1040)
+        wait_for(lambda: bar.texts().count("✕") >= 2, 10, "the pictures of both, to close them")
+        ptr.click(*bar.where("✕"))
+        wait_for(lambda: (two.poll() is None) != (more.poll() is None), 10, "the one whose ✕ was pressed to close")
+        ptr.to(960, 400)
+        wait_for(lambda: "✕" not in bar.texts(), 10, "the pictures to go with the pointer")
+        check(near(mark(1), BLUE) or near(mark(1), GREY), "the icon went with one of two windows")
+        ptr.to(icon(1), 1040)
+        wait_for(lambda: "✕" in bar.texts(), 10, "the picture of the window pointed at")
+        ptr.to(960, 400)
+        wait_for(lambda: "✕" not in bar.texts(), 10, "the picture to go")
+
+        # Alt+Tab: the one used before; Esc: none.
+        def key(typ, by=0):
+            ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, typ, 0, by, 4 if by else 0, 0)))
+            time.sleep(0.6 * base.TIME_SCALE)
+        ptr.click(icon(1), 1040)
+        wait_for(lambda: front(1) or front(0), 10, "a window in front")
+        if not front(1):
+            ptr.click(icon(1), 1040)
+        wait_for(lambda: front(1), 10, "the notes in front")
+        key(13, 1)
+        check(front(1), "Alt+Tab went to the other before Alt was let go")
+        key(14)
+        wait_for(lambda: front(0), 10, "Alt+Tab to go to the calculator")
+        key(13, 1)
+        key(14)
+        wait_for(lambda: front(1), 10, "Alt+Tab to go back to the notes")
+
+        # The menu: pinned, its icon stays when the app is closed.
+        def menu(i):
+            ptr.to(icon(i), 1040)
+            ptr._inject(INPUT_MOUSE_BUTTON, 273, 1)
+            ptr._inject(INPUT_MOUSE_BUTTON, 273, 0)
+            time.sleep(0.5 * base.TIME_SCALE)
+        menu(0)
+        bar.press("Pin to Taskbar")
+        menu(0)
+        check("Unpin from Taskbar" in bar.texts(), f"not pinned: {bar.texts()[:20]}")
+        bar.press("Close Window")
+        wait_for(lambda: one.poll() is not None, 10, "Close Window to close it")
+        wait_for(lambda: free(0) and near(mark(1), BLUE), 10, "the pinned icon without its mark")
+
+        # Dragged to the other's place.
+        ptr.drag(icon(0), 1040, 48, 0, steps=8)
+        wait_for(lambda: front(0) and free(1), 10, "the icons to change places")
+        ptr.click(icon(1), 1040)
+        wait_for(lambda: front(1), 15, "the pinned app to start")
+        for pid in session_pids("calculator", exact=True):
+            os.kill(int(pid), signal.SIGKILL)
+        wait_for(lambda: free(1), 10, "the mark to go with an app that was killed")
+
+        # To the screen's edges, and out again. (It says itself where it is.)
+        ed = MouseDriver(s, "texteditor")
+        home = ed.ox, ed.oy
+        def dropped(frm, to, at, want, what):
+            ed.ptr.to(*frm)
+            ed.ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 1)
+            for k in range(1, 9):
+                ed.ptr._inject(INPUT_MOUSE_MOVE, (to[0] - frm[0]) // 8, (to[1] - frm[1]) // 8)
+            ed.ptr._inject(INPUT_MOUSE_MOVE, 2000 if to[0] > 1900 else -2000 if to[0] < 10 else 0, -2000 if to[1] < 10 else 0)
+            ed.ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 0)
+            time.sleep(2.5 * base.TIME_SCALE)                      # (it glides there, slower and slower)
+            ed.locate(at)
+            check((ed.ox, ed.oy) == want, f"{what}: its content is at {ed.ox}, {ed.oy}, not {want}")
+        dropped((home[0] + 300, home[1] - 14), (0, 500), (300, 500), (0, 28), "dragged to the left edge")
+        dropped((300, 14), (1919, 500), (1500, 500), (960, 28), "dragged to the right edge")
+        dropped((1300, 14), (1919, 0), (1500, 300), (960, 28), "dragged to the upper right corner")
+        check(not near(pixel(1500, 800), pixel(1500, 300)), "a quarter is as high as a half")
+        dropped((1300, 14), (960, 0), (960, 500), (0, 28), "dragged to the top")
+        ed.ptr.drag(960, 14, 0, 240, steps=8)
+        ed.locate((960, 500))
+        check(ed.ox > 100 and ed.oy > 200, f"not pulled out of the top: {ed.ox}, {ed.oy}")
+
+        # A window that reaches under the taskbar: what's pressed there is the taskbar.
+        ed.ptr.drag(ed.ox + 300, ed.oy - 14, -ed.ox, 0, steps=8)
+        n = len(bar.texts())
+        bar.ptr.click(46, 1040)
+        wait_for(lambda: len(bar.texts()) > n + 10, 5, "the Apps menu, with a window under its button")
+        bar.ptr.click(46, 1040)
+        ed.close()
+        bar.close()
+
+
+def s_desktop(work):
+    """The desktop's icons (#39): what's in ~/Desktop shows on the wallpaper under the
+    windows, a photo as a small picture of it; a right-click on the bare desktop makes a
+    folder, named there and then; F2 renames; an icon dragged elsewhere stays there; a box
+    drawn round two picks them and Delete moves them to the Trash; the arrows and Enter go
+    from icon to icon; "Open with…" lists the apps; an icon dragged onto a Files window
+    moves the file into the folder it shows; its menu reaching over a window is over it and
+    takes the click there; "Show desktop icons" hides and shows them."""
+    with Session(work, "desktop") as s:
+        desk = os.path.join(s.home, "Desktop")
+        os.makedirs(os.path.join(desk, "Projects"))
+        for n in ("notes.txt", "list.txt", "old.txt"):
+            with open(os.path.join(desk, n), "w") as f:
+                f.write(n)
+        write_png(os.path.join(desk, "photo.png"), 64, 48, (230, 60, 40))
+        os.makedirs(os.path.join(s.home, "Documents"))
+
+        class Icons(MouseDriver):
+            def __init__(self, session):
+                self.s, self.name = session, "desktop"
+                self.p = session.start("desktop", [os.path.join(base.OUT, "files"), "--open", "desktop:"], FBX_UI_DUMP="1")
+                wait_for(lambda: "Painting frame" in session.read_log("desktop"), 15, "the desktop's icons to paint")
+                time.sleep(1.0 * base.TIME_SCALE)
+                self.c = connect()
+                self.ptr = Pointer()
+                self.ox = self.oy = 0
+
+        d = Icons(s)
+        check("Shell Surface CREATED (ID: 997)" in s.read_log("compositor"), "the desktop's surface wasn't made")
+        def shows(what, why=None, gone=False):
+            wait_for(lambda: any(what in t for t in d.texts()) != gone, 8, why or f"the desktop to {'not ' if gone else ''}show {what!r}: {d.texts()[:40]}")
+        def press(x, y, button=BTN_LEFT, mods=0):
+            d.ptr.to(x, y)
+            time.sleep(0.2)
+            for down in (1, 0):
+                d.ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, INPUT_MOUSE_BUTTON, button, down, mods, 0)))
+                time.sleep(0.1)
+            time.sleep(0.4 * base.TIME_SCALE)
+        RIGHT = 273
+        for n in ("Projects", "notes.txt", "photo.png"):
+            shows(n)
+        # The photo's small picture, from the Files service (the desktop can't read files):
+        # no picture icon is drawn for it.
+        px, py = d.where("photo.png")
+        wait_for(lambda: not any(t.strip() == "\U0010F877" for t in d.texts()), 8, f"the photo shown as a picture of it: {d.texts()}")
+
+        # A right-click on the bare desktop: New folder, named there and then.
+        press(900, 500, RIGHT)
+        shows("New folder", "the desktop's menu")
+        check(any("Sort by name" in t for t in d.texts()) and any("Display settings" in t for t in d.texts()), f"the desktop's menu: {d.texts()}")
+        d.press("New folder")
+        shows("Rename", "the new folder's name to be asked for")
+        d.type("plans")
+        d.enter()
+        wait_for(lambda: os.path.isdir(os.path.join(desk, "plans")), 8, f"the folder named: {os.listdir(desk)}")
+        shows("plans")
+        check(not os.path.exists(os.path.join(desk, "New folder")), "the new folder kept its first name as well")
+        nx, ny = d.where("plans")
+        check(abs(nx - 900) < 140 and abs(ny - 500) < 160, f"the new folder isn't where the menu was asked for: {nx},{ny}")
+
+        # F2 renames the one picked.
+        press(*d.where("list.txt"))
+        d.key(60)
+        shows("Rename", "F2 to ask for a new name")
+        d.type("todo.txt")
+        d.enter()
+        wait_for(lambda: os.path.exists(os.path.join(desk, "todo.txt")), 8, f"F2's new name: {os.listdir(desk)}")
+
+        # Dragged elsewhere, it stays there, also after a refresh.
+        x0, y0 = d.where("notes.txt")
+        d.ptr.drag(x0, y0, 1200 - x0, 300 - y0)
+        time.sleep(1.0 * base.TIME_SCALE)
+        x1, y1 = d.where("notes.txt")
+        check(abs(x1 - 1200) < 120 and abs(y1 - 300) < 120, f"the dragged icon is at {x1},{y1}, not near 1200,300")
+        d.key(63)                                       # F5
+        time.sleep(1.0 * base.TIME_SCALE)
+        check(d.where("notes.txt") == (x1, y1), "the icon didn't keep its place")
+        kept = open(os.path.join(s.home, ".config/freebsd-x/desktop-places")).read()
+        check("notes.txt" in kept, f"its place isn't kept: {kept!r}")
+
+        # A box drawn round two picks them; Delete moves them to the Trash.
+        ox, oy = d.where("old.txt")
+        tx, ty = d.where("todo.txt")
+        left, top = min(ox, tx) - 40, min(oy, ty) - 40
+        d.ptr.drag(left, top, max(ox, tx) + 40 - left, max(oy, ty) + 40 - top)
+        d.key(111)
+        wait_for(lambda: not os.path.exists(os.path.join(desk, "old.txt")) and not os.path.exists(os.path.join(desk, "todo.txt")), 8,
+                 f"the two in the box to go to the Trash: {os.listdir(desk)}")
+        check(os.path.exists(os.path.join(s.home, ".local/share/Trash/files/old.txt")), "old.txt isn't in the Trash")
+        check(os.path.exists(os.path.join(desk, "photo.png")), "the photo, outside the box, went as well")
+
+        # Open with…: the apps that can open it, or that there are none.
+        press(px, py, RIGHT)
+        shows("Open with…", "the icon's menu")
+        check(any("Properties" in t for t in d.texts()) and any("Move to Trash" in t for t in d.texts()), f"the icon's menu: {d.texts()}")
+        d.press("Open with…")
+        wait_for(lambda: any("Open “photo.png” with" in t or "No app can open" in t for t in d.texts()), 8, f"Open with: {d.texts()}")
+        d.key(1)
+
+        # Onto a Files window showing Documents: moved there.
+        f = MouseDriver(s, "files", "--open", os.path.join(s.home, "Documents"), at=(960, 540))
+        time.sleep(1.0 * base.TIME_SCALE)
+        fw, fh = f.size()
+        x, y = d.where("photo.png")
+        d.ptr.drag(x, y, f.ox + fw // 2 - x, f.oy + fh // 2 - y, steps=20)
+        wait_for(lambda: os.path.exists(os.path.join(s.home, "Documents", "photo.png")), 10,
+                 f"the photo dragged onto Files to move to Documents: {os.listdir(desk)}")
+        # The desktop's menu reaching over a window is over it, and takes the click there.
+        press(f.ox - 20, f.oy + 60, RIGHT)
+        shows("New folder", "the desktop's menu beside the window")
+        mx, my = d.where("New folder")
+        check(f.ox + 8 < mx < f.ox + fw and f.oy < my < f.oy + fh, f"the menu's New folder isn't over the window: {mx},{my} (window {f.ox},{f.oy} {fw}x{fh})")
+        d.press("New folder")
+        shows("Rename", "New folder, clicked where the menu is over the window")
+        d.type("over")
+        d.enter()
+        wait_for(lambda: os.path.isdir(os.path.join(desk, "over")), 8, f"the folder made from the menu over the window: {os.listdir(desk)}")
+        # Left open, it closes when the window is clicked: it isn't left over the window used.
+        press(f.ox - 20, f.oy + 260, RIGHT)                 # (below "over", where the first was)
+        shows("New folder", "the desktop's menu again")
+        f.ptr.click(f.ox + fw - 200, f.oy + fh - 120)
+        shows("New folder", "the desktop's menu to close when the window was clicked", gone=True)
+        f.close()
+        shows("photo.png", "the photo to go from the desktop", gone=True)
+
+        # "Show desktop icons" off, and on.
+        press(1700, 900, RIGHT)
+        d.press(next(t for t in d.texts() if "Show desktop icons" in t).strip())
+        shows("Projects", "the icons to be hidden", gone=True)
+        press(1700, 900, RIGHT)
+        d.press(next(t for t in d.texts() if "Show desktop icons" in t).strip())
+        shows("Projects", "the icons to come back")
+
+        # The arrows and Enter: from the folder to the one below it, which Enter opens (the
+        # shell is asked to open it with Files).
+        press(*d.where("Projects"))
+        calls = s.read_log("desktop").count("com.freebsdx.Shell 0x05")
+        d.key(108)                                      # Down
+        d.enter()
+        wait_for(lambda: s.read_log("desktop").count("com.freebsdx.Shell 0x05") > calls, 6, "Enter to open the icon below the folder")
+
+
+def s_taskbar_clicks(work):
+    """A press on the taskbar is the taskbar's: while an app has the focus, and where a
+    window reaches under it; closing what it opened gives the app its keys back."""
+    with Session(work, "taskbar-clicks") as s:
+        bar = MouseDriver(s, "xshell")
+        plain = len(bar.texts())
+
+        def opens(what):
+            bar.ptr.click(46, 1040)
+            wait_for(lambda: len(bar.texts()) > plain + 10, 8, f"the Apps menu, {what}")
+            bar.ptr.click(46, 1040)
+            wait_for(lambda: len(bar.texts()) <= plain + 4, 8, f"the Apps menu to go, {what}")
+
+        ed = MouseDriver(s, "texteditor")
+        opens("an app in front")
+        ed.type("12")
+        wait_for(lambda: any("12" in t for t in ed.texts()), 8, f"the keys to go to the app again: {ed.texts()[:20]}")
+        ed.ptr.drag(ed.ox + 300, ed.oy - 14, -ed.ox, 200, steps=8)
+        time.sleep(2.0 * base.TIME_SCALE)
+        ed.locate((600, 600))
+        check(abs(ed.ox) <= 2, f"the window is at {ed.ox}, not at the left")
+        opens("a window under its button")
+        check(ed.p.poll() is None, "the app ended")
+        ed.close()
+        bar.close()
+
+
+def s_taskbar(work):
+    """A window has its button on the taskbar, with its title, from the time it opens; a
+    minimized one comes back, usable, when that's pressed."""
+    with Session(work, "taskbar") as s:
+        s.start("xshell", [os.path.join(base.OUT, "xshell")], FBX_UI_DUMP="1")
+        wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+        time.sleep(2.0 * base.TIME_SCALE)
+        shell = s.procs[-1]
+
+        def button():
+            """Where the taskbar says Calculator."""
+            before = s.read_log("xshell").count("[ui-dump] end")
+            os.kill(shell.pid, signal.SIGUSR1)
+            wait_for(lambda: s.read_log("xshell").count("[ui-dump] end") > before, 5, "the shell's screen")
+            block = s.read_log("xshell").rsplit("[ui-dump] begin", 1)[1].split("[ui-dump] end")[0]
+            at = re.findall(r"\[ui-dump\] (\d+),(\d+) Calculator$", block, re.M)
+            at = [(int(x), int(y)) for x, y in at if int(y) > 1000]
+            # (An app's button may show its icon only: then it's told by its label. The
+            # caller clicks 5,6 in, so that's its middle.)
+            at += [(int(x) + int(w) // 2 - 5, int(y) + int(h) // 2 - 6) for x, y, w, h in
+                   re.findall(r"\[ui-dump\] control (\d+),(\d+),(\d+)x(\d+) in Button\|[^|]*\|Calculator(?:,[^|\n]*)?$", block, re.M) if int(y) > 1000]
+            return at and at[0]
+
+        app = MouseDriver(s, "calculator")
+        green = (51, 92, 168)      # its = key (blue since #27; the name stays)
+        x, y = wait_for(button, 10, "the window's button on the taskbar")
+        wait_for(lambda: on_screen(s, green, "open") > 1000, 10, "the window on screen")
+        app.ptr.click(app.ox + 1200 - 115, app.oy - 14)
+        wait_for(lambda: on_screen(s, green, "minimized") < 100, 10, "the window to be minimized")
+        x, y = wait_for(button, 5, "the minimized window's button on the taskbar")
+        app.ptr.click(x + 5, y + 6)
+        wait_for(lambda: on_screen(s, green, "back") > 1000, 10, "the window to come back")
+        app.press("7")
+        wait_for(lambda: app.texts().count("7") > 1, 10, "the window to take a click again")
+        app.ptr.click(app.ox + 1200 - 23, app.oy - 14)
+        wait_for(lambda: not button(), 10, "the closed window's button to go")
+
+        app = MouseDriver(s, "calculator")
+        wait_for(button, 10, "a new window's button")
+        os.kill(app.p.pid, signal.SIGKILL)
+        wait_for(lambda: not button(), 10, "the button of an app that crashed to go")
+
+
+def s_notices(work):
+    """Notifications: a card in the corner that goes by itself, and the list that keeps them,
+    over a restart too; clicking one opens what it's about, and muting is remembered. Other
+    programs neither see them nor touch them."""
+    N = "com.freebsdx.Notification"
+    POST, MUTE, LIST, CLEAR = 1, 3, 8, 9
+
+    def post(app, title, message, ms=0):
+        r = call(N, POST, struct.pack("<II48s156s44s", 0, ms, title.encode(), message.encode(), app.encode()))
+        check(r is not None, "Post wasn't answered")
+        return first_word(r)
+
+    def first_word(reply):
+        return struct.unpack_from("<I", struct.unpack(XBUS_FMT, reply[:struct.calcsize(XBUS_FMT)])[4])[0]
+
+    home = os.path.join(work, "notices", "home")
+    os.makedirs(home, exist_ok=True)
+    today = time.localtime()
+    with open(os.path.join(home, ".freebsdx-calendar"), "w") as f:
+        f.write(f"# FreeBSD-X Calendar\n5|{today.tm_year}|{today.tm_mon}|{today.tm_mday}|23|58|0|0|0|0|Night walk|bring a lamp|Park\n")
+    kept = os.path.join(home, ".freebsdx", "notifications")
+    saved = lambda: open(kept).read() if os.path.exists(kept) else ""
+    long = "This one says rather more than fits on a line, so it goes on over the next ones until the very last word"
+
+    with Session(work, "notices") as s:
+        d = MouseDriver(s, "xshell")
+        def shows(what, secs=8):
+            wait_for(lambda: any(what in t for t in d.texts()), secs, f"{what!r} in {d.texts()[:40]}")
+        def gone(what, secs=10):
+            wait_for(lambda: not any(what in t for t in d.texts()), secs, f"{what!r} to go")
+        def panel():
+            d.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 7, 0, 0, 0, 0)))
+            time.sleep(1.0 * base.TIME_SCALE)
+
+        # Another program listening hears nothing of it, and can't clear or mute.
+        other = connect()
+        other.settimeout(0.3)
+        post("Testing", "A first notice", long, 3000)        # (a program may take its own back; the list is the desktop's)
+        shows("A first notice")
+        wait_for(lambda: "until the very last word" in " ".join(t.strip() for t in d.texts()), 8, f"all of it in {d.texts()[:40]}")   # (over several lines)
+        heard = b""
+        try:
+            while True:
+                heard += other.recv(4096)
+        except (socket.timeout, TimeoutError):
+            pass
+        check(b"A first notice" not in heard, "another program was sent the notice")
+        call(N, CLEAR, struct.pack("<I44s208x", 0, b""))
+        call(N, MUTE, struct.pack("44s212x", b"Testing"))
+        r = call(N, LIST)
+        check(r is not None and first_word(r) == 0, "another program was given the list")
+        other.close()
+        check("title=A first notice" in saved(), f"another program cleared it: {saved()!r}")
+        check("muted=" not in saved(), "another program muted an app")
+
+        gone("A first notice")                              # the card, by itself
+        post("Others", "From elsewhere", "Second")
+        panel()
+        for what in ("A first notice", "From elsewhere", "Testing", "Others"):
+            shows(what)
+        check(stat.S_IMODE(os.stat(kept).st_mode) == 0o600, "others can read the list")
+
+        # One choice on each: its ✕ clears it (no rows of put-off buttons).
+        rows = d.screen()
+        check(not any(t.strip() in ("5 min", "15 min", "1 h", "Later:") for _, _, t in rows), f"put-off buttons are back: {d.texts()[:40]}")
+        y = next(y for x, y, t in rows if t == "From elsewhere")
+        x, y = min(((x, yy) for x, yy, t in rows if t.strip() == "✕" and abs(yy - y) < 24), key=lambda p: abs(p[1] - y))
+        d.ptr.click(d.ox + x + 5, d.oy + y + 6)
+        gone("From elsewhere")
+        check("title=From elsewhere" not in saved(), "clearing it wasn't kept")
+        d.press("Mute")
+        wait_for(lambda: "muted=Testing" in saved(), 5, "the muted app to be kept")
+        check(post("Testing", "Not wanted", "") == 0, "a muted app's notice was taken")
+
+    with Session(work, "notices") as s:
+        d = MouseDriver(s, "xshell")
+        panel()
+        shows("A first notice")                             # after the restart
+        check(post("Testing", "Not wanted", "") == 0, "muting was forgotten")
+        d.press("Clear")
+        gone("A first notice")
+        check("title=A first notice" not in saved(), "it wasn't cleared on the disk")
+        panel()
+
+        # A file that's come down: clicked, it opens.
+        downloads = os.path.join(s.home, "Downloads")
+        os.makedirs(downloads, exist_ok=True)
+        part = os.path.join(downloads, "letter.txt.part")
+        with open(part, "w") as f:
+            f.write("Dear reader\n")
+        time.sleep(7 * base.TIME_SCALE)
+        os.rename(part, os.path.join(downloads, "letter.txt"))
+        shows("Download finished", 12)
+        d.press("Download finished")
+        wait_for(lambda: session_pids("texteditor", exact=True), 10, "the download to open")
+        wait_for(lambda: "Download finished" not in saved(), 5, "the notice to be done with")
+
+
+def s_search(work):
+    """The search window finds apps, settings, notes, people, events and files anywhere in the
+    home folder, works out sums and units, and opens the very thing."""
+    home = os.path.join(work, "search", "home")
+    deep = os.path.join(home, "one", "two", "three", "four", "five", "six", "seven")
+    os.makedirs(deep, exist_ok=True)
+    with open(os.path.join(deep, "zebra-crossing.txt"), "w") as f:
+        f.write("stripes\n")
+    today = time.localtime()
+    for name, text in {".freebsdx-notes": "# FreeBSD-X Notes v1\n3|100|200|1|2|Quokka facts|they smile\n",
+                       ".freebsdx-contacts": "1|Wilhelmina|Example|w@example.org|555 0199|Example|short\n",
+                       ".freebsdx-calendar": f"# FreeBSD-X Calendar\n5|{today.tm_year}|{today.tm_mon}|{today.tm_mday}|18|30|20|0|0|0|Juggling practice|bring balls|Hall\n"}.items():
+        with open(os.path.join(home, name), "w") as f:
+            f.write(text)
+    letters = dict(zip("qwertyuiopasdfghjklzxcvbnm", [*range(16, 26), *range(30, 39), *range(44, 51)]))
+
+    with Session(work, "search") as s:
+        d = MouseDriver(s, "xshell")
+        def shows(what, secs=10):
+            wait_for(lambda: any(what in t for t in d.texts()), secs, f"{what!r} in {d.texts()[:40]}")
+        def search(text):
+            d.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 6, 0, 0, 0, 0)))
+            time.sleep(1.0 * base.TIME_SCALE)
+            for ch in text:
+                d.key(letters.get(ch, d.KEYCODE.get(ch, 57)), ch, shift=ch in "+*^")
+            time.sleep(0.5 * base.TIME_SCALE)
+        def escape():
+            d.key(1)
+            time.sleep(0.5 * base.TIME_SCALE)
+
+        for typed, want in (("-2^2", "-2^2 = -4"), ("5 km in miles", "5 km = 3.10685596"), ("volume", "Volume"), ("555 0199", "Wilhelmina Example"),
+                            ("zebra", "zebra-crossing.txt"), ("juggling", "Juggling practice"), ("smile", "Quokka facts")):
+            search(typed)
+            shows(want)
+            escape()
+
+        # Enter: the best match, in its app.
+        search("quokka")
+        shows("Quokka facts")
+        d.enter()
+        wait_for(lambda: session_pids("notes", exact=True), 10, "Notes to start")
+        notes = re.findall(r"Launching: [^\n\x1b]*", s.read_log("xshell"))
+        check(notes and notes[-1].endswith("--open note:3"), f"not the note: {notes[-1:]}")
+        # The app is there already: no second one.
+        search("quokka")
+        shows("Quokka facts")
+        d.enter()
+        time.sleep(2 * base.TIME_SCALE)
+        check(len(session_pids("notes", exact=True)) == 1, "another Notes was started for a note")
+        search("sound")
+        shows("Sound")
+        d.enter()
+        wait_for(lambda: session_pids("settings_app", exact=True), 10, "Settings to start")
+        opened = re.findall(r"Launching: [^\n\x1b]*", s.read_log("xshell"))
+        check(opened[-1].endswith("--open sound"), f"not the section: {opened[-1:]}")
+
+
+def s_emoji(work):
+    """Super+. : an emoji found by a word or pressed is typed into the app that was being typed
+    in; where nothing takes it, it's on the clipboard and isn't remembered; and the keyboard
+    goes back."""
+    home = os.path.join(work, "emoji", "home")
+    fonts = os.path.join(home, ".local", "share", "fonts")
+    os.makedirs(fonts, exist_ok=True)
+    font = os.environ.get("FBX_EMOJI_FONT", "/usr/local/share/fonts/noto/NotoColorEmoji.ttf")
+    colour = os.path.exists(font)
+    if colour:
+        shutil.copy(font, fonts)
+    letters = dict(zip("qwertyuiopasdfghjklzxcvbnm", [*range(16, 26), *range(30, 39), *range(44, 51)]))
+    kept = os.path.join(home, ".local", "state", "freebsdx", "shell", "recent-emoji")
+
+    with Session(work, "emoji") as s:
+        sh = MouseDriver(s, "xshell")
+        ed = MouseDriver(s, "texteditor", at=(700, 450))
+        w, h = ed.size()
+        ed.ptr.click(ed.ox + w // 2, ed.oy + h // 2)
+        time.sleep(0.5 * base.TIME_SCALE)
+        ed.key(letters["a"], "a")
+        wait_for(lambda: "a" in ed.texts(), 8, f"the editor to be typed in: {ed.texts()}")
+
+        def window():
+            sh.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 49, 0, 0, 0, 0)))
+            time.sleep(1.0 * base.TIME_SCALE)
+        def has(what, secs=8):
+            wait_for(lambda: any(what in t for t in sh.texts()), secs, f"{what!r} in {sh.texts()[-60:]}")
+
+        window()
+        has("Smileys")
+        for ch in "red heart":
+            sh.key(letters.get(ch, 57), ch)
+        has("red heart")
+        sh.enter()
+        wait_for(lambda: any("a\u2764" in t for t in ed.texts()), 8, f"the heart in the editor: {ed.texts()}")
+        # Pressed, in its group; several, with the window still there.
+        x, y, _, _ = next((int(a), int(b), c, d) for a, b, c, d in re.findall(
+            r"control (-?\d+),(-?\d+),(\d+)x\d+ in Button\|[^|]*\|(Food)\n", s.read_log("xshell").rsplit("[ui-dump] begin", 1)[1]))
+        sh.ptr.click(sh.ox + x + 15, sh.oy + y + 15)
+        has("\U0001F347" if colour else "Food")
+        if colour:
+            sh.press("\U0001F347")       # grapes
+            sh.press("\U0001F349")       # watermelon
+            wait_for(lambda: any("\u2764\ufe0f\U0001F347\U0001F349" in t for t in ed.texts()), 8, f"the fruit in the editor: {ed.texts()}")
+        sh.key(1)
+        time.sleep(0.5 * base.TIME_SCALE)
+        check(not any(t.startswith("Search emoji") for t in sh.texts()), "Esc doesn't close it")
+        ed.key(letters["b"], "b")
+        wait_for(lambda: any(t.endswith("b") and "\u2764" in t for t in ed.texts()), 8, f"typing goes back to the editor: {ed.texts()}")
+        was = open(kept, encoding="utf-8").read().split()
+        check(was[-1].startswith("\u2764") and len(was) == (3 if colour else 1), f"used lately: {was}")
+
+        # Nothing takes text in the colour picker (the calculator has a field now, #27):
+        # copied instead, and not remembered.
+        MouseDriver(s, "colorpicker", at=(700, 450))
+        window()
+        has("Used lately")
+        word = "rocket" if colour else "heart"           # (one the symbols font draws: no rocket there)
+        for ch in word:
+            sh.key(letters[ch], ch)
+        has("rocket" if colour else "Found")
+        sh.enter()
+        has("Copied")
+        check(open(kept, encoding="utf-8").read().split() == was, "one that wasn't typed is remembered")
+
+
+def s_widgets(work):
+    """Super+W, or the taskbar's button: the widgets board, each widget showing what its app
+    has; Esc puts it away; from the keyboard a widget's menu removes it, and that's kept;
+    "Add widgets" puts it back."""
+    home = os.path.join(work, "widgets", "home")
+    pictures = os.path.join(home, "Pictures")
+    os.makedirs(pictures, exist_ok=True)
+    write_png(os.path.join(pictures, "sunset.png"), 64, 48, (230, 120, 40))
+
+    with Session(work, "widgets") as s:
+        sh = MouseDriver(s, "xshell")
+
+        def toggle():
+            sh.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 51, 0, 0, 0, 0)))
+            time.sleep(1.0 * base.TIME_SCALE)
+        def has(what, secs=10):
+            wait_for(lambda: any(what in t for t in sh.texts()), secs, f"{what!r} in {sh.texts()[-80:]}")
+        def hasnt(what, secs=6):
+            wait_for(lambda: not any(what in t for t in sh.texts()), secs, f"{what!r} still in {sh.texts()[-80:]}")
+        def count(what):
+            return sum(1 for t in sh.texts() if t.strip() == what)
+        def control(starts):
+            sh.screen()
+            block = s.read_log("xshell").rsplit("[ui-dump] begin", 1)[1]
+            for x, y, w, h, rest in re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in [^|\n]*\|([^\n]*)", block):
+                if rest.split("|")[-1].startswith(starts):
+                    return int(x) + int(w) // 2, int(y) + int(h) // 2
+            raise Failed(f"no control {starts}: " + str(re.findall(r"\|([^|\n]*)\n", block)[:80]))
+        def press(starts):
+            x, y = control(starts)
+            sh.ptr.click(sh.ox + x, sh.oy + y)
+            time.sleep(0.6 * base.TIME_SCALE)
+        def press_text(what):
+            hits = [(x, y) for x, y, t in sh.screen() if t.strip() == what]
+            check(hits, f"no {what!r} on the screen: {sh.texts()[-60:]}")
+            sh.ptr.click(sh.ox + hits[-1][0] + 10, sh.oy + hits[-1][1] + 6)
+            time.sleep(0.6 * base.TIME_SCALE)
+
+        # Super+W: all seven, each with what its app has.
+        toggle()
+        has("Add widgets")
+        for name in ("Weather", "Calendar", "Clock", "System", "Photos", "Notes", "Now playing"):
+            has(name)
+        has("Processor")
+        wait_for(lambda: any(re.fullmatch(r"\d+%", t.strip()) for t in sh.texts()), 10, f"a percentage: {sh.texts()[-80:]}")
+        has("sunset.png")
+        has("Nothing playing")
+        has("New note")
+        sh.key(1)
+        hasnt("Add widgets")
+
+        # The taskbar's button opens it too.
+        press("Widgets")
+        has("Add widgets")
+
+        # From the keyboard: Down picks the first (Weather), Menu its menu: removed, and kept.
+        weathers = count("Weather")
+        sh.key(108)
+        sh.key(127)
+        has("Remove widget")
+        press_text("Remove widget")
+        wait_for(lambda: count("Weather") < weathers, 6, f"Weather still there: {sh.texts()[-80:]}")
+        sh.key(1)
+        hasnt("Add widgets")
+        toggle()
+        has("Add widgets")
+        check(count("Weather") < weathers, "the removed widget is back after opening again")
+
+        # Add widgets: put it back.
+        press("Add widgets")
+        has("Choose the widgets on the board")
+        press("Add Weather")
+        wait_for(lambda: any(t.strip() == "Remove" for t in sh.texts()), 6, f"no Remove: {sh.texts()[-60:]}")
+        press("Done adding widgets")
+        wait_for(lambda: count("Weather") >= weathers, 6, f"Weather isn't back: {sh.texts()[-80:]}")
+        sh.key(1)
+        hasnt("Add widgets")
+
+
+def s_welcome(work):
+    """The welcome (#41). A new person's first sign-in opens it, once: it's marked seen, and
+    the next sign-in doesn't. Run again (as from Settings) its pages set the name (through
+    a test copy of the root service, as for accounts), light or dark, the taskbar's pins
+    (the taskbar follows at once); a page can be skipped; "Get going" closes it. Nothing it
+    asks is denied, and another program can't set what it may."""
+    # A first sign-in: no settings yet.
+    for again in (False, True):
+        with Session(work, "welcome-first", config=False) as s:
+            s.shell()
+            cfg = os.path.join(s.home, ".config", "freebsd-x", "config")
+            launched = lambda: re.search(r"Launching: \S*/welcome\b", s.read_log("xshell"))
+            if not again:
+                wait_for(launched, 15, "the welcome to be opened")
+                wait_for(lambda: os.path.exists(cfg) and "welcome.done=1" in open(cfg).read(), 15, "welcome.done to be set")
+            else:
+                time.sleep(4.0 * base.TIME_SCALE)
+                check(not launched(), "the welcome opened again on the next sign-in")
+
+    accts = os.path.join(work, "welcome-accounts")
+    etc = os.path.join(accts, "etc")
+    os.makedirs(etc, exist_ok=True)
+    os.makedirs(os.path.join(accts, "dev"), exist_ok=True)
+    os.environ["FBX_ACCOUNTS_ETC"] = etc
+    try:
+        with Session(work, "welcome") as s:
+            uid = os.getuid()
+            with open(os.path.join(etc, "master.passwd"), "w") as f:
+                f.write("root:*:0:0::0:0:Charlie &:/root:/bin/sh\n"
+                        f"sam:*:{uid}:{uid}::0:0:Sam Lee:{s.home}:/bin/sh\n")
+            os.chmod(os.path.join(etc, "master.passwd"), 0o600)
+            with open(os.path.join(etc, "group"), "w") as f:
+                f.write(f"sam:*:{uid}:\n")
+            subprocess.run(["/usr/sbin/pwd_mkdb", "-d", etc, "-p", os.path.join(etc, "master.passwd")], check=True)
+            s.start("xsessiond", [os.path.join(base.OUT, "xsessiond")],
+                    XSESSIOND_COMPOSITOR=os.path.realpath(os.path.join(base.OUT, "freebsdx")),
+                    XSESSIOND_ACCOUNTS=accts, XSESSIOND_FAKE_VT=os.path.join(accts, "vt.log"),
+                    XSESSIOND_DEV_PREFIX=accts + "/dev/")
+            wait_for(lambda: os.path.exists(os.path.join(s.runtime, "no-xsessiond")), 10, "the test root service")
+            sh = MouseDriver(s, "xshell")
+            check(not re.search(r"Launching: \S*/welcome\b", s.read_log("xshell")), "the welcome opened for someone who'd seen it")
+
+            # Only the welcome may set what it does.
+            send("com.freebsdx.Configuration", 0x02, b"shell.tiles".ljust(32, b"\0") + b"wifi".ljust(224, b"\0"))
+            time.sleep(0.5 * base.TIME_SCALE)
+            check("shell.tiles=wifi\n" not in open(os.path.join(s.home, ".config", "freebsd-x", "config")).read(),
+                  "another program set the Quick Settings tiles")
+
+            denied = lambda: re.findall(r"[^\n]*DENIED[^\n]*", s.read_log("compositor"))
+            before = len(denied())                         # (that one, refused as it should be)
+            w = MouseDriver(s, "welcome", "--open", "again")
+
+            def shows(what, secs=8):
+                wait_for(lambda: any(t.strip() == what for t in w.texts()), secs, f"{what!r} in {w.texts()[:60]}")
+            def control(starts, who=None):
+                who = who or w
+                who.screen()
+                block = s.read_log(who.name).rsplit("[ui-dump] begin", 1)[1]
+                found = [(int(x) + int(cw) // 2, int(y) + int(ch) // 2, rest.split("|")[-1])
+                         for x, y, cw, ch, rest in re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in [^|\n]*\|([^\n]*)", block)
+                         if rest.split("|")[-1].startswith(starts)]
+                found.sort(key=lambda f: f[2] != starts)      # ("Skip", not "Skip setup")
+                return found[0][:2] if found else None
+            def press(starts):
+                at = control(starts)
+                check(at, f"no {starts!r} control: {w.texts()[:60]}")
+                w.ptr.click(w.ox + at[0], w.oy + at[1])
+                time.sleep(0.8 * base.TIME_SCALE)
+            gecos = lambda: next((l.split(":")[7] for l in open(os.path.join(etc, "master.passwd")) if l.startswith("sam:")), None)
+
+            # 1: Hello — the name it has, changed.
+            shows("Step 1 of 7")
+            shows("Welcome")
+            wait_for(lambda: any("Sam Lee" in t for t in w.texts()), 8, f"the name in {w.texts()[:40]}")
+            for _ in range(10):
+                w.key(14)
+            w.type("Alex Doe")
+            press("Next")
+            shows("Step 2 of 7")
+            wait_for(lambda: gecos() == "Alex Doe", 10, f"the new name (it's {gecos()!r})")
+
+            # 2: Wi-Fi, skipped. 3: light, then on.
+            press("Skip")
+            shows("Make it yours")
+            press("Light")
+            wait_for(lambda: (r := call("com.freebsdx.Theme", 1)) is not None and struct.unpack_from("<I", r, 44)[0] == 0,
+                     8, "the light theme")
+            wait_for(lambda: any(t.strip() == "✓ Light" for t in w.texts()), 8, f"Light chosen: {w.texts()[:40]}")
+            press("Next")
+            shows("Your picture")
+            press("Skip")
+            shows("Your privacy")
+            press("Next")
+
+            # 6: Notes pinned; the taskbar follows.
+            shows("Your taskbar")
+            check(control("Notes", sh) is None, "Notes is on the taskbar to start with")
+            press("Pin Notes")
+            press("Next")
+            shows("You're all set")
+            cfg = lambda: open(os.path.join(s.home, ".config", "freebsd-x", "config")).read()
+            wait_for(lambda: "shell.pinned=com.freebsdx.notes\n" in cfg(), 8, "the pins kept")
+            wait_for(lambda: control("Notes", sh), 8, "Notes on the taskbar")
+            shows("Super+W")
+
+            # Get going: closed.
+            press("Get going")
+            wait_for(lambda: w.p.poll() is not None, 8, "the welcome to close")
+            check(len(denied()) == before, f"something the welcome asked was denied: {denied()[before:][:5]}")
+    finally:
+        del os.environ["FBX_ACCOUNTS_ETC"]
+
+
+def s_settings(work):
+    """Settings: a page at a time, found by searching and gone back from; what was moved in
+    from the shell's panels works and is remembered; and no other app can do the same."""
+    with Session(work, "settings") as s:
+        s.shell()
+        st = MouseDriver(s, "settings_app")
+        check("on no page" not in s.read_log("settings_app"), "the list names what isn't there")
+
+        def shows(st, what, why=""):
+            is_it = what if callable(what) else (lambda t: t == what)
+            wait_for(lambda: any(is_it(t) for t in st.texts()), 8, f"{why or what!r} in {st.texts()[:60]}")
+
+        def config(key):
+            for p in subprocess.run(["grep", "-rhs", "^" + key + "=", s.home], capture_output=True, text=True).stdout.splitlines():
+                return p.split("=", 1)[1]
+            return None
+
+        def page(name):
+            """Presses it at the left."""
+            hits = [(x, y) for x, y, t in st.screen() if t == name and x < 270]
+            check(hits, f"{name} isn't at the left: {st.texts()[:40]}")
+            st.ptr.click(st.ox + hits[0][0] + 20, st.oy + hits[0][1] + 8)
+            time.sleep(0.6 * base.TIME_SCALE)
+
+        def control(label, kind="Switch"):
+            """Where the control of that name is: (x, y, what it says)."""
+            st.screen()
+            block = s.read_log("settings_app").rsplit("[ui-dump] begin", 1)[1]
+            for x, y, w, h, what, name in re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in ([^|\n]*)\|([^\n]*)", block):
+                if what == kind and name.split("|")[-1] == label:
+                    return int(x) + int(w) // 2, int(y) + int(h) // 2, name.split("|")[0]
+            raise Failed(f"no {kind} {label}: " + str(re.findall(r"control [^\n]*", block)[:40]))
+
+        def press_control(label, kind="Switch"):
+            x, y, _ = control(label, kind)
+            st.ptr.click(st.ox + x, st.oy + y)
+            time.sleep(0.4 * base.TIME_SCALE)
+
+        # One page at a time, and back.
+        page("Sound")
+        shows(st, "Output Volume")
+        check("Dark Mode" not in st.texts(), "two pages at once")
+        page("Mouse & Touchpad")
+        shows(st, "Pointer Speed")
+        check("Tap to Click" not in st.texts(), "a touchpad is told of, and there's none")
+        st.press("←")
+        shows(st, "Output Volume")
+
+        # Found by a word that isn't its name.
+        def search(what):
+            st.key(33, ctrl=True)
+            time.sleep(0.3 * base.TIME_SCALE)
+            for _ in range(20):
+                st.key(14)
+            st.type(what)
+        search("hangul")
+        shows(st, "Input Language")
+        st.press("Input Language")
+        shows(st, "What the letters you type become")
+        search("zzzz")
+        shows(st, "Nothing is called that.")
+        st.key(1)                                                 # Esc
+        shows(st, "Keyboard Layout")
+
+        # Pointer, scrolling, languages, key repeat.
+        page("Mouse & Touchpad")
+        st.press("+")
+        wait_for(lambda: config("pointer.speed") == "6", 5, f"the pointer's speed kept: {config('pointer.speed')}")
+        press_control("Move the page with your fingers")
+        scrolling = control("Move the page with your fingers")[2]
+        page("Keyboard & Languages")
+        st.press("Korean")
+        wait_for(lambda: config("ime.default") == "3", 5, f"the language kept: {config('ime.default')}")
+        st.press("As on the keys")
+        st.press("Fast")
+        wait_for(lambda: config("keyboard.repeat_interval") == "20", 5, "the repeat kept")
+        st.press("Long")
+        wait_for(lambda: config("keyboard.repeat_delay") == "800", 5, "the wait kept")
+        st.press(lambda t: t.startswith("English (US)"))                                  # the list of layouts
+        shows(st, "German")
+        st.press("German")
+        wait_for(lambda: config("keymap.layout") == "de", 5, "the layout kept")
+        st.reveal("Lock screen")
+        press_control("Lock screen")
+        wait_for(lambda: config("shortcuts.disabled") not in (None, "0"), 5, "a shortcut switched off")
+
+        # The clock: 24 hours, and another city; the taskbar follows.
+        page("Date & Time")
+        st.press("24 hours (15:05)")
+        wait_for(lambda: config("clock.hour12") == "0", 5, "the clock's hours kept")
+        st.press("Find a city")
+        st.type("tokyo")
+        shows(st, "Tokyo")
+        st.press("Tokyo")
+        wait_for(lambda: config("timezone") == "Asia/Tokyo", 5, "the zone kept")
+        shows(st, lambda t: "Tokyo" in t and "JST" in t, "the zone told")
+
+        # Quiet, and who may notify.
+        page("Notifications")
+        press_control("Do Not Disturb")
+        quiet = control("Do Not Disturb")[2]
+
+        # Startup, default apps.
+        page("Apps")
+        shows(st, "Web Browser")
+        st.reveal("Calculator")
+        press_control("Calculator")
+
+        def starts():
+            return [f for d, _, fs in os.walk(s.home) if d.endswith("autostart") for f in fs if "alculator" in f]
+        wait_for(starts, 5, "Calculator to start with the desktop")
+        press_control("Calculator")
+        wait_for(lambda: not starts(), 5, "and not to")
+
+        # What apps may do.
+        page("App Permissions")
+        press_control("Camera")
+        wait_for(lambda: config("privacy.camera_blocked") == "1", 5, "the camera blocked")
+        page("Storage")
+        shows(st, lambda t: " free of " in t, "how full it is")
+
+        # No other app may (this is one).
+        before = s.read_log("compositor").count("DENIED")
+        c = connect()
+        for service, op in (("Pointer", 2), ("Keymap", 1), ("LoginItems", 2), ("DefaultApps", 5), ("AppSandbox", 2), ("Privacy", 2),
+                            ("Timezone", 2), ("Timezone", 4), ("DoNotDisturb", 2), ("InputMethod", 2), ("KeyboardShortcuts", 2), ("MIME", 2)):
+            c.send(xbus_msg("com.freebsdx." + service, op, b"\x01" * 16))
+        wait_for(lambda: s.read_log("compositor").count("DENIED") >= before + 12, 5, "twelve refusals")
+        c.close()
+        check(config("pointer.speed") == "6" and config("timezone") == "Asia/Tokyo", "another program changed a setting")
+
+        st.close()
+
+        # As it was left, the next time; opened at a place.
+        st = MouseDriver(s, "settings_app", "--open", "timezone")
+        shows(st, lambda t: "Tokyo" in t and "JST" in t, "the zone, the next time")
+        page("Mouse & Touchpad")
+        check(control("Move the page with your fingers")[2] == scrolling == "on", f"the scrolling wasn't kept: {scrolling}")
+        page("Notifications")
+        check(control("Do Not Disturb")[2] == quiet == "on", f"quiet wasn't kept: {quiet}")
+        st.close()
+
+
+def s_start_quick(work):
+    """The Start menu, the short Quick Settings and the notifications with the month: each
+    opens from the taskbar, one at a time, and goes when the desktop is clicked next to it.
+    Typing in Start goes on in the search; the tiles can be chosen; what was set in the old
+    panels is carried over to Settings once; the Advanced page is there."""
+    home = os.path.join(work, "start-quick", "home")
+    state = os.path.join(home, ".local", "state", "freebsdx", "shell")
+    os.makedirs(state, exist_ok=True)
+    with open(os.path.join(state, "session"), "w") as f:
+        f.write("1\n")
+    with open(os.path.join(state, "dnd-exceptions"), "w") as f:
+        f.write("Mail\nClock\n")
+    today = time.localtime()
+    with open(os.path.join(home, ".freebsdx-calendar"), "w") as f:
+        f.write(f"# FreeBSD-X Calendar\n5|{today.tm_year}|{today.tm_mon}|{today.tm_mday}|23|58|0|0|0|0|Night walk|bring a lamp|Park\n")
+    months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+
+    with Session(work, "start-quick") as s:
+        d = MouseDriver(s, "xshell")
+
+        def config(key):
+            for p in subprocess.run(["grep", "-rhs", "^" + key + "=", s.home], capture_output=True, text=True).stdout.splitlines():
+                return p.split("=", 1)[1]
+            return None
+
+        def controls():
+            d.screen()
+            block = s.read_log("xshell").rsplit("[ui-dump] begin", 1)[1]
+            return [(int(x) + int(w) // 2, int(y) + int(h) // 2, label.split("|")[-1])
+                    for x, y, w, h, label in re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in [^|\n]*\|([^\n]*)", block)]
+
+        def labels():
+            return [l for _, _, l in controls()]
+
+        def press(label):
+            hits = [(x, y) for x, y, l in controls() if l == label or l.startswith(label + ",")]
+            check(hits, f"no control {label}: {labels()[:60]}")
+            d.ptr.click(d.ox + hits[0][0], d.oy + hits[0][1])
+            time.sleep(0.8 * base.TIME_SCALE)
+
+        def shows(what, secs=8):
+            is_it = what if callable(what) else (lambda t: t.strip() == what)
+            wait_for(lambda: any(is_it(t) for t in d.texts()), secs, f"{what!r} in {d.texts()[:50]}")
+
+        # Carried over from the old panels' files, once.
+        wait_for(lambda: config("shell.restore") == "1", 8, f"the old session switch carried over: {config('shell.restore')}")
+        wait_for(lambda: config("shell.interrupt") == "Mail,Clock", 8, f"who may interrupt carried over: {config('shell.interrupt')}")
+
+        # Quick Settings: the twelve tiles, the sliders, the battery.
+        d.press("🔊")
+        first = ["Wi-Fi", "Bluetooth", "Airplane Mode", "Do Not Disturb", "Night Light", "Dark Mode", "Battery Saver", "Microphone",
+                 "Keep Awake", "VPN", "Screen Capture", "Game Mode"]
+        shown = labels()
+        for name in first:
+            if name == "Wi-Fi":
+                continue                                   # (only when the computer has Wi-Fi)
+            check(any(l.startswith(name) for l in shown), f"no {name} tile: {shown[:60]}")
+        check("Brightness" in shown and "Volume" in shown, f"no sliders: {shown[:60]}")
+        press("Do Not Disturb")
+        wait_for(lambda: "Do Not Disturb, on" in labels(), 5, "Do Not Disturb to be on")
+        press("Do Not Disturb")
+        wait_for(lambda: "Do Not Disturb, off" in labels(), 5, "and off again")
+
+        # Choosing the tiles: one less, kept.
+        press("Choose the tiles")
+        wait_for(lambda: "Game Mode, shown here" in labels(), 5, "the tiles to choose from")
+        check(any(l.startswith("Text Size") for l in labels()), "the tiles one can add aren't offered")
+        press("Game Mode")
+        press("Done")
+        wait_for(lambda: not any(l.startswith("Game Mode") for l in labels()), 5, "Game Mode to go")
+        wait_for(lambda: "bluetooth" in (config("shell.tiles") or "") and "game" not in config("shell.tiles"), 5, f"the tiles kept: {config('shell.tiles')}")
+
+        # The sound's way out, behind its arrow; back.
+        press("What the sound comes out of")
+        shows("Sound comes out of")
+        press("Back")
+        wait_for(lambda: "Brightness" in labels(), 5, "the tiles again")
+
+        # Start: one at a time, and gone when the desktop is clicked.
+        all_apps = lambda: any(t.startswith("All apps") for t in d.texts())   # ("All apps  ▶")
+        press("Start")
+        wait_for(all_apps, 8, f"All apps in {d.texts()[:40]}")
+        check("Brightness" not in labels(), "Quick Settings stayed open under Start")
+        shows("Calculator")
+        d.ptr.click(960, 300)
+        time.sleep(0.8 * base.TIME_SCALE)
+        check(not all_apps(), "Start stayed after a click next to it")
+
+        # Typing in Start goes on in the search.
+        press("Start")
+        wait_for(all_apps, 8, f"All apps in {d.texts()[:40]}")
+        d.type("calcul")
+        wait_for(lambda: not all_apps(), 5, "Start to give way to the search")
+        shows("Calculator")
+        d.key(1)                                           # Esc
+        wait_for(lambda: "Calculator" not in d.texts(), 5, "the search to close")
+
+        # The notifications, with the month and today's events.
+        d.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 7, 0, 0, 0, 0)))
+        time.sleep(1.0 * base.TIME_SCALE)
+        shows(f"{months[today.tm_mon - 1]} {today.tm_year}")
+        shows("Today")
+        shows("Night walk")
+        press("The month after")
+        shows(f"{months[today.tm_mon % 12]} {today.tm_year + (today.tm_mon == 12)}")
+        d.key(1)
+        d.close()
+
+        st = MouseDriver(s, "settings_app", "--open", "advanced")
+        wait_for(lambda: "Looking for Problems" in st.texts() or "Firewall" in st.texts(), 8, f"the Advanced page in {st.texts()[:40]}")
+        st.close()
+    check("DENIED" not in s.read_log("xshell"), "the shell was denied a call")
+
+
+def s_accounts(work):
+    """Settings > Accounts (#37) on made-up accounts, through a test copy of the root
+    service (never the computer's own, nor its people): your name, a wrong and then a right
+    password change, a picture of ours, a person added and removed with their files; and no
+    other app may ask. The real /etc is never read for a change, nor written."""
+    accts = os.path.join(work, "accounts")
+    etc = os.path.join(accts, "etc")
+    os.makedirs(etc, exist_ok=True)
+    os.makedirs(os.path.join(accts, "dev"), exist_ok=True)
+    os.environ["FBX_ACCOUNTS_ETC"] = etc
+    os.environ["FBX_FACES_DIR"] = os.path.join(accts, "faces")
+    try:
+        with Session(work, "accounts") as s:
+            uid = os.getuid()
+            with open(os.path.join(etc, "master.passwd"), "w") as f:
+                f.write("root:*:0:0::0:0:Charlie &:/root:/bin/sh\n"
+                        f"sam:*:{uid}:{uid}::0:0:Sam Lee:{s.home}:/bin/sh\n")
+            os.chmod(os.path.join(etc, "master.passwd"), 0o600)
+            with open(os.path.join(etc, "group"), "w") as f:
+                f.write(f"wheel:*:0:root,sam\nsam:*:{uid}:\n")
+            subprocess.run(["/usr/sbin/pwd_mkdb", "-d", etc, "-p", os.path.join(etc, "master.passwd")], check=True)
+            subprocess.run(["/usr/sbin/pw", "-V", etc, "usermod", "sam", "-h", "0"], input=b"old-secret\n", check=True)
+            hash_of = lambda who: next((l.split(":")[1] for l in open(os.path.join(etc, "master.passwd")) if l.startswith(who + ":")), None)
+            first = hash_of("sam")
+            vt = os.path.join(accts, "vt.log")
+            s.start("xsessiond", [os.path.join(base.OUT, "xsessiond")],
+                    XSESSIOND_COMPOSITOR=os.path.realpath(os.path.join(base.OUT, "freebsdx")),
+                    XSESSIOND_ACCOUNTS=accts, XSESSIOND_FAKE_VT=vt, XSESSIOND_DEV_PREFIX=accts + "/dev/")
+            wait_for(lambda: os.path.exists(os.path.join(s.runtime, "no-xsessiond")), 10, "the test root service")
+
+            # Only Settings may ask.
+            check(call("com.freebsdx.Accounts", 1) is None or "DENIED" in s.read_log("compositor"),
+                  "another program was answered")
+
+            st = MouseDriver(s, "settings_app")
+
+            def shows(what, secs=8):
+                is_it = what if callable(what) else (lambda t: t.strip() == what)
+                wait_for(lambda: any(is_it(t) for t in st.texts()), secs, f"{what!r} in {st.texts()[:60]}")
+
+            def control(label):
+                st.screen()
+                block = s.read_log("settings_app").rsplit("[ui-dump] begin", 1)[1]
+                for x, y, w, h, rest in re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in [^|\n]*\|([^\n]*)", block):
+                    if rest.split("|")[-1] in (label, label + ", secure"):   # (a password field says so)
+                        return int(x) + int(w) // 2, int(y) + int(h) // 2
+                raise Failed(f"no control {label}: " + str(re.findall(r"\|([^|\n]*)\n", block)[:60]))
+
+            def press(label):
+                x, y = control(label)
+                st.ptr.click(st.ox + x, st.oy + y)
+                time.sleep(0.5 * base.TIME_SCALE)
+
+            def fill(label, what):
+                press(label)
+                st.type(what)
+                time.sleep(0.3 * base.TIME_SCALE)
+
+            hits = [(x, y) for x, y, t in st.screen() if t == "Accounts" and x < 270]
+            check(hits, f"Accounts isn't at the left: {st.texts()[:40]}")
+            st.ptr.click(st.ox + hits[0][0] + 20, st.oy + hits[0][1] + 8)
+            shows("Sam Lee")
+            shows(lambda t: t.startswith("Administrator") and "sam" in t)
+
+            # Your password: a wrong current one changes nothing; the right one does.
+            fill("Current password", "wrong")
+            fill("New password", "new-secret")
+            fill("New password again", "new-secret")
+            press("Change Password")
+            shows("Your current password isn't right.", 12)
+            check(hash_of("sam") == first, "a wrong current password changed it")
+            fill("Current password", "old-secret")
+            press("Change Password")
+            shows("Your password has been changed.", 12)
+            check(hash_of("sam") != first, "the password wasn't changed")
+
+            # Your name. (After the password: not root, pw reads the hashes from passwd,
+            # where they're "*", and writes them back; as root it reads master.passwd.)
+            fill("Your full name", " Q")
+            press("Save your name")
+            shows("Saved.")
+            check(":Sam Lee Q:" in open(os.path.join(etc, "master.passwd")).read(), "the name wasn't kept")
+
+            # A picture of ours: kept for the sign-in screen.
+            press("Use the cat picture")
+            face = os.path.join(accts, "faces", "sam")
+            wait_for(lambda: os.path.exists(face), 10, "the picture kept")
+            ours = os.path.join(ROOT, "core", "xserver", "data", "faces", "cat.png")
+            check(open(face, "rb").read() == open(ours, "rb").read(), "it isn't the picture chosen")
+            check(oct(os.stat(face).st_mode & 0o777) == "0o644", "the sign-in screen can't read it")
+
+            # Another person: what's wrong is said first; then added, then removed with their files.
+            st.reveal("Add Person")                  # (its last button: all of the form in view)
+            fill("User name, like sam", "alex")
+            fill("Full name", "Alex Kim")
+            fill("Password", "alex-secret")
+            fill("Password again", "alex-other")
+            press("Add Person")
+            shows("The two passwords aren't the same.")
+            check("alex:" not in open(os.path.join(etc, "master.passwd")).read(), "added with passwords that differ")
+            press("Password again")
+            for _ in range(10):
+                st.key(14)                                         # Backspace
+            st.type("alex-secret")
+            press("Add Person")
+            shows("Added Alex Kim. They can sign in now.", 12)
+            check("alex:" in open(os.path.join(etc, "master.passwd")).read(), "alex isn't there")
+            home = os.path.join(accts, "home", "alex")
+            check(os.path.isdir(home), "alex has no home folder")
+            shows(lambda t: t.startswith("Alex Kim"))
+            press("Remove Alex Kim")
+            shows("Remove Alex Kim?")
+            st.press("Delete Their Files")
+            shows("Removed Alex Kim.", 12)
+            check("alex:" not in open(os.path.join(etc, "master.passwd")).read(), "alex is still there")
+            check(not os.path.exists(home), "their files are still there")
+            check("Remove Sam Lee Q" not in str(re.findall(r"\|([^|\n]*)\n", s.read_log("settings_app"))[-80:]),
+                  "one can remove oneself")
+            st.close()
+    finally:
+        del os.environ["FBX_ACCOUNTS_ETC"]
+        del os.environ["FBX_FACES_DIR"]
+
+
+def s_sign_in(work):
+    """The sign-in screen lists the people (not system accounts), shows the chosen one's
+    picture and name, tells of Caps Lock, shows the password when asked, says how long to
+    wait after a wrong one, and changes the layout and high contrast. The lock screen shows
+    the time and how many notices there are (never what they say), a key lifts it, Esc
+    lowers it, and a wrong password doesn't unlock it. Made-up people; no real password."""
+    people = os.path.join(work, "passwd")
+    with open(people, "w") as f:
+        f.write("root:*:0:0:Charlie &:/root:/bin/csh\n"
+                "sam:*:1001:1001:Sam Lee,,,:/home/sam:/bin/sh\n"
+                "alex:*:1002:1002::/home/alex:/usr/local/bin/zsh\n"
+                "mailer:*:1003:1003:Mail daemon:/var/mail:/usr/sbin/nologin\n"
+                "nobody:*:65534:65534:Unprivileged user:/nonexistent:/usr/sbin/nologin\n")
+    os.environ["FBX_TEST_PASSWD"] = people
+    try:
+        with Session(work, "sign-in") as s:
+            d = MouseDriver(s, "xlogin")
+
+            def controls():
+                d.screen()
+                block = s.read_log("xlogin").rsplit("[ui-dump] begin", 1)[1]
+                return [(int(x) + int(w) // 2, int(y) + int(h) // 2, rest.split("|")[-1], rest.split("|")[0])
+                        for x, y, w, h, rest in re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in [^|\n]*\|([^\n]*)", block)]
+
+            def press(label):
+                hits = [(x, y) for x, y, l, _ in controls() if l == label or l.startswith(label + ",")]
+                check(hits, f"no control {label}: {[l for *_, l, _ in controls()][:40]}")
+                d.ptr.click(d.ox + hits[0][0], d.oy + hits[0][1])
+                time.sleep(0.6 * base.TIME_SCALE)
+
+            def shows(what, secs=6):
+                is_it = what if callable(what) else (lambda t: t.strip() == what)
+                wait_for(lambda: any(is_it(t) for t in d.texts()), secs, f"{what!r} in {d.texts()[:40]}")
+
+            shows("Sam Lee")
+            labels = [l for *_, l, _ in controls()]
+            check(any(l.startswith("alex") for l in labels), f"alex isn't offered: {labels}")
+            for nobody in ("Charlie", "Mail daemon", "Unprivileged user"):
+                check(not any(nobody in t for t in d.texts() + labels), f"{nobody} is offered")
+            press("alex")
+            wait_for(lambda: sum(t.strip() == "alex" for t in d.texts()) >= 2, 5, "alex to be chosen")
+
+            # Caps Lock: a capital without Shift says so; a small letter takes it back.
+            d.type("W")
+            shows(lambda t: "Caps Lock is on" in t)
+            d.type("rong")
+            wait_for(lambda: not any("Caps Lock is on" in t for t in d.texts()), 5, "the Caps Lock line to go")
+            press("Show the password")
+            shows("Wrong")
+            check(any(l == "Hide the password" for *_, l, _ in controls()), "the button doesn't say it hides")
+            d.enter()
+            shows(lambda t: "That password isn't right" in t)
+            check("Wrong" not in d.texts(), "the wrong password stayed in the field")
+
+            # The layout, high contrast; the power menu (nothing pressed in it).
+            press("Keyboard layout")
+            press("German")
+            shows("DE")
+            wait_for(lambda: "keymap.layout=de" in open(os.path.join(s.home, ".config", "freebsd-x", "config")).read(), 5, "the layout kept")
+            press("Accessibility")
+            before = next(v for *_, l, v in controls() if l == "High contrast")
+            press("High contrast")
+            check(next(v for *_, l, v in controls() if l == "High contrast") != before, "high contrast didn't change")
+            press("Power")
+            for what in ("Sleep", "Restart", "Shut Down"):
+                shows(what)
+            d.key(1)
+            wait_for(lambda: "Restart" not in d.texts(), 5, "Esc to close it")
+            check("DENIED" not in s.read_log("compositor"), "the sign-in screen was refused something")
+            d.close()
+    finally:
+        del os.environ["FBX_TEST_PASSWD"]
+
+    # The lock screen.
+    os.environ["FBX_UI_DUMP"] = "1"                        # (the desktop starts the lock screen)
+    try:
+        with Session(work, "sign-in-lock", strict=True, config="screenlock.enabled=1\nscreenlock.timeout=8\n") as s:
+            log = lambda: s.read_log("compositor")
+            r = call("com.freebsdx.Notification", 1, struct.pack("<II48s156s44s", 0, 0, b"Secret plans", b"Only for you", b"Testing"))
+            wait_for(lambda: "Lock screen registered" in log(), 25, "the lock screen")
+            time.sleep(1.5 * base.TIME_SCALE)
+
+            def locked():
+                n = log().count("[ui-dump] end")
+                kill_session(re.escape(os.path.basename(base.OUT)) + "/lockscreen|^lockscreen", signal.SIGUSR1)
+                wait_for(lambda: log().count("[ui-dump] end") > n, 5, "what the lock screen shows")
+                block = log().rsplit("[ui-dump] begin", 1)[1].split("[ui-dump] end")[0]
+                return [m.group(3) for m in re.finditer(r"\[ui-dump\] (-?\d+),(-?\d+) (.*)", block)]
+
+            def key(code, ch=""):
+                c = connect()
+                for state in (1, 0):
+                    c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, code, state, 0, ord(ch) if ch else 0)))
+                    time.sleep(0.1 * base.TIME_SCALE)
+                c.close()
+                time.sleep(0.6 * base.TIME_SCALE)
+
+            t = locked()
+            check(any(re.fullmatch(r"\d{1,2}:\d\d", x.strip()) for x in t), f"no time on the lock screen: {t[:20]}")
+            check("Locked" not in t, f"the password shows before a key: {t[:20]}")
+            check(not any("Secret" in x or "Only for you" in x for x in t), "the lock screen tells what a notice says")
+            check(r is None or any(x.strip().endswith(" 1") for x in t), f"the notice isn't counted: {t[:20]}")
+            key(30, "a")
+            wait_for(lambda: "Locked" in locked(), 5, "a key to lift it")
+            key(1)
+            wait_for(lambda: "Locked" not in locked(), 5, "Esc to lower it")
+            key(30, "a"); key(30, "b"); key(28)
+            wait_for(lambda: any("That password isn't right" in x for x in locked()), 8, "the wrong password refused")
+            check("Screen unlocked" not in log(), "a wrong password unlocked it")
+    finally:
+        del os.environ["FBX_UI_DUMP"]
