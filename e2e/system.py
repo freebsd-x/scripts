@@ -189,6 +189,40 @@ def s_chime(work):
         check(streams() <= before + 1, f"{streams()} streams open after three chimes (before: {before})")
 
 
+def s_update_notice(work):
+    """The update notice says which package and what it goes to, and is shown once:
+    not again at the next login (nor the next check: the shell hears it the same way).
+    A newer version is news; so is whatever comes after being up to date.
+    (--headless reads what pkg would say from FBX_PKG_VERSION_OUTPUT.)"""
+    line = "tailscale-1.106.4_1                <   needs updating (remote has {})\n"
+    kept = os.path.join(work, "update-notice", "home", ".freebsdx", "notifications")
+    messages = lambda: re.findall(r"^message=(.*)$", open(kept).read(), re.M) if os.path.exists(kept) else []
+    saved = {k: os.environ.get(k) for k in ("FBX_PKG_VERSION_OUTPUT", "FBX_PKG_UPDATES")}
+
+    def login(pkg_says):
+        """Whether logging in, with pkg saying this, posted an update notice."""
+        os.environ["FBX_PKG_VERSION_OUTPUT"] = pkg_says
+        with Session(work, "update-notice") as s:
+            s.shell()
+            time.sleep(1.5 * base.TIME_SCALE)          # the check, and anything it posts
+            return " from App Manager" in s.read_log("compositor")
+
+    try:
+        os.environ.pop("FBX_PKG_UPDATES", None)
+        check(login(line.format("1.106.6")), "no notice for the update")
+        titles = re.findall(r"^title=(.*)$", open(kept).read(), re.M)
+        check(titles == ["Update for tailscale"], f"the notices: {titles}")
+        check(messages() == ["tailscale 1.106.4_1 \u2192 1.106.6. To update: sudo pkg upgrade"], f"it said {messages()}")
+        check(not login(line.format("1.106.6")), "told again at the next login")
+        check(login(line.format("1.106.8")), "a newer version wasn't told")
+        check(any("1.106.8" in m for m in messages()), f"a newer version: {messages()}")
+        check(not login(""), "a notice with nothing to update")
+        check(login(line.format("1.106.8")), "not told after being up to date")
+    finally:
+        for k, v in saved.items():
+            if v is None: os.environ.pop(k, None)
+            else: os.environ[k] = v
+
 def s_smoke_tools(work):
     """Every freebsdx-*-smoke tool passes against a fresh compositor."""
     tools = sorted(f for f in os.listdir(base.OUT) if f.startswith("freebsdx-") and f.endswith("-smoke"))
