@@ -1059,3 +1059,38 @@ def s_tabs(work):
     finally:
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
         site.close()
+
+
+def s_find(work):
+    """Find on the page: Ctrl+F opens the find box and what's typed in it is lit wherever it
+    is on the page (the current match orange, the others yellow), Enter goes to the next
+    match, scrolling the page to it, and Esc closes the box, the page as it was."""
+    YELLOW, ORANGE = (255, 235, 59), (255, 150, 50)
+    word = "<p style='font:bold 80px sans-serif;margin:20px'>zqxj</p>"
+    page = (f"<!doctype html><title>Find</title><body style='margin:0;background:#fff'>{word}{word}"
+            f"<div style='height:3000px'></div>{word}").encode()
+    site = FakeWebServer(extra={"/find": ("text/html", page)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "find") as s:
+            s.start("xshell", [os.path.join(base.OUT, "xshell")])
+            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            time.sleep(2.0 * base.TIME_SCALE)
+            b = AppDriver(s, "browser", f"http://127.0.0.1:{site.port}/find")
+            wait_for(lambda: "/find" in site.requests, 20, "the page to be asked for")
+            time.sleep(4.0 * base.TIME_SCALE)
+            check(on_screen(s, ORANGE, "find0") < 200 and on_screen(s, YELLOW, "find0b") < 200, "nothing lit before Ctrl+F")
+            b.key(33, ctrl=True)   # Ctrl+F
+            time.sleep(1.0 * base.TIME_SCALE)
+            b.type("zqxj")
+            wait_for(lambda: on_screen(s, ORANGE, "find1") > 1000, 10, "the first match lit orange")
+            check(on_screen(s, YELLOW, "find1b") > 1000, "the second match lit yellow")
+            b.key(28)   # Enter: the second
+            b.key(28)   # and the third, far down
+            wait_for(lambda: on_screen(s, ORANGE, "find2") > 1000 and on_screen(s, YELLOW, "find2b") < 200, 10,
+                     "the page scrolled to the third match, the first two out of sight")
+            b.key(1)    # Esc
+            wait_for(lambda: on_screen(s, ORANGE, "find3") < 200, 10, "nothing lit once the box is closed")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
