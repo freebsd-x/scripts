@@ -1571,6 +1571,41 @@ def s_app_tasks(work):
     check(not problems, " | ".join(problems))
 
 
+def s_terminal_exit(work):
+    """`exit` in the Terminal ends its session: in one tab of two, that tab closes and
+    the other takes the keys; in the last one, the window closes. (The tab used to
+    stay, showing the `exit`, and took keys to no one.)"""
+    saved_shell = os.environ.get("SHELL")
+    os.environ["SHELL"] = "/bin/sh"        # (the compositor's: zsh would stop at its first-run wizard)
+    try:
+        _terminal_exit(work)
+    finally:
+        if saved_shell is None:
+            del os.environ["SHELL"]
+        else:
+            os.environ["SHELL"] = saved_shell
+
+
+def _terminal_exit(work):
+    with Session(work, "terminal-exit") as s:
+        term = AppDriver(s, "terminal")
+        tabs = lambda: sorted(t.strip() for t in term.texts() if re.fullmatch(r"session-\d+", t.strip()))
+        term.key(49, "N", shift=True, ctrl=True)                    # a second tab, shown
+        wait_for(lambda: len(tabs()) == 2, 5 * base.TIME_SCALE, "a second tab")
+        term.type("exit")
+        term.enter()
+        wait_for(lambda: len(tabs()) == 1, 5 * base.TIME_SCALE, f"the ended tab to close ({tabs()})")
+        check("Session 2 ended" in s.read_log("compositor"), "the server didn't end the session")
+        term.type("echo still here")                                 # the other one has the keys
+        term.enter()
+        wait_for(lambda: "still here" in [t.strip() for t in term.texts()], 5 * base.TIME_SCALE,
+                 "typing in the tab that's left")
+        term.type("exit")
+        term.enter()
+        wait_for(lambda: term.p.poll() is not None, 8 * base.TIME_SCALE, "the window to close with the last tab")
+        term.c.close()
+
+
 def s_media(work):
     """What the media apps open really shows and plays, opened at launch and,
     inside the sandbox, through the picker: right colours, moving time, readable

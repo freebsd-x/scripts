@@ -131,6 +131,7 @@ SCENARIOS = {
     "layout-audit": s_layout_audit,
     "contrast": s_contrast,
     "app-tasks": s_app_tasks,
+    "terminal-exit": s_terminal_exit,
     "start-quick": s_start_quick,
     "sign-in": s_sign_in,
     "accounts": s_accounts,
