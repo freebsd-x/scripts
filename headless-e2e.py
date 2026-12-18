@@ -4858,6 +4858,35 @@ def s_assistant_chat(work):
             server.close()
 
 
+def s_update_badge(work):
+    """Updates waiting at login show on the taskbar at once: the shell's first
+    question gets the count cached before the check has run (0), and the count the
+    check then finds is announced, not left for the shell's next question an hour on.
+    (--headless reports FBX_PKG_UPDATES updates instead of asking pkg.)"""
+    saved = os.environ.get("FBX_PKG_UPDATES")
+    os.environ["FBX_PKG_UPDATES"] = "2"            # read by the compositor Session starts
+    try:
+        with Session(work, "update-badge") as s:
+            s.start("xshell", [os.path.join(OUT, "xshell")], FBX_UI_DUMP="1")
+            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            shell = s.procs[-1]
+
+            def taskbar():
+                """The shell's texts on the taskbar (the bottom of the screen)."""
+                before = s.read_log("xshell").count("[ui-dump] end")
+                os.kill(shell.pid, signal.SIGUSR1)
+                wait_for(lambda: s.read_log("xshell").count("[ui-dump] end") > before, 5, "the shell's screen")
+                block = s.read_log("xshell").rsplit("[ui-dump] begin", 1)[1].split("[ui-dump] end")[0]
+                return [t for y, t in re.findall(r"\[ui-dump\] \d+,(\d+) (.*)$", block, re.M) if int(y) > 1000]
+
+            wait_for(lambda: "2" in taskbar(), 8, "the update badge saying 2")
+    finally:
+        if saved is None:
+            os.environ.pop("FBX_PKG_UPDATES", None)
+        else:
+            os.environ["FBX_PKG_UPDATES"] = saved
+
+
 SCENARIOS = {
     "window-resize": s_window_resize,
     "sharp": s_sharp,
@@ -4917,6 +4946,7 @@ SCENARIOS = {
     "app-settings": s_app_settings,
     "smoke-tools": s_smoke_tools,
     "assistant-chat": s_assistant_chat,
+    "update-badge": s_update_badge,
 }
 
 
