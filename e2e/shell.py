@@ -30,9 +30,10 @@ def s_taskbar_apps(work):
                 if rest.split("|")[-1].startswith("Widgets"):
                     return int(w) + 10
             return 0
+        # (The taskbar is along the whole bottom edge: its marks are at y 1066, 12 from the bottom.)
         icon = lambda i: 112 + shift + 48 * i
-        mark = lambda i: pixel(icon(i), 1055)
-        front = lambda i: near(pixel(icon(i) - 7, 1055), BLUE)          # (its mark is wider)
+        mark = lambda i: pixel(icon(i), 1066)
+        front = lambda i: near(pixel(icon(i) - 7, 1066), BLUE)          # (its mark is wider)
         free = lambda i: not near(mark(i), BLUE) and not near(mark(i), GREY)
 
         bar = MouseDriver(s, "xshell")
@@ -45,25 +46,25 @@ def s_taskbar_apps(work):
         wait_for(lambda: front(1) and not front(0), 15, "the notes' icon")
 
         # One window: to the front, minimized, back.
-        ptr.click(icon(0), 1040)
+        ptr.click(icon(0), 1052)
         wait_for(lambda: front(0), 10, "a click to bring the calculator to the front")
-        ptr.click(icon(0), 1040)
+        ptr.click(icon(0), 1052)
         wait_for(lambda: front(1) and near(mark(0), GREY), 10, "another click to minimize it")
-        ptr.click(icon(0), 1040)
+        ptr.click(icon(0), 1052)
         wait_for(lambda: front(0), 10, "the calculator back")
 
         # Two of the same app are under one icon, with a picture of each.
         more = s.start("notes-two", [os.path.join(base.OUT, "notes")])
         wait_for(lambda: front(1), 15, "the second notes")
         check(free(2), "the second window of an app got an icon of its own")
-        ptr.click(icon(1), 1040)
+        ptr.click(icon(1), 1052)
         wait_for(lambda: bar.texts().count("✕") >= 2, 10, "the pictures of both, to close them")
         ptr.click(*bar.where("✕"))
         wait_for(lambda: (two.poll() is None) != (more.poll() is None), 10, "the one whose ✕ was pressed to close")
         ptr.to(960, 400)
         wait_for(lambda: "✕" not in bar.texts(), 10, "the pictures to go with the pointer")
         check(near(mark(1), BLUE) or near(mark(1), GREY), "the icon went with one of two windows")
-        ptr.to(icon(1), 1040)
+        ptr.to(icon(1), 1052)
         wait_for(lambda: "✕" in bar.texts(), 10, "the picture of the window pointed at")
         ptr.to(960, 400)
         wait_for(lambda: "✕" not in bar.texts(), 10, "the picture to go")
@@ -72,10 +73,10 @@ def s_taskbar_apps(work):
         def key(typ, by=0):
             ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, typ, 0, by, 4 if by else 0, 0)))
             time.sleep(0.6 * base.TIME_SCALE)
-        ptr.click(icon(1), 1040)
+        ptr.click(icon(1), 1052)
         wait_for(lambda: front(1) or front(0), 10, "a window in front")
         if not front(1):
-            ptr.click(icon(1), 1040)
+            ptr.click(icon(1), 1052)
         wait_for(lambda: front(1), 10, "the notes in front")
         key(13, 1)
         check(front(1), "Alt+Tab went to the other before Alt was let go")
@@ -87,7 +88,7 @@ def s_taskbar_apps(work):
 
         # The menu: pinned, its icon stays when the app is closed.
         def menu(i):
-            ptr.to(icon(i), 1040)
+            ptr.to(icon(i), 1052)
             ptr._inject(INPUT_MOUSE_BUTTON, 273, 1)
             ptr._inject(INPUT_MOUSE_BUTTON, 273, 0)
             time.sleep(0.5 * base.TIME_SCALE)
@@ -100,9 +101,9 @@ def s_taskbar_apps(work):
         wait_for(lambda: free(0) and near(mark(1), BLUE), 10, "the pinned icon without its mark")
 
         # Dragged to the other's place.
-        ptr.drag(icon(0), 1040, 48, 0, steps=8)
+        ptr.drag(icon(0), 1052, 48, 0, steps=8)
         wait_for(lambda: front(0) and free(1), 10, "the icons to change places")
-        ptr.click(icon(1), 1040)
+        ptr.click(icon(1), 1052)
         wait_for(lambda: front(1), 15, "the pinned app to start")
         for pid in session_pids("calculator", exact=True):
             os.kill(int(pid), signal.SIGKILL)
@@ -133,9 +134,9 @@ def s_taskbar_apps(work):
         # A window that reaches under the taskbar: what's pressed there is the taskbar.
         ed.ptr.drag(ed.ox + 300, ed.oy - 14, -ed.ox, 0, steps=8)
         n = len(bar.texts())
-        bar.ptr.click(46, 1040)
+        bar.ptr.click(46, 1052)
         wait_for(lambda: len(bar.texts()) > n + 10, 5, "the Apps menu, with a window under its button")
-        bar.ptr.click(46, 1040)
+        bar.ptr.click(46, 1052)
         ed.close()
         bar.close()
 
