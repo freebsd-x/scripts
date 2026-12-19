@@ -1249,3 +1249,65 @@ def s_contextmenu(work):
     finally:
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
         site.close()
+
+
+def s_downloads(work):
+    """Downloads in the Browser: a file the server sends as an attachment goes to
+    ~/Downloads, whole, while the page stays; an <a download> link too, under its name; a
+    second of one name becomes "name (2)"; a slow one can be cancelled (nothing left of
+    it); and the list (Ctrl+J, Esc) shows them."""
+    YELLOW, GREEN, PURPLE = (230, 200, 40), (40, 180, 90), (120, 60, 160)
+    report = bytes((i * 7 + i // 251) % 256 for i in range(3 * 1024 * 1024))
+    slow = bytes(i % 253 for i in range(2 * 1024 * 1024))
+    box = lambda c: f"display:block;margin:30px 40px;width:200px;height:70px;background:rgb({c})"
+    page = (f"<!doctype html><title>Files</title><body style='margin:0;background:#fff'>"
+            f"<a href='/files/report.bin' style='{box('230,200,40')}'></a>"
+            f"<a href='/notes' download='notes.txt' style='{box('40,180,90')}'></a>"
+            f"<a href='/slow.zip' style='{box('120,60,160')}'></a>").encode()
+    site = FakeWebServer(
+        extra={"/dl": ("text/html", page), "/files/report.bin": ("application/octet-stream", report),
+               "/notes": ("text/plain", b"hello notes\n"), "/slow.zip": ("application/zip", slow)},
+        headers={"/files/report.bin": [("Content-Disposition", 'attachment; filename="report.bin"')]},
+        trickle={"/slow.zip": 16 * 1024})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "downloads") as s:
+            s.start("xshell", [os.path.join(base.OUT, "xshell")])
+            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            time.sleep(2.0 * base.TIME_SCALE)
+            folder = os.path.join(s.home, "Downloads")
+            got = lambda name: open(os.path.join(folder, name), "rb").read() if os.path.exists(os.path.join(folder, name)) else None
+            b = MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/dl")
+            wait_for(lambda: on_screen(s, PURPLE, "dl0") > 1000, 20, "the page")
+            time.sleep(1.0 * base.TIME_SCALE)
+            yellow, green, purple = centre_of(s, YELLOW, "dl-y"), centre_of(s, GREEN, "dl-g"), centre_of(s, PURPLE, "dl-p")
+            shown = lambda: [t.strip() for t in b.texts()]
+
+            b.ptr.click(*yellow)                                # an attachment: kept, the page stays
+            wait_for(lambda: got("report.bin") == report, 20, f"report.bin in Downloads: {os.listdir(folder) if os.path.isdir(folder) else 'no folder'}")
+            check(on_screen(s, YELLOW, "dl1") > 1000, "the page went away for the download")
+            wait_for(lambda: "Downloads" in shown() and "report.bin" in shown(), 5, f"the list showing it: {shown()[-12:]}")
+
+            b.ptr.click(*green)                                 # <a download>: under its name
+            wait_for(lambda: got("notes.txt") == b"hello notes\n", 15, f"notes.txt in Downloads: {os.listdir(folder)}")
+
+            b.ptr.click(*yellow)                                # again: the next free name
+            wait_for(lambda: got("report (2).bin") == report, 20, f"report (2).bin: {os.listdir(folder)}")
+
+            b.ptr.click(*purple)                                # a slow one, cancelled
+            wait_for(lambda: "slow.zip" in shown() and "Cancel" in shown(), 10, f"slow.zip coming: {shown()[-12:]}")
+            wait_for(lambda: any(n.startswith("slow.zip") for n in os.listdir(folder)), 5, "its part")
+            b.press("Cancel")
+            wait_for(lambda: "Cancelled" in shown(), 5, f"it said cancelled: {shown()[-12:]}")
+            time.sleep(1.5 * base.TIME_SCALE)
+            check(not any(n.startswith("slow.zip") for n in os.listdir(folder)), f"left of it: {os.listdir(folder)}")
+
+            b.key(1)                                            # Esc closes the list, Ctrl+J opens it
+            wait_for(lambda: "Open folder" not in shown(), 5, "Esc to close the list")
+            b.key(36, ctrl=True)
+            wait_for(lambda: "Open folder" in shown() and "notes.txt" in shown(), 5, f"Ctrl+J to open it: {shown()[-12:]}")
+            check(sorted(os.listdir(folder)) == ["notes.txt", "report (2).bin", "report.bin"], f"the folder: {os.listdir(folder)}")
+            b.close()
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()

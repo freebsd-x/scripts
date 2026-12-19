@@ -6,7 +6,7 @@ from .base import *  # the plumbing, and the modules it imports
 class FakeWebServer:
     """A small website on this machine, and a record of what was asked for."""
 
-    def __init__(self, extra=None, delays=None, set_cookies=None, by_cookie=None):
+    def __init__(self, extra=None, delays=None, set_cookies=None, by_cookie=None, headers=None, trickle=None):
         import http.server
         outer = self
         self.requests = []
@@ -16,6 +16,8 @@ class FakeWebServer:
         self.posts = []   # (path, content type, body) of each form sent
         self.redirects = {}   # path -> where a 302 sends it
         delays = delays or {}
+        headers = headers or {}   # path -> [(name, value)] more headers it's answered with
+        trickle = trickle or {}   # path -> bytes sent each tenth of a second (a slow download)
         png = os.path.join(tempfile.mkdtemp(prefix="fbx-web."), "dot.png")
         write_png(png, 64, 64, (40, 200, 40))
         dot = open(png, "rb").read()
@@ -73,13 +75,25 @@ class FakeWebServer:
                     self.send_response(200)
                     for c in set_cookies.get(self.path, []):
                         self.send_header("Set-Cookie", c)
+                    for name, value in headers.get(self.path, []):
+                        self.send_header(name, value)
                 else:
                     kind, body = "text/html", f"""<!doctype html><title>Gone</title><body style=margin:0><div style="{box('200,40,160')}"></div>""".encode()
                     self.send_response(404)
                 self.send_header("Content-Type", kind)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
-                self.wfile.write(body)
+                step = trickle.get(self.path)
+                try:
+                    if step:
+                        for at in range(0, len(body), step):
+                            self.wfile.write(body[at:at + step])
+                            self.wfile.flush()
+                            time.sleep(0.1)
+                    else:
+                        self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass   # (the download cancelled)
 
             def do_PUT(self):
                 # A script's request with its own method and header: what came, echoed back
