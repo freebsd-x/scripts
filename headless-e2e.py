@@ -133,6 +133,7 @@ SCENARIOS = {
     "app-tasks": s_app_tasks,
     "terminal-exit": s_terminal_exit,
     "start-quick": s_start_quick,
+    "wifi-scan-once": s_wifi_scan_once,
     "sign-in": s_sign_in,
     "accounts": s_accounts,
     "dnd-stays": s_dnd_stays,

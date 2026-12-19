@@ -1023,6 +1023,33 @@ def s_start_quick(work):
     check("DENIED" not in s.read_log("xshell"), "the shell was denied a call")
 
 
+def s_wifi_scan_once(work):
+    """Opening Quick Settings' Wi-Fi list scans once: each scan's end used to be
+    announced (NetworkChanged), and the shell (and Settings) answered with a new
+    scan, round and round — hundreds an hour, in the live log. Now the answer to
+    NetworkChanged is the last scan's results, and a scan under way isn't started
+    again."""
+    with Session(work, "wifi-scan-once") as s:
+        d = MouseDriver(s, "xshell")
+        time.sleep(1.5 * base.TIME_SCALE)
+        scans = lambda: s.read_log("compositor").count("Wi-Fi scan on")
+        before = scans()
+        d.press("🔊")                                             # Quick Settings
+        time.sleep(1.0 * base.TIME_SCALE)
+        d.screen()
+        block = s.read_log("xshell").rsplit("[ui-dump] begin", 1)[1]
+        wifi = [(int(x) + int(w) // 2, int(y) + int(h) // 2, l.split("|")[-1])
+                for x, y, w, h, l in re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in [^|\n]*\|([^\n]*)", block)
+                if "Wi-Fi" in l]
+        check(wifi, "Quick Settings has no Wi-Fi control")
+        more = [c for c in wifi if "More about" in c[2]] or wifi
+        d.ptr.click(d.ox + more[0][0], d.oy + more[0][1])          # its list
+        wait_for(lambda: scans() > before, 5 * base.TIME_SCALE, "the list to scan")
+        time.sleep(15 * base.TIME_SCALE)                           # (it looped every second or two)
+        n = scans() - before
+        check(n <= 2, f"{n} Wi-Fi scans in 15 s after opening the list once (it scans again on each scan's end)")
+
+
 def s_accounts(work):
     """Settings > Accounts (#37) on made-up accounts, through a test copy of the root
     service (never the computer's own, nor its people): your name, a wrong and then a right
