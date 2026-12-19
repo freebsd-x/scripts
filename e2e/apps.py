@@ -2480,7 +2480,8 @@ def s_assistant_listen(work):
         for state in (1, 0):
             c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 35, state, mods, 0)))
             time.sleep(0.05)
-    no_model = "Voice needs a speech model"
+    # Built with whisper.cpp it has no speech model here; built without, it says so.
+    no_model = ("Voice needs a speech model", "Voice isn't in this build")
     with Session(work, "assistant-listen") as s:
         check(not glob.glob(os.path.join(s.home, ".freebsdx-assistant", "ggml-*")),
               "a speech model in the test's home: the microphone could be opened")
@@ -2500,9 +2501,9 @@ def s_assistant_listen(work):
 
         app = AppDriver(s, "assistant")                  # open already: asked to listen
         time.sleep(1.0 * base.TIME_SCALE)
-        check(not any(no_model in t for t in app.texts()), "it tried to listen before being asked")
+        check(not any(n in t for t in app.texts() for n in no_model), "it tried to listen before being asked")
         key_h(c, 8)
-        wait_for(lambda: any(no_model in t for t in app.texts()), 8, f"it to try to listen: {app.texts()[-12:]}")
+        wait_for(lambda: any(n in t for t in app.texts() for n in no_model), 8, f"it to try to listen: {app.texts()[-12:]}")
         check(len(session_pids("assistant", exact=True)) == 1, "a second Assistant was started")
         check(not any(t.strip() == "h" for t in app.texts()), "the H was typed into the window in front")
         c.close()
