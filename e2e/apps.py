@@ -792,6 +792,129 @@ def s_sticks(work):
             os.environ["FBX_TEST_STICKS"] = old
 
 
+def s_phones(work):
+    """Phones and cameras, made up (xmtp's fake: a folder served over MTP, packet by packet):
+    a notice names one that's connected, saying to unlock a phone and choose File transfer;
+    Open shows it in Files, its storages and what's in them, though it isn't on disk; a
+    file is copied off it; deleting there says it's for good, and does it; two of the same
+    name are kept apart; Eject closes it; one that's locked says what to do; one unplugged
+    while open is told about. Another program can't open one."""
+    own = "0 DISK nda0 256060514304 512 hd 0 sc 0\n1 PART nda0p1 253639000064 512 i 1 o 20480 ty freebsd-zfs xs GPT xt 5\n"
+    at = os.path.join(work, "phones-made-up")
+    os.makedirs(at, exist_ok=True)
+    open(os.path.join(at, "conftxt"), "w").write(own)
+    is_open = lambda address: os.path.exists(os.path.join(at, "open-usb" + address))
+    root = lambda name: os.path.join(at, "media.d", name)          # (where Files shows it: not on disk)
+
+    def phone(address, *files):
+        for rel, what in files:
+            p = os.path.join(at, "usb" + address, rel)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            open(p, "w").write(what)
+
+    def plug(*lines):
+        with open(os.path.join(at, "new"), "w") as f:
+            f.write("".join(l + "\n" for l in lines))
+        os.rename(os.path.join(at, "new"), os.path.join(at, "media"))
+
+    shows = lambda d, what, secs=8: wait_for(lambda: any(what in t for t in d.texts()), secs, f"{what!r} in {d.texts()[:40]}")
+    def pick(d, what):                                              # (Ctrl+click: picked, not opened)
+        x, y = d.where(what)
+        d.ptr.to(x, y)
+        time.sleep(0.2)
+        for down in (1, 0):
+            d.ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, INPUT_MOUSE_BUTTON, BTN_LEFT, down, 2, 0)))
+            time.sleep(0.1)
+        time.sleep(0.4 * base.TIME_SCALE)
+    gone = lambda d, what, secs=8: wait_for(lambda: not any(what in t for t in d.texts()), secs, f"{what!r} to go")
+    phone("1.8", ("Internal shared storage/DCIM/Camera/IMG_0001.jpg", "made up\n"), ("Internal shared storage/DCIM/Camera/IMG_0002.jpg", "two\n"),
+          ("Internal shared storage/Download/notes.txt", "hello\n"))
+    phone("1.9", ("Internal shared storage/Music/song.txt", "la\n"))
+    phone("2.15", ("Card/DCIM/100CANON/IMG_1.JPG", "c\n"))
+    open(os.path.join(at, "usb2.15", "locked"), "w").close()
+    old = os.environ.get("FBX_TEST_STICKS")
+    os.environ["FBX_TEST_STICKS"] = at
+    try:
+        plug()
+        with Session(work, "phones") as s:
+            d = MouseDriver(s, "xshell")
+            time.sleep(1.5 * base.TIME_SCALE)
+
+            plug("1.8 phone Pixel 8")
+            shows(d, "Pixel 8 is connected")
+            check("File transfer" in " ".join(d.texts()), "the notice doesn't say to choose File transfer")
+            call("com.freebsdx.Sticks", 2, struct.pack("20s236x", b"usb1.8"))   # (another program: refused)
+            time.sleep(1 * base.TIME_SCALE)
+            check(not is_open("1.8"), "another program opened a phone")
+            d.press("Open")
+            wait_for(lambda: is_open("1.8") and session_pids("files", exact=True), 15, "the phone opened, and Files")
+            time.sleep(1.5 * base.TIME_SCALE)
+            check(not os.path.exists(root("Pixel 8")), "a folder was made on disk for it")
+
+            f = MouseDriver(s, "files", "--open", root("Pixel 8"))
+            shows(f, "Internal shared storage")
+            shows(f, "Pixel 8")                                         # in the side, with the sticks
+            f.close()
+            f = MouseDriver(s, "files", "--open", root("Pixel 8") + "/Internal shared storage/DCIM/Camera")
+            shows(f, "IMG_0001.jpg")
+            shows(f, "IMG_0002.jpg")
+
+            # Copied off it, to the home folder.
+            pick(f, "IMG_0001.jpg")
+            f.key(46, "c", ctrl=True)
+            shows(f, "copied. Paste")
+            f.press("Home")
+            time.sleep(1 * base.TIME_SCALE)
+            f.key(47, "v", ctrl=True)
+            shows(f, "1 item copied.")
+            wait_for(lambda: os.path.exists(os.path.join(s.home, "IMG_0001.jpg")), 8, "the copy in the home folder")
+            check(open(os.path.join(s.home, "IMG_0001.jpg")).read() == "made up\n", "the copy isn't what's on the phone")
+            f.close()
+
+            # Deleted there: said to be for good first.
+            f = MouseDriver(s, "files", "--open", root("Pixel 8") + "/Internal shared storage/DCIM/Camera")
+            shows(f, "IMG_0002.jpg")
+            pick(f, "IMG_0002.jpg")
+            f.key(111)                                                  # Delete
+            shows(f, "deleted for good")
+            check(os.path.exists(os.path.join(at, "usb1.8/Internal shared storage/DCIM/Camera/IMG_0002.jpg")), "deleted before it was asked")
+            f.press("Delete")
+            wait_for(lambda: not os.path.exists(os.path.join(at, "usb1.8/Internal shared storage/DCIM/Camera/IMG_0002.jpg")), 10, "it to be deleted on the phone")
+            gone(f, "IMG_0002.jpg")
+
+            # A second of the same name: a name of its own.
+            plug("1.8 phone Pixel 8", "1.9 phone Pixel 8")
+            shows(d, "Pixel 8 2 is connected")
+            d.press("Open")
+            wait_for(lambda: is_open("1.9"), 10, "the second one open")
+            g = MouseDriver(s, "files", "--open", root("Pixel 8 2") + "/Internal shared storage/Music")
+            shows(g, "song.txt")
+            shows(g, "⏏  Eject")                                      # (once the desktop has said where it's open)
+            g.press("⏏  Eject")
+            shows(g, "Pixel 8 2 can be taken out now")
+            check(not is_open("1.9"), "ejected, and it's still open")
+            check(is_open("1.8"), "ejecting one phone closed the other")
+            g.close()
+
+            # Unplugged while open: told.
+            plug()
+            shows(d, "Pixel 8 was unplugged while open")
+            wait_for(lambda: not is_open("1.8"), 8, "the unplugged one to close")
+            f.close()
+
+            # A locked one (or a camera that's off): what to do.
+            plug("2.15 camera Canon EOS R6")
+            shows(d, "Canon EOS R6 is connected")
+            d.press("Open")
+            shows(d, "Canon EOS R6 can't be opened")
+            check("turn the camera on" in " ".join(d.texts()).lower(), f"it doesn't say what to do: {d.texts()[:12]}")
+            check(not is_open("2.15"), "a locked one was opened")
+    finally:
+        os.environ.pop("FBX_TEST_STICKS", None)
+        if old is not None:
+            os.environ["FBX_TEST_STICKS"] = old
+
+
 def s_apps_start(work):
     """The shell and every app start with no denied calls and no crash."""
     problems = []

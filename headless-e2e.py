@@ -101,6 +101,7 @@ SCENARIOS = {
     "settings": s_settings,
     "capture": s_capture,
     "sticks": s_sticks,
+    "phones": s_phones,
     "title-bar": s_title_bar,
     "taskbar": s_taskbar,
     "shell-crash": s_shell_crash,
