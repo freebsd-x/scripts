@@ -174,11 +174,11 @@ def s_hanja(work):
         ed.key(67)                                     # F9
         wait_for(lambda: regions() and "@" in regions()[-1], 10, "the list of Hanja")
         time.sleep(1.0)
-        # (The taskbar's band, 1892x56@14,1012, is always there.)
-        check(len([r for r in regions()[-1].split() if not r.endswith("@14,1012")]) == 1, f"more than the list is open: {regions()[-1]}")
+        # (The taskbar's band, 1920x56@0,1024, is always there.)
+        check(len([r for r in regions()[-1].split() if not r.endswith("@0,1024")]) == 1, f"more than the list is open: {regions()[-1]}")
         ed.key(2)                                      # 1
         wait_for(lambda: any(re.fullmatch("[\u4e00-\u9fff]{2}", t) for t in ed.texts()), 10, "the Hanja in the text")
-        wait_for(lambda: all(r.endswith("@14,1012") for r in regions()[-1].replace("(none)", "").split()), 10, "the list to go away")
+        wait_for(lambda: all(r.endswith("@0,1024") for r in regions()[-1].replace("(none)", "").split()), 10, "the list to go away")
         ed.close()
 
 
@@ -279,7 +279,7 @@ def s_shell_keyboard(work):
         c.close()
         regions = re.findall(r"\[Shell\] Input region:.*", s.read_log("compositor"))
         # (Only the taskbar's band, which is always there.)
-        check(regions and (regions[-1].endswith("(none)") or regions[-1].split(":", 1)[1].split() == ["1892x56@14,1012"]),
+        check(regions and (regions[-1].endswith("(none)") or regions[-1].split(":", 1)[1].split() == ["1920x56@0,1024"]),
               f"Esc didn't close search ({regions[-1:]})")
 
         # Super on its own: the launcher, and away again; in place of search if that's open.
@@ -290,7 +290,7 @@ def s_shell_keyboard(work):
             return re.findall(r"\[Shell\] Input region:.*", s.read_log("compositor"))[-1]
         def bare():
             r = region().split(":", 1)[1].split()
-            return r in (["(none)"], ["1892x56@14,1012"])
+            return r in (["(none)"], ["1920x56@0,1024"])
         c = connect()
         for how, close in (("Super", lambda: ev(c, LAUNCHER)), ("Esc", lambda: key(c, 1))):
             ev(c, LAUNCHER)
@@ -327,3 +327,28 @@ def s_dnd_stays(work):
         time.sleep(65)
         check(tile()[2] == on, "it went off by itself within a minute")
         d.close()
+
+
+def s_cursor_owner(work):
+    """Only the app under the pointer sets the cursor. An app's late answer (Image
+    Viewer's + for a move from just before the pointer left it) stayed over the taskbar."""
+    def shape():
+        r = call("com.freebsdx.Headless", 0x05)
+        check(r is not None, "no answer to GetCursorShape")
+        return struct.unpack("<I", r[44:48])[0]
+    with Session(work, "cursor-owner") as s:
+        s.shell()
+        ed = AppDriver(s, "texteditor")
+        time.sleep(1.0)
+        p = Pointer()
+        try:
+            p.to(960, 500)                                  # over Text Editor's text
+            wait_for(lambda: shape() == 9, 10, "the I-beam over the text (its own app may set it)")
+            p.to(960, 1052)                                 # over the taskbar
+            wait_for(lambda: shape() == 1, 10, "the arrow over the taskbar (it is %d)" % shape())
+            send("com.freebsdx.Input", 0x03, struct.pack("<I", 8))   # not the app under it: a +
+            time.sleep(0.5)
+            check(shape() == 1, f"another app set the cursor over the taskbar: {shape()}")
+        finally:
+            p.close()
+            ed.close()

@@ -118,6 +118,7 @@ SCENARIOS = {
     "key-repeat": s_key_repeat,
     "hanja": s_hanja,
     "ctrl-space": s_ctrl_space,
+    "cursor-owner": s_cursor_owner,
     "power": s_power,
     "tasks": s_tasks,
     "drop-file": s_drop_file,
