@@ -70,6 +70,7 @@ SCENARIOS = {
     "webbusy": s_webbusy,
     "webhover": s_webhover,
     "idle-lock": s_idle_lock,
+    "socket-kept": s_socket_kept,
     "file-open": s_file_open,
     "media": s_media,
     "mail": s_mail,

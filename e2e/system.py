@@ -371,3 +371,32 @@ def s_update_badge(work):
             os.environ.pop("FBX_PKG_UPDATES", None)
         else:
             os.environ["FBX_PKG_UPDATES"] = saved
+
+
+def s_socket_kept(work):
+    """A second compositor never takes a running desktop's socket (roadmap 3): one on the
+    same socket says another is running and ends before touching anything. The first goes
+    on as before: its shell still answers, its socket is the same one. (Only ever this
+    test's own socket: a headless run with none set isn't tried here, as with the check
+    broken it would reach the live desktop's.)"""
+    with Session(work, "socket-kept") as s:
+        d = MouseDriver(s, "xshell")
+        before = len(d.texts())
+        check(before > 0, "the shell shows nothing")
+        ino = os.stat(SOCK).st_ino
+
+        def second(env):
+            r = subprocess.run([os.path.join(base.OUT, "freebsdx"), "--headless"], env=env,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20, text=True)
+            return r.returncode, r.stdout
+
+        env = dict(os.environ, XBUS_SOCKET=SOCK)
+        code, said = second(env)
+        check(code != 0 and "Another desktop is running" in said, f"a second one on the same socket: {code} {said[-400:]}")
+
+        check(os.path.exists(SOCK) and os.stat(SOCK).st_ino == ino, "the first one's socket was removed or replaced")
+        time.sleep(1 * base.TIME_SCALE)
+        check(s.procs[0].poll() is None, "the first desktop ended")
+        check(call("com.freebsdx.Theme", 1) is not None, "the first desktop doesn't answer a new connection")
+        check(len(d.texts()) > 0, "its shell shows nothing now")
+        check("Removing" not in s.read_log("compositor"), "the first one's socket was taken as dead")
