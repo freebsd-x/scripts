@@ -161,6 +161,7 @@ SCENARIOS = {
     "zoom": s_zoom,
     "contextmenu": s_contextmenu,
     "downloads": s_downloads,
+    "bookmarks": s_bookmarks,
     "assistant-stream": s_assistant_stream,
     "assistant-keep": s_assistant_keep,
     "assistant-listen": s_assistant_listen,

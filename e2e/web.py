@@ -1251,6 +1251,104 @@ def s_contextmenu(work):
         site.close()
 
 
+def s_bookmarks(work):
+    """Favourites and History in the Browser, as in Edge: Ctrl+D (or the star) keeps a page
+    and the star fills; pages shown go into History; what's typed in the address field is
+    suggested from both, picked with the arrows; Ctrl+H and Ctrl+Shift+O list them, a row
+    goes there and its ✕ takes it away; Clear all empties History. The compositor keeps
+    them (~/.freebsdx/browser), for the next start too, and for the Browser alone."""
+    RED, BLUE = (200, 40, 40), (40, 70, 200)
+    page = lambda title, c: (f"<!doctype html><title>{title}</title><body style='margin:0;background:rgb({c})'>"
+                             "<div style='height:2000px'></div>").encode()
+    site = FakeWebServer(extra={"/apple": ("text/html", page("Apple page", "200,40,40")),
+                                "/banana": ("text/html", page("Banana page", "40,70,200"))})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "bookmarks") as s:
+            s.start("xshell", [os.path.join(base.OUT, "xshell")])
+            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            time.sleep(2.0 * base.TIME_SCALE)
+            kept = lambda name: (open(os.path.join(s.home, ".freebsdx", "browser", name)).read()
+                                 if os.path.exists(os.path.join(s.home, ".freebsdx", "browser", name)) else "")
+            apple, banana = f"http://127.0.0.1:{site.port}/apple", f"http://127.0.0.1:{site.port}/banana"
+            # (A list's rows show the address without http://: the tab's title is a page's too.)
+            bare, bare_b = apple.split("://", 1)[1], banana.split("://", 1)[1]
+            b = MouseDriver(s, "browser", apple)
+            shown = lambda: [t.strip() for t in b.texts()]
+            wait_for(lambda: on_screen(s, RED, "bm0") > 20000, 20, "the first page")
+            wait_for(lambda: "☆" in shown(), 5, f"the star, empty: {shown()[:20]}")
+            wait_for(lambda: apple in kept("history"), 5, f"the page in History: {kept('history')!r}")
+
+            b.key(32, ctrl=True)                                # Ctrl+D: kept, the star filled
+            wait_for(lambda: "★" in shown(), 5, f"the star filled: {shown()[:20]}")
+            wait_for(lambda: apple in kept("bookmarks") and "Apple page" in kept("bookmarks"), 5,
+                     f"kept as a favourite: {kept('bookmarks')!r}")
+
+            b.key(38, ctrl=True)                                # the second page, typed
+            b.type(banana)
+            b.enter()
+            wait_for(lambda: on_screen(s, BLUE, "bm1") > 20000, 15, "the second page")
+            wait_for(lambda: banana in kept("history"), 5, f"it in History: {kept('history')!r}")
+            check("☆" in shown(), f"the star empty for a page not kept: {shown()[:20]}")
+
+            b.key(38, ctrl=True)                                # typed: suggested, the favourite first
+            b.type("apple")
+            wait_for(lambda: bare in shown(), 5, f"the favourite suggested: {shown()[:30]}")
+            b.key(108)                                          # Down picks it, Enter goes there
+            wait_for(lambda: apple in shown(), 3, f"the address field showing what's picked: {shown()[:30]}")
+            b.enter()
+            wait_for(lambda: on_screen(s, RED, "bm2") > 20000, 15, "the suggestion's page")
+            wait_for(lambda: bare not in shown(), 3, f"the suggestions stayed: {shown()[:30]}")
+
+            b.key(35, ctrl=True)                                # Ctrl+H: History, the newest first
+            wait_for(lambda: "Search history" in shown() or "Clear all" in shown(), 5, f"History: {shown()[:30]}")
+            wait_for(lambda: bare_b in shown() and bare in shown(), 5, f"its pages: {shown()[:30]}")
+            t = shown()
+            check(t.index(bare) < t.index(bare_b), f"the newest first: {t[:30]}")
+            check("Banana page" in t, f"a row's title: {t[:30]}")
+            b.press(bare_b)                                     # a row goes there
+            wait_for(lambda: on_screen(s, BLUE, "bm3") > 20000, 15, "History's page")
+            check("Clear all" not in shown(), "History stayed open")
+
+            b.key(24, ctrl=True, shift=True)                    # Ctrl+Shift+O: Favourites
+            wait_for(lambda: bare in shown() and bare_b not in shown(), 5, f"Favourites: {shown()[:30]}")
+            b.key(1)                                            # Esc closes it
+            wait_for(lambda: bare not in shown(), 5, "Esc to close Favourites")
+
+            b.key(32, ctrl=True)                                # the second kept too, then a new start
+            wait_for(lambda: banana in kept("bookmarks"), 5, f"the second kept: {kept('bookmarks')!r}")
+            b.close()
+            b = MouseDriver(s, "browser", banana)
+            shown = lambda: [t.strip() for t in b.texts()]
+            wait_for(lambda: on_screen(s, BLUE, "bm4") > 20000, 20, "the page, after a new start")
+            wait_for(lambda: "★" in shown(), 5, f"the star filled after a new start: {shown()[:20]}")
+
+            b.key(24, ctrl=True, shift=True)                    # ✕ takes one away
+            wait_for(lambda: bare in shown() and bare_b in shown(), 5, f"both favourites: {shown()[:30]}")
+            x, y = b.where(bare)
+            ux, uy = max(((px, py) for px, py, t in b.screen() if t.strip() == "✕" and abs(b.oy + py + 6 - y) < 30),
+                         default=(None, None), key=lambda p: p[0])
+            check(ux is not None, f"the row's ✕: {b.screen()[:40]}")
+            b.ptr.click(b.ox + ux + 5, b.oy + uy + 6)
+            wait_for(lambda: apple not in kept("bookmarks") and banana in kept("bookmarks"), 5,
+                     f"taken away, the other kept: {kept('bookmarks')!r}")
+
+            b.key(35, ctrl=True)                                # Clear all
+            wait_for(lambda: "Clear all" in shown(), 5, f"History: {shown()[:30]}")
+            b.press("Clear all")
+            wait_for(lambda: "Nothing in history" in shown(), 5, f"History emptied: {shown()[:30]}")
+            wait_for(lambda: kept("history").strip() == "", 5, f"none kept: {kept('history')!r}")
+            b.close()
+
+            # Another program asks: refused (the reply says no, and nothing comes with it).
+            r = call("com.freebsdx.WebData", 2, b"\0" * 256)
+            check(r is None or struct.unpack("<I", r[44:48])[0] == 0, "another program got the favourites")
+            wait_for(lambda: "WebData" in s.read_log("compositor") and "DENIED" in s.read_log("compositor"), 5, "it said refused")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_downloads(work):
     """Downloads in the Browser: a file the server sends as an attachment goes to
     ~/Downloads, whole, while the page stays; an <a download> link too, under its name; a
