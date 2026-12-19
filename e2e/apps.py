@@ -2605,7 +2605,8 @@ def s_assistant_actions(work):
             for pid in session_pids("calculator", exact=True):   # (it came to the front)
                 os.kill(int(pid), signal.SIGTERM)
             wait_for(lambda: not session_pids("calculator", exact=True), 8, "the Calculator to close")
-            app.ptr.click(app.ox + 300, app.oy - 12)               # the Assistant's title bar: in front again
+            time.sleep(1.0 * base.TIME_SCALE)                        # (its window to go too)
+            app.ptr.click(app.ox + 300, app.where("Send")[1])       # its text box, left of Send: in front, the keys to it
             time.sleep(0.5 * base.TIME_SCALE)
 
             # Changing something: asked first. Allow does it.
@@ -2761,6 +2762,7 @@ def s_assistant_settings(work):
                 for p in session_pids("settings_app", exact=True):
                     os.kill(int(p), signal.SIGTERM)
                 wait_for(lambda: not session_pids("settings_app", exact=True), 8, "it to close")
+                time.sleep(1.0 * base.TIME_SCALE)                    # (its window to go too)
                 return args[0].split("--open ", 1)[1].strip()
 
             # Stop while it waits: the wait ends.
@@ -2785,5 +2787,137 @@ def s_assistant_settings(work):
             time.sleep(0.5 * base.TIME_SCALE)
             ask("settings")
             check(("Dark mode: off." if was else "Dark mode: on.") in result(4, "get_settings"), f"get_settings said {server.tool_results[3]!r}")
+        finally:
+            server.close()
+
+
+def s_assistant_clock(work):
+    """Timers and alarms from the Assistant go through Clock, which asks the person
+    in its own window: Allow starts the timer, Don't Allow sets nothing, and Clock
+    tells the Assistant which. With Clock closed, it's opened with the question.
+    What's set is listed back to the Assistant (only to it) without asking."""
+    import http.server
+    import json
+
+    calls = {
+        "tea timer": ("set_timer", {"minutes": 10, "label": "Tea"}),
+        "gym alarm": ("set_alarm", {"time": "07:30", "repeat": "weekdays", "label": "Gym"}),
+        "what's set": ("list_alarms_and_timers", {}),
+    }
+
+    class Server:
+        def __init__(self):
+            self.tool_results = []
+            outer = self
+
+            class Handler(http.server.BaseHTTPRequestHandler):
+                def do_POST(self):
+                    body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+                    last = (body.get("messages") or [{}])[-1]
+                    if last.get("role") == "tool":
+                        outer.tool_results.append(last.get("content", ""))
+                        reply = {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "DONE: " + last.get("content", "")[:200]}}]}
+                    else:
+                        name, args = calls[last.get("content", "")]
+                        c = {"id": "call_1", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
+                        reply = {"choices": [{"finish_reason": "tool_calls", "message": {"role": "assistant", "content": None, "tool_calls": [c]}}]}
+                    data = json.dumps(reply).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+
+                def log_message(self, *a):
+                    pass
+
+            self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            self.port = self.httpd.server_address[1]
+            threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+        def close(self):
+            self.httpd.shutdown()
+            self.httpd.server_close()
+
+    def clock_args():
+        return [subprocess.run(["ps", "-o", "args=", "-p", p], capture_output=True, text=True).stdout.strip()
+                for p in session_pids("clock", exact=True)]
+
+    with Session(work, "assistant-clock", strict=True) as s:
+        server = Server()
+        try:
+            store = os.path.join(s.home, ".freebsdx-assistant")
+            os.makedirs(store, mode=0o700, exist_ok=True)
+            with open(os.path.join(store, "settings.json"), "w") as f:
+                json.dump({"server": "custom-openai", "servers": {"custom-openai": {
+                    "url": f"http://127.0.0.1:{server.port}/v1", "model": "fake-model"}}}, f)
+            s.shell()
+            clock = MouseDriver(s, "clock")
+            app = MouseDriver(s, "assistant")
+            shows = lambda d, t: any(t in x for x in d.texts())
+            def ask(q):
+                app.type(q)
+                app.enter()
+            def result(n, what):
+                wait_for(lambda: len(server.tool_results) >= n, 30, f"{what} ({app.texts()[-8:]})")
+                return server.tool_results[n - 1]
+            def focus():
+                app.ptr.click(app.ox + 300, app.oy - 12)            # the Assistant's title bar
+                time.sleep(0.5 * base.TIME_SCALE)
+
+            consents = s.read_log("compositor").count("Consent: asking")
+            ask("what's set")
+            wait_for(lambda: s.read_log("compositor").count("Consent: asking") > consents, 20, "the network consent prompt")
+            h, x, y = map(int, wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")),
+                                        10, "the consent card")[-1])
+            ptr = Pointer()
+            ptr.click(x + 425, y + h - 61)
+            ptr.close()
+            check(result(1, "the list") == "No alarms are on and no timers are running.", f"said {server.tool_results[0]!r}")
+            check(not shows(clock, "asks Clock"), "Clock asked before listing")
+
+            # Clock open: it asks in its window. Allow: the timer runs.
+            focus()
+            ask("tea timer")
+            wait_for(lambda: shows(clock, "Another app asks Clock to start a 10-minute timer (“Tea”)."), 15,
+                     f"the question in Clock ({clock.texts()[:8]})")
+            check(len(session_pids("clock", exact=True)) == 1, f"a second Clock: {clock_args()}")
+            clock.press("Allow")
+            check(result(2, "Allow").startswith("Timer started: 10 min (Tea)."), f"said {server.tool_results[1]!r}")
+            wait_for(lambda: shows(clock, "Tea"), 5, "the timer in Clock")
+
+            # Don't Allow: nothing set, and said at once.
+            focus()
+            ask("gym alarm")
+            wait_for(lambda: shows(clock, "Another app asks Clock to set an alarm for 07:30, Weekdays (“Gym”)."), 15,
+                     f"the alarm question ({clock.texts()[:8]})")
+            clock.press("Don't Allow")
+            wait_for(lambda: len(server.tool_results) >= 3, 6, "Don't Allow to reach the Assistant at once")
+            check(server.tool_results[2].startswith("The person said no in Clock"), f"said {server.tool_results[2]!r}")
+
+            focus()
+            ask("what's set")
+            listed = result(4, "the list")
+            check(re.search(r"timer 9:\d\d left \(Tea\)", listed) and "07:30" not in listed, f"the list said {listed!r}")
+            clock.close()
+
+            # Clock closed: opened with the question. Allow: the alarm is set.
+            focus()
+            ask("gym alarm")
+            args = wait_for(lambda: [a for a in clock_args() if "--open ask:alarm=07:30;days=31;label=Gym;reply=" in a], 15,
+                            f"Clock to open with the question ({clock_args()})")
+            for p in session_pids("clock", exact=True):
+                os.kill(int(p), signal.SIGTERM)                       # (not one the test can see into)
+            wait_for(lambda: not session_pids("clock", exact=True), 8, "it to close")
+            time.sleep(1.0 * base.TIME_SCALE)                        # (its window to go too)
+            clock = MouseDriver(s, "clock", "--open", args[0].split("--open ", 1)[1].strip())
+            wait_for(lambda: shows(clock, "set an alarm for 07:30, Weekdays"), 10, "the question at start")
+            clock.press("Allow")
+            check(result(5, "Allow").startswith("Alarm set for 07:30 (weekdays), Gym."), f"said {server.tool_results[4]!r}")
+            focus()
+            ask("what's set")
+            listed = result(6, "the list")
+            check("alarm 07:30 Weekdays (Gym)" in listed and "(Tea)" in listed, f"the list said {listed!r}")
+            clock.close()
         finally:
             server.close()
