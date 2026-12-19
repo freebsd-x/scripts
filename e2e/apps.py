@@ -2645,3 +2645,129 @@ def s_assistant_actions(work):
             check(sum("Event added" in r for r in server.tool_results) == 1, f"events added: {server.tool_results}")
         finally:
             server.close()
+
+
+def s_assistant_settings(work):
+    """The Assistant changing a setting goes through Settings, which asks the
+    person in its own window: nothing changes until Allow there. With Settings
+    open, the question goes to that window (no second Settings); with it closed,
+    Settings is opened with it. Don't Allow, then Stop in the Assistant, leaves it
+    as it was; Allow changes it and the Assistant says so. Already so: it says
+    that, and Settings isn't asked."""
+    import http.server
+    import json
+
+    T = "com.freebsdx.Theme"
+    dark = lambda: struct.unpack_from("<I", struct.unpack(XBUS_FMT, call(T, 0x01)[:struct.calcsize(XBUS_FMT)])[4])[0]
+    calls = {
+        "dark off": ("change_setting", {"setting": "dark_mode", "value": "off"}),
+        "dark on":  ("change_setting", {"setting": "dark_mode", "value": "on"}),
+        "settings": ("get_settings", {}),
+    }
+
+    class Server:
+        def __init__(self):
+            self.tool_results = []
+            outer = self
+
+            class Handler(http.server.BaseHTTPRequestHandler):
+                def do_POST(self):
+                    body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+                    last = (body.get("messages") or [{}])[-1]
+                    if last.get("role") == "tool":
+                        outer.tool_results.append(last.get("content", ""))
+                        reply = {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "DONE: " + last.get("content", "")[:200]}}]}
+                    else:
+                        name, args = calls[last.get("content", "")]
+                        c = {"id": "call_1", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
+                        reply = {"choices": [{"finish_reason": "tool_calls", "message": {"role": "assistant", "content": None, "tool_calls": [c]}}]}
+                    data = json.dumps(reply).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+
+                def log_message(self, *a):
+                    pass
+
+            self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            self.port = self.httpd.server_address[1]
+            threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+        def close(self):
+            self.httpd.shutdown()
+            self.httpd.server_close()
+
+    def settings_args():
+        return [subprocess.run(["ps", "-o", "args=", "-p", p], capture_output=True, text=True).stdout.strip()
+                for p in session_pids("settings_app", exact=True)]
+
+    with Session(work, "assistant-settings", strict=True) as s:
+        server = Server()
+        try:
+            store = os.path.join(s.home, ".freebsdx-assistant")
+            os.makedirs(store, mode=0o700, exist_ok=True)
+            with open(os.path.join(store, "settings.json"), "w") as f:
+                json.dump({"server": "custom-openai", "servers": {"custom-openai": {
+                    "url": f"http://127.0.0.1:{server.port}/v1", "model": "fake-model"}}}, f)
+            s.shell()
+            was = dark()                     # (a strict session: the test can't set it)
+            same, flip = ("dark on", "dark off") if was else ("dark off", "dark on")
+            asked = "turn off dark mode" if was else "turn on dark mode"
+            arg = "ask:dark=" + ("0" if was else "1")
+            now_said = "Dark mode is off." if was else "Dark mode is on."
+            settings = MouseDriver(s, "settings_app")
+            app = MouseDriver(s, "assistant")
+            shows = lambda d, t: any(t in x for x in d.texts())
+            def ask(q):
+                app.type(q)
+                app.enter()
+            def result(n, what):
+                wait_for(lambda: len(server.tool_results) >= n, 30, f"{what} ({app.texts()[-8:]})")
+                return server.tool_results[n - 1]
+
+            consents = s.read_log("compositor").count("Consent: asking")
+            ask(same)
+            wait_for(lambda: s.read_log("compositor").count("Consent: asking") > consents, 20, "the network consent prompt")
+            h, x, y = map(int, wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")),
+                                        10, "the consent card")[-1])
+            ptr = Pointer()
+            ptr.click(x + 425, y + h - 61)
+            ptr.close()
+            check(result(1, "already so").startswith("It's already so."), f"said {server.tool_results[0]!r}")
+            check(not shows(settings, "asks Settings"), "Settings was asked for what was already so")
+
+            # Settings open: the question goes to its window. Don't Allow: no change.
+            ask(flip)
+            wait_for(lambda: shows(settings, f"Another app asks Settings to {asked}."), 15,
+                     f"the question in Settings ({settings.texts()[:6]})")
+            check(len(session_pids("settings_app", exact=True)) == 1, f"a second Settings: {settings_args()}")
+            check(dark() == was, "changed before Allow")
+            settings.press("Don't Allow")
+            wait_for(lambda: not shows(settings, "asks Settings"), 5, "the card to go")
+            time.sleep(1.0 * base.TIME_SCALE)
+            check(dark() == was, "changed after Don't Allow")
+            settings.close()
+            app.press("Stop")                                       # (the AI isn't sent what's stopped)
+            wait_for(lambda: shows(app, "Stopped.") and shows(app, "Send"), 8, f"Stop to end the wait ({app.texts()[-6:]})")
+            check(dark() == was, "changed after Stop")
+
+            # Settings closed: it's opened with the question. Allow: changed, and said.
+            ask(flip)
+            args = wait_for(lambda: [a for a in settings_args() if "--open " + arg in a], 15, "Settings to open with the question")
+            for p in session_pids("settings_app", exact=True):
+                os.kill(int(p), signal.SIGTERM)                       # (not one the test can see into)
+            wait_for(lambda: not session_pids("settings_app", exact=True), 8, "it to close")
+            settings = MouseDriver(s, "settings_app", "--open", arg)
+            wait_for(lambda: shows(settings, f"Another app asks Settings to {asked}."), 10, "the question at start")
+            settings.press("Allow")
+            check(result(2, "Allow").startswith("Done. " + now_said), f"said {server.tool_results[1]!r}")
+            check(dark() == (0 if was else 1), "not changed after Allow")
+            settings.close()
+            app.ptr.click(app.ox + 300, app.oy - 12)                # the Assistant's title bar: the keys go to it
+            time.sleep(0.5 * base.TIME_SCALE)
+            ask("settings")
+            check(("Dark mode: off." if was else "Dark mode: on.") in result(3, "get_settings"), f"get_settings said {server.tool_results[2]!r}")
+        finally:
+            server.close()
