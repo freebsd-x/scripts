@@ -156,6 +156,7 @@ SCENARIOS = {
     "update-badge": s_update_badge,
     "tabs": s_tabs,
     "find": s_find,
+    "zoom": s_zoom,
     "assistant-stream": s_assistant_stream,
     "assistant-keep": s_assistant_keep,
     "assistant-listen": s_assistant_listen,

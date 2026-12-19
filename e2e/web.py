@@ -1094,3 +1094,55 @@ def s_find(work):
     finally:
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
         site.close()
+
+
+def s_zoom(work):
+    """Zoom in the Browser: Ctrl+plus makes the page bigger (laid out anew, so a 200 px box
+    is 400 at 200%), Ctrl+wheel steps it too, Ctrl+0 puts it back; a click lands on what's
+    drawn there at any zoom; and the site's zoom is kept for its next page."""
+    BLUE, YELLOW = (30, 120, 220), (230, 200, 40)
+    page = (b"<!doctype html><title>Zoom</title><body style='margin:0;background:#fff'>"
+            b"<div style='margin:40px;width:200px;height:60px;background:rgb(30,120,220)'></div>"
+            b"<a href='/zoomed-click' style='display:block;margin:0 40px;width:160px;height:80px;"
+            b"background:rgb(230,200,40)'></a>")
+    site = FakeWebServer(extra={"/zoom": ("text/html", page), "/zoomed-click": ("text/html", page)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "zoom") as s:
+            s.start("xshell", [os.path.join(base.OUT, "xshell")])
+            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            time.sleep(2.0 * base.TIME_SCALE)
+            b = AppDriver(s, "browser", f"http://127.0.0.1:{site.port}/zoom")
+            wait_for(lambda: on_screen(s, BLUE, "zoom0") > 1000, 20, "the page")
+            time.sleep(1.0 * base.TIME_SCALE)
+            at100 = on_screen(s, BLUE, "zoom100")
+            for _ in range(5):   # 110, 125, 150, 175, 200
+                b.key(13, ctrl=True)
+                time.sleep(0.3 * base.TIME_SCALE)
+            wait_for(lambda: 3.4 * at100 < on_screen(s, BLUE, "zoom200") < 4.6 * at100, 10,
+                     "the box four times the size at 200%")
+            # Ctrl+wheel down a notch: 175%.
+            pointer = Pointer()
+            pointer.to(900, 600)
+            pointer.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT,
+                                    struct.pack(INPUT_FMT, INPUT_MOUSE_WHEEL, 0, WHEEL_NOTCH, 2, 0)))
+            wait_for(lambda: 2.6 * at100 < on_screen(s, BLUE, "zoom175") < 3.4 * at100, 10,
+                     "Ctrl+wheel down to step back to 175%")
+            b.key(11, ctrl=True)   # Ctrl+0
+            wait_for(lambda: 0.8 * at100 < on_screen(s, BLUE, "zoom-reset") < 1.2 * at100, 10, "Ctrl+0 back to 100%")
+            for _ in range(5):
+                b.key(13, ctrl=True)
+                time.sleep(0.3 * base.TIME_SCALE)
+            wait_for(lambda: on_screen(s, BLUE, "zoom200b") > 3.4 * at100, 10, "200% again")
+            # The link, clicked where it's drawn at 200%.
+            pointer.click(*centre_of(s, YELLOW, "zoom-link"))
+            wait_for(lambda: "/zoomed-click" in site.requests, 10, "the click on the zoomed link to follow it")
+            pointer.close()
+            time.sleep(1.0 * base.TIME_SCALE)   # (the zoom kept: saved within half a second)
+            b.close()
+            # The site's next page, in a new Browser: at its zoom still.
+            b = AppDriver(s, "browser", f"http://127.0.0.1:{site.port}/zoom")
+            wait_for(lambda: on_screen(s, BLUE, "zoom-kept") > 3.4 * at100, 20, "the site's page at the 200% kept for it")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
