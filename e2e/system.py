@@ -212,7 +212,7 @@ def s_update_notice(work):
         check(login(line.format("1.106.6")), "no notice for the update")
         titles = re.findall(r"^title=(.*)$", open(kept).read(), re.M)
         check(titles == ["Update for tailscale"], f"the notices: {titles}")
-        check(messages() == ["tailscale 1.106.4_1 \u2192 1.106.6. To update: sudo pkg upgrade"], f"it said {messages()}")
+        check(messages() == ["tailscale 1.106.4_1 \u2192 1.106.6. Click to update in a Terminal"], f"it said {messages()}")
         check(not login(line.format("1.106.6")), "told again at the next login")
         check(login(line.format("1.106.8")), "a newer version wasn't told")
         check(any("1.106.8" in m for m in messages()), f"a newer version: {messages()}")
@@ -222,6 +222,49 @@ def s_update_notice(work):
         for k, v in saved.items():
             if v is None: os.environ.pop(k, None)
             else: os.environ[k] = v
+
+def s_update_terminal(work):
+    """Clicked, the update notice opens a Terminal that runs sudo pkg upgrade, so pkg
+    asks for the password and whether to go ahead; the window stays to be read. With
+    a Terminal open already, it's a new tab there. (A stand-in sudo, first on PATH,
+    writes down what it was asked instead.)"""
+    line = "tailscale-1.106.4_1                <   needs updating (remote has {})\n"
+    fake = os.path.join(work, "update-terminal", "bin")
+    asked = os.path.join(work, "update-terminal", "sudo-asked")
+    os.makedirs(fake, exist_ok=True)
+    with open(os.path.join(fake, "sudo"), "w") as f:
+        f.write(f"#!/bin/sh\necho \"$*\" >> '{asked}'\n")
+    os.chmod(os.path.join(fake, "sudo"), 0o755)
+    sudo_asked = lambda: open(asked).read().splitlines() if os.path.exists(asked) else []
+    saved = {k: os.environ.get(k) for k in ("FBX_PKG_VERSION_OUTPUT", "FBX_PKG_UPDATES", "PATH", "SHELL")}
+    try:
+        os.environ.pop("FBX_PKG_UPDATES", None)
+        os.environ["PATH"] = fake + ":" + os.environ["PATH"]
+        os.environ["SHELL"] = "/bin/sh"
+        for n, (version, open_first) in enumerate((("1.106.6", False), ("1.106.8", True))):
+            os.environ["FBX_PKG_VERSION_OUTPUT"] = line.format(version)
+            with Session(work, "update-terminal") as s:
+                d = MouseDriver(s, "xshell")
+                time.sleep(1.5 * base.TIME_SCALE)         # the check, and its notice
+                script = os.path.join(s.home, ".local", "state", "freebsdx", "shell", "pkg-upgrade.sh")
+                text = open(script).read()
+                check(f"tailscale 1.106.4_1 \u2192 {version}" in text and "sudo pkg upgrade" in text, f"the script: {text!r}")
+                check(not re.search(r"^\s*(exit|exec)\b", text, re.M), "the script ends its shell: the window would go")
+                term = AppDriver(s, "terminal") if open_first else None
+                d.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 7, 0, 0, 0, 0)))
+                time.sleep(1.0 * base.TIME_SCALE)          # the notices
+                wait_for(lambda: any("Update for tailscale" in t for t in d.texts()), 8, f"the notice in {d.texts()[:30]}")
+                d.press("Update for tailscale")
+                wait_for(lambda: len(sudo_asked()) == n + 1, 15,
+                         f"sudo to be asked ({'a Terminal open already' if open_first else 'no Terminal open'}): {sudo_asked()}")
+                check(sudo_asked()[-1] == "pkg upgrade", f"sudo was asked {sudo_asked()}")
+                check(len(session_pids("terminal", exact=True)) == 1, f"terminals: {session_pids('terminal', exact=True)}")
+                if term: term.close()
+    finally:
+        for k, v in saved.items():
+            if v is None: os.environ.pop(k, None)
+            else: os.environ[k] = v
+
 
 def s_smoke_tools(work):
     """Every freebsdx-*-smoke tool passes against a fresh compositor."""

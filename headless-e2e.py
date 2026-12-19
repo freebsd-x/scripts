@@ -77,6 +77,7 @@ SCENARIOS = {
     "volume": s_volume,
     "chime": s_chime,
     "update-notice": s_update_notice,
+    "update-terminal": s_update_terminal,
     "emoji": s_emoji,
     "widgets": s_widgets,
     "search": s_search,
