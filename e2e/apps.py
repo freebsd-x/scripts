@@ -2921,3 +2921,94 @@ def s_assistant_clock(work):
             clock.close()
         finally:
             server.close()
+
+
+def s_assistant_name(work):
+    """The person names the Assistant: the name in its Settings is its title and its
+    name in the conversation, and the AI is told it. Changed in Settings, it's kept
+    (settings.json) and used at once, in the same chat."""
+    import http.server
+    import json
+
+    class Server:
+        def __init__(self):
+            self.requests = []
+            outer = self
+
+            class Handler(http.server.BaseHTTPRequestHandler):
+                def do_POST(self):
+                    body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+                    outer.requests.append(body)
+                    reply = {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": f"HELLO {len(outer.requests)}."}}]}
+                    data = json.dumps(reply).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+
+                def log_message(self, *a):
+                    pass
+
+            self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            self.port = self.httpd.server_address[1]
+            threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+        def close(self):
+            self.httpd.shutdown()
+            self.httpd.server_close()
+
+    def system(req):
+        return next((m.get("content") or "") for m in req["messages"] if m["role"] == "system")
+
+    with Session(work, "assistant-name", strict=True) as s:
+        server = Server()
+        try:
+            store = os.path.join(s.home, ".freebsdx-assistant")
+            os.makedirs(store, mode=0o700, exist_ok=True)
+            kept = os.path.join(store, "settings.json")
+            with open(kept, "w") as f:
+                json.dump({"server": "custom-openai", "name": "Jarvis", "servers": {"custom-openai": {
+                    "url": f"http://127.0.0.1:{server.port}/v1", "model": "fake-model"}}}, f)
+            s.shell()
+            app = MouseDriver(s, "assistant")
+            shown = lambda t: any(x.strip() == t for x in app.texts())
+            check(shown("Jarvis") and not shown("Assistant"), f"the title isn't the name: {app.texts()[:6]}")
+
+            consents = s.read_log("compositor").count("Consent: asking")
+            app.type("hi")
+            app.enter()
+            wait_for(lambda: s.read_log("compositor").count("Consent: asking") > consents, 20, "the network consent prompt")
+            h, x, y = map(int, wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")),
+                                        10, "the consent card")[-1])
+            ptr = Pointer()
+            ptr.click(x + 425, y + h - 61)
+            ptr.close()
+            wait_for(lambda: shown("Jarvis: HELLO 1."), 20, f"the answer under the name ({app.texts()[-6:]})")
+            check("“Jarvis”" in system(server.requests[0]), f"the AI wasn't told its name: {system(server.requests[0])[-160:]!r}")
+
+            # Renamed in Settings: kept, and used at once, in the same chat.
+            app.press("Settings")
+            wait_for(lambda: shown("Name"), 5, f"the Name field ({app.texts()[:12]})")
+            field = max((p for p in app.screen() if p[2].strip() == "Jarvis"), key=lambda p: p[1])   # (the header's is higher)
+            app.ptr.click(app.ox + field[0] + 5, app.oy + field[1] + 6)
+            time.sleep(0.3 * base.TIME_SCALE)
+            app.key(107)                                              # End
+            for _ in range(6):
+                app.key(14)                                           # Backspace
+            app.type("Friday")
+            app.press("Save")
+            wait_for(lambda: shown("Friday") and not shown("Save"), 8, f"the new name to show ({app.texts()[:6]})")
+            check(json.load(open(kept)).get("name") == "Friday", f"not kept: {open(kept).read()[:200]}")
+            check(oct(os.stat(kept).st_mode & 0o777) == "0o600", "settings.json isn't 0600")
+            app.ptr.click(app.ox + 300, app.where("Send")[1])
+            time.sleep(0.3 * base.TIME_SCALE)
+            app.type("who are you")
+            app.enter()
+            wait_for(lambda: shown("Friday: HELLO 2."), 20, f"the second answer under the new name ({app.texts()[-6:]})")
+            second = server.requests[1]
+            check("“Friday”" in system(second) and "Jarvis" not in system(second), f"told {system(second)[-160:]!r}")
+            check([m["content"] for m in second["messages"] if m["role"] == "user"] == ["hi", "who are you"],
+                  "the rename started a new chat")
+        finally:
+            server.close()
