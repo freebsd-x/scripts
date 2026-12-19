@@ -158,6 +158,7 @@ SCENARIOS = {
     "find": s_find,
     "assistant-stream": s_assistant_stream,
     "assistant-keep": s_assistant_keep,
+    "assistant-listen": s_assistant_listen,
 }
 
 

@@ -2469,3 +2469,40 @@ def s_assistant_keep(work):
             app.close()
         finally:
             server.close()
+
+
+def s_assistant_listen(work):
+    """Super+H opens the Assistant listening: started that way when it isn't open, and
+    when it is, it's brought to the front and listens. Super+Shift+H isn't it (that's
+    focus). The test's home has no speech model, so listening says so and the
+    microphone is never opened: that answer only comes from trying to listen."""
+    def key_h(c, mods):
+        for state in (1, 0):
+            c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 35, state, mods, 0)))
+            time.sleep(0.05)
+    no_model = "Voice needs a speech model"
+    with Session(work, "assistant-listen") as s:
+        check(not glob.glob(os.path.join(s.home, ".freebsdx-assistant", "ggml-*")),
+              "a speech model in the test's home: the microphone could be opened")
+        s.shell()
+        c = connect()
+        key_h(c, 8 | 1)                                  # Super+Shift+H
+        time.sleep(1.5 * base.TIME_SCALE)
+        check(not session_pids("assistant", exact=True), "Super+Shift+H opened the Assistant")
+
+        key_h(c, 8)                                      # Super+H, none open: started listening
+        wait_for(lambda: session_pids("assistant", exact=True), 10, "Super+H to start the Assistant")
+        pid = int(session_pids("assistant", exact=True)[0])
+        args = subprocess.run(["ps", "-o", "args=", "-p", str(pid)], capture_output=True, text=True).stdout
+        check("--open listen" in args, f"started without listening: {args!r}")
+        os.kill(pid, signal.SIGTERM)
+        wait_for(lambda: not session_pids("assistant", exact=True), 8, "that Assistant to close")
+
+        app = AppDriver(s, "assistant")                  # open already: asked to listen
+        time.sleep(1.0 * base.TIME_SCALE)
+        check(not any(no_model in t for t in app.texts()), "it tried to listen before being asked")
+        key_h(c, 8)
+        wait_for(lambda: any(no_model in t for t in app.texts()), 8, f"it to try to listen: {app.texts()[-12:]}")
+        check(len(session_pids("assistant", exact=True)) == 1, "a second Assistant was started")
+        check(not any(t.strip() == "h" for t in app.texts()), "the H was typed into the window in front")
+        c.close()
