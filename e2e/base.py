@@ -500,8 +500,8 @@ class AppDriver:
         time.sleep(1.0 * TIME_SCALE)
         self.c = connect()
 
-    def key(self, code, ch="", shift=False, ctrl=False):
-        mods = (1 if shift else 0) | (2 if ctrl else 0)
+    def key(self, code, ch="", shift=False, ctrl=False, alt=False):
+        mods = (1 if shift else 0) | (2 if ctrl else 0) | (4 if alt else 0)
         for state in (1, 0):
             payload = struct.pack(INPUT_FMT, 2, code, state, mods, ord(ch) if ch else 0)
             self.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, payload))

@@ -1349,6 +1349,87 @@ def s_bookmarks(work):
         site.close()
 
 
+def s_tab_session(work):
+    """The Browser's tabs kept for later, as in Edge: a tab closed with Ctrl+W comes back
+    with Ctrl+Shift+T, its history too; the tabs open when the Browser ends come back
+    when it starts on its own, in their order; started with an address, it opens with
+    them behind it. Alt+D goes to the address field; Esc there puts the page's address back."""
+    RED, BLUE, GREEN = (200, 40, 40), (40, 70, 200), (40, 170, 70)
+    page = lambda title, c: (f"<!doctype html><title>{title}</title><body style='margin:0;background:rgb({c})'>"
+                             "<div style='height:2000px'></div>").encode()
+    site = FakeWebServer(extra={"/apple": ("text/html", page("Apple page", "200,40,40")),
+                                "/banana": ("text/html", page("Banana page", "40,70,200")),
+                                "/cherry": ("text/html", page("Cherry page", "40,170,70"))})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "tab-session") as s:
+            s.start("xshell", [os.path.join(base.OUT, "xshell")])
+            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            time.sleep(2.0 * base.TIME_SCALE)
+            u = lambda p: f"http://127.0.0.1:{site.port}{p}"
+            session = lambda: (open(os.path.join(s.home, ".freebsdx", "browser", "session"), "rb").read()
+                               if os.path.exists(os.path.join(s.home, ".freebsdx", "browser", "session")) else b"")
+            b = AppDriver(s, "browser", u("/apple"))
+            shown = lambda: [t.strip() for t in b.texts()]
+            wait_for(lambda: on_screen(s, RED, "ts0") > 20000, 20, "the first page")
+
+            b.key(32, alt=True)                                 # Alt+D: the address field
+            b.type(u("/cherry").split("://")[1])
+            wait_for(lambda: u("/cherry").split("://")[1] in shown(), 5, f"typed into the address field: {shown()[:12]}")
+            b.key(1)                                            # Esc: the page's address back
+            wait_for(lambda: u("/apple") in shown(), 5, f"Esc to put the address back: {shown()[:12]}")
+
+            b.key(20, ctrl=True)                                # a second tab, gone to a page
+            time.sleep(2.0 * base.TIME_SCALE)
+            b.type(u("/banana"))
+            b.enter()
+            wait_for(lambda: on_screen(s, BLUE, "ts1") > 20000, 20, "the second tab's page")
+            wait_for(lambda: b"/apple" in session() and b"/banana" in session(), 5, f"both in the session: {session()[:200]!r}")
+            check(session().index(b"/apple") < session().index(b"/banana"), "the session's order")
+
+            b.key(17, ctrl=True)                                # Ctrl+W (in the second tab's process)
+            wait_for(lambda: on_screen(s, RED, "ts2") > 20000, 10, "the first tab back")
+            wait_for(lambda: b"/banana" not in session(), 5, f"the closed one out of the session: {session()[:200]!r}")
+            b.key(20, ctrl=True, shift=True)                    # Ctrl+Shift+T: back, its history too
+            wait_for(lambda: on_screen(s, BLUE, "ts3") > 20000, 20, "the closed tab back")
+            wait_for(lambda: b"/banana" in session(), 5, "it in the session again")
+
+            # The window closes (no tab closed by itself): both come back on a start of its own.
+            check(kill_session(os.path.join(base.OUT, "browser")) >= 2, "the two tabs' processes")
+            time.sleep(1.5 * base.TIME_SCALE)
+            b.c.close()
+            b = AppDriver(s, "browser")
+            shown = lambda: [t.strip() for t in b.texts()]
+            wait_for(lambda: on_screen(s, RED, "ts4") > 20000, 20, "the first tab back, in front")
+            wait_for(lambda: len(session_pids(os.path.join(base.OUT, "browser"))) >= 2, 20, "the second tab's process")
+            time.sleep(2.0 * base.TIME_SCALE)
+            b.key(3, ctrl=True)                                 # Ctrl+2: the second, as it was
+            wait_for(lambda: on_screen(s, BLUE, "ts5") > 20000, 15, "the second tab back, second")
+
+            # Started with an address while they're open: they stay, it's a new start's only.
+            check(kill_session(os.path.join(base.OUT, "browser")) >= 2, "the tabs' processes again")
+            time.sleep(1.5 * base.TIME_SCALE)
+            b.c.close()
+            b = AppDriver(s, "browser", u("/cherry"))
+            shown = lambda: [t.strip() for t in b.texts()]
+            wait_for(lambda: on_screen(s, GREEN, "ts6") > 20000, 20, "the address it was started with, in front")
+            wait_for(lambda: len(session_pids(os.path.join(base.OUT, "browser"))) >= 3, 20, "the session's tabs with it")
+            time.sleep(2.0 * base.TIME_SCALE)
+            b.key(3, ctrl=True)                                 # after it, in their order
+            wait_for(lambda: on_screen(s, RED, "ts7") > 20000, 15, "the session's first tab, second")
+            b.key(4, ctrl=True)
+            wait_for(lambda: on_screen(s, BLUE, "ts8") > 20000, 15, "the session's second tab, third")
+            kill_session(os.path.join(base.OUT, "browser"))
+            b.c.close()
+
+            # Another program asks for the session: refused.
+            r = call("com.freebsdx.Fetch", 0x13, b"\0" * 256)
+            check(r is None or struct.unpack("<i", r[44:48])[0] != 0, "another program got the session")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_downloads(work):
     """Downloads in the Browser: a file the server sends as an attachment goes to
     ~/Downloads, whole, while the page stays; an <a download> link too, under its name; a
