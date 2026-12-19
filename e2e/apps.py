@@ -2506,3 +2506,142 @@ def s_assistant_listen(work):
         check(len(session_pids("assistant", exact=True)) == 1, "a second Assistant was started")
         check(not any(t.strip() == "h" for t in app.texts()), "the H was typed into the window in front")
         c.close()
+
+
+def s_assistant_actions(work):
+    """The Assistant's desktop actions, called by an AI (a fake OpenAI-style server
+    that answers each question with one tool call): it opens an app by name, reads the
+    calendar, and asks before it changes anything: Allow sets the volume or adds the
+    event; Don't Allow, or Stop while it asks, leaves everything as it was, and the AI
+    is told so."""
+    import http.server
+    import json
+
+    A = "com.freebsdx.Audio"
+    GET, SET = 0x06, 0x07
+    def volume():
+        r = call(A, GET)
+        return struct.unpack_from("<II", struct.unpack(XBUS_FMT, r[:struct.calcsize(XBUS_FMT)])[4])
+
+    day = time.strftime("%Y-%m-%d", time.localtime(time.time() + 86400))   # tomorrow
+    calls = {   # what's asked → the tool the "AI" calls for it
+        "open calculator":  ("open_app", {"name": "calculator"}),
+        "volume to 30":     ("set_volume", {"level": 30}),
+        "mute it":          ("set_mute", {"muted": True}),
+        "lunch tomorrow":   ("add_calendar_event", {"title": "Lunch with Sam", "date": day, "start_time": "12:30",
+                                                    "end_time": "13:30", "location": "Park", "reminder_minutes": 0}),
+        "dinner tomorrow":  ("add_calendar_event", {"title": "Dinner never", "date": day, "start_time": "19:00",
+                                                    "end_time": "", "location": "", "reminder_minutes": 0}),
+        "what's tomorrow":  ("list_calendar_events", {"from_date": day, "to_date": day}),
+    }
+
+    class Server:
+        def __init__(self):
+            self.tool_results = []       # what each tool said, in order
+            outer = self
+
+            class Handler(http.server.BaseHTTPRequestHandler):
+                def do_POST(self):
+                    body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+                    last = (body.get("messages") or [{}])[-1]
+                    if last.get("role") == "tool":
+                        outer.tool_results.append(last.get("content", ""))
+                        msg = {"role": "assistant", "content": "DONE: " + last.get("content", "")[:200]}
+                        reply = {"choices": [{"finish_reason": "stop", "message": msg}]}
+                    else:
+                        name, args = calls[last.get("content", "")]
+                        call_ = {"id": "call_1", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
+                        reply = {"choices": [{"finish_reason": "tool_calls",
+                                              "message": {"role": "assistant", "content": None, "tool_calls": [call_]}}]}
+                    data = json.dumps(reply).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+
+                def log_message(self, *a):
+                    pass
+
+            self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            self.port = self.httpd.server_address[1]
+            threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+        def close(self):
+            self.httpd.shutdown()
+            self.httpd.server_close()
+
+    with Session(work, "assistant-actions", strict=True) as s:
+        server = Server()
+        try:
+            store = os.path.join(s.home, ".freebsdx-assistant")
+            os.makedirs(store, mode=0o700, exist_ok=True)
+            with open(os.path.join(store, "settings.json"), "w") as f:
+                json.dump({"server": "custom-openai", "servers": {"custom-openai": {
+                    "url": f"http://127.0.0.1:{server.port}/v1", "model": "fake-model"}}}, f)
+            s.shell()
+            check(call(A, SET, struct.pack("<II248x", 55, 0)) is not None, "SetVolume wasn't answered")
+            app = MouseDriver(s, "assistant")
+            shows = lambda t: any(t in x for x in app.texts())
+            def ask(question):
+                app.type(question)
+                app.enter()
+            def result(n, what):
+                wait_for(lambda: len(server.tool_results) >= n, 20, f"{what}: the tool's answer ({app.texts()[-10:]})")
+                return server.tool_results[n - 1]
+
+            consents = s.read_log("compositor").count("Consent: asking")
+            ask("open calculator")
+            wait_for(lambda: s.read_log("compositor").count("Consent: asking") > consents, 20, "the network consent prompt")
+            h, x, y = map(int, wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")),
+                                        10, "the consent card")[-1])
+            ptr = Pointer()
+            ptr.click(x + 425, y + h - 61)                         # Allow (the network)
+            ptr.close()
+            check(result(1, "open_app") == "Opened Calculator.", f"open_app said {server.tool_results[0]!r}")
+            wait_for(lambda: session_pids("calculator", exact=True), 10, "the Calculator to open")
+            wait_for(lambda: shows("DONE: Opened Calculator."), 10, "the answer")
+            for pid in session_pids("calculator", exact=True):   # (it came to the front)
+                os.kill(int(pid), signal.SIGTERM)
+            wait_for(lambda: not session_pids("calculator", exact=True), 8, "the Calculator to close")
+            app.ptr.click(app.ox + 300, app.oy - 12)               # the Assistant's title bar: in front again
+            time.sleep(0.5 * base.TIME_SCALE)
+
+            # Changing something: asked first. Allow does it.
+            ask("volume to 30")
+            wait_for(lambda: shows("Let the Assistant set the volume to 30%?"), 15, f"the question ({app.texts()[-10:]})")
+            check(volume() == (55, 0), f"the volume changed before Allow: {volume()}")
+            app.press("Allow")
+            check("The volume is 30%" in result(2, "set_volume"), f"set_volume said {server.tool_results[1]!r}")
+            check(volume() == (30, 0), f"the volume is {volume()}, not (30, 0)")
+            wait_for(lambda: not shows("Let the Assistant"), 5, "the question to go")
+
+            # Don't Allow: nothing changes, and the AI is told.
+            ask("mute it")
+            wait_for(lambda: shows("Let the Assistant mute the sound?"), 15, "the mute question")
+            app.press("Don't Allow")
+            check("said no" in result(3, "set_mute"), f"set_mute said {server.tool_results[2]!r}")
+            check(volume() == (30, 0), f"muted after Don't Allow: {volume()}")
+
+            # The calendar: an event added (Allow), and read back.
+            ask("lunch tomorrow")
+            wait_for(lambda: shows(f"add “Lunch with Sam” to the calendar on {day} at 12:30?"), 15, "the event question")
+            app.press("Allow")
+            check("Event added" in result(4, "add_calendar_event"), f"add said {server.tool_results[3]!r}")
+
+            # Stop while it asks: no.
+            ask("dinner tomorrow")
+            wait_for(lambda: shows("Dinner never"), 15, "the second event question")
+            app.press("Stop")
+            wait_for(lambda: not shows("Let the Assistant"), 8, "Stop to take the question away")
+            wait_for(lambda: shows("Send"), 8, "Send to come back")
+
+            ask("what's tomorrow")
+            listing = lambda: [r for r in server.tool_results if r.startswith(day) or r.startswith("No events")]
+            wait_for(listing, 20, f"list_calendar_events: the tool's answer ({server.tool_results[-3:]})")
+            listed = listing()[0]
+            check(f"{day} 12:30-13:30 Lunch with Sam (Park)" in listed, f"the calendar said {listed!r}")
+            check("Dinner never" not in listed, f"Stop didn't stop the event: {listed!r}")
+            check(sum("Event added" in r for r in server.tool_results) == 1, f"events added: {server.tool_results}")
+        finally:
+            server.close()
