@@ -2651,9 +2651,10 @@ def s_assistant_settings(work):
     """The Assistant changing a setting goes through Settings, which asks the
     person in its own window: nothing changes until Allow there. With Settings
     open, the question goes to that window (no second Settings); with it closed,
-    Settings is opened with it. Don't Allow, then Stop in the Assistant, leaves it
-    as it was; Allow changes it and the Assistant says so. Already so: it says
-    that, and Settings isn't asked."""
+    Settings is opened with it. Don't Allow leaves it as it was, and Settings
+    tells the Assistant at once; Stop ends the Assistant's wait;
+    Allow changes it and the Assistant says so. Already so: it says that, and
+    Settings isn't asked."""
     import http.server
     import json
 
@@ -2738,36 +2739,50 @@ def s_assistant_settings(work):
             check(result(1, "already so").startswith("It's already so."), f"said {server.tool_results[0]!r}")
             check(not shows(settings, "asks Settings"), "Settings was asked for what was already so")
 
-            # Settings open: the question goes to its window. Don't Allow: no change.
+            # Settings open: the question goes to its window. Don't Allow: no
+            # change, and Settings tells the Assistant at once.
             ask(flip)
             wait_for(lambda: shows(settings, f"Another app asks Settings to {asked}."), 15,
                      f"the question in Settings ({settings.texts()[:6]})")
             check(len(session_pids("settings_app", exact=True)) == 1, f"a second Settings: {settings_args()}")
             check(dark() == was, "changed before Allow")
             settings.press("Don't Allow")
-            wait_for(lambda: not shows(settings, "asks Settings"), 5, "the card to go")
-            time.sleep(1.0 * base.TIME_SCALE)
+            wait_for(lambda: len(server.tool_results) >= 2, 6, f"Don't Allow to reach the Assistant at once ({app.texts()[-6:]})")
+            check(server.tool_results[1].startswith("The person said no in Settings"), f"said {server.tool_results[1]!r}")
+            check(not shows(settings, "asks Settings"), "the card stayed")
             check(dark() == was, "changed after Don't Allow")
             settings.close()
+
+            def asked_by_shell():
+                """Settings closed: it's opened with the question. Its arguments, then it's
+                closed (the test can't see into one it didn't start)."""
+                args = wait_for(lambda: [a for a in settings_args() if "--open ask:dark=" in a], 15, "Settings to open with the question")
+                for p in session_pids("settings_app", exact=True):
+                    os.kill(int(p), signal.SIGTERM)
+                wait_for(lambda: not session_pids("settings_app", exact=True), 8, "it to close")
+                return args[0].split("--open ", 1)[1].strip()
+
+            # Stop while it waits: the wait ends.
+            app.ptr.click(app.ox + 300, app.oy - 12)
+            time.sleep(0.5 * base.TIME_SCALE)
+            ask(flip)
+            check(asked_by_shell().startswith(arg + ";reply="), "the question wasn't numbered for its answer")
             app.press("Stop")                                       # (the AI isn't sent what's stopped)
             wait_for(lambda: shows(app, "Stopped.") and shows(app, "Send"), 8, f"Stop to end the wait ({app.texts()[-6:]})")
             check(dark() == was, "changed after Stop")
 
-            # Settings closed: it's opened with the question. Allow: changed, and said.
+            # Allow: changed, and said.
             ask(flip)
-            args = wait_for(lambda: [a for a in settings_args() if "--open " + arg in a], 15, "Settings to open with the question")
-            for p in session_pids("settings_app", exact=True):
-                os.kill(int(p), signal.SIGTERM)                       # (not one the test can see into)
-            wait_for(lambda: not session_pids("settings_app", exact=True), 8, "it to close")
-            settings = MouseDriver(s, "settings_app", "--open", arg)
+            question = asked_by_shell()
+            settings = MouseDriver(s, "settings_app", "--open", question)
             wait_for(lambda: shows(settings, f"Another app asks Settings to {asked}."), 10, "the question at start")
             settings.press("Allow")
-            check(result(2, "Allow").startswith("Done. " + now_said), f"said {server.tool_results[1]!r}")
+            check(result(3, "Allow").startswith("Done. " + now_said), f"said {server.tool_results[2]!r}")
             check(dark() == (0 if was else 1), "not changed after Allow")
             settings.close()
             app.ptr.click(app.ox + 300, app.oy - 12)                # the Assistant's title bar: the keys go to it
             time.sleep(0.5 * base.TIME_SCALE)
             ask("settings")
-            check(("Dark mode: off." if was else "Dark mode: on.") in result(3, "get_settings"), f"get_settings said {server.tool_results[2]!r}")
+            check(("Dark mode: off." if was else "Dark mode: on.") in result(4, "get_settings"), f"get_settings said {server.tool_results[3]!r}")
         finally:
             server.close()
