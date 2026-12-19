@@ -158,6 +158,7 @@ SCENARIOS = {
     "tabs": s_tabs,
     "find": s_find,
     "zoom": s_zoom,
+    "contextmenu": s_contextmenu,
     "assistant-stream": s_assistant_stream,
     "assistant-keep": s_assistant_keep,
     "assistant-listen": s_assistant_listen,

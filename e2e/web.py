@@ -1146,3 +1146,106 @@ def s_zoom(work):
     finally:
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
         site.close()
+
+
+def s_contextmenu(work):
+    """The Browser's right-click menu: a field's Cut, Paste and Select all; a link's address
+    copied; an image opened in a new tab; the page's Reload; and none where the page's script
+    cancels contextmenu (it shows its own)."""
+    YELLOW, GREEN, PINK, PURPLE = (230, 200, 40), (40, 180, 90), (250, 200, 220), (120, 60, 160)
+    RIGHT = 273
+    svg = b"<svg xmlns='http://www.w3.org/2000/svg' width='160' height='80'><rect width='160' height='80' fill='rgb(40,180,90)'/></svg>"
+    page = (b"<!doctype html><title>Menu</title><body style='margin:0;background:#fff'>"
+            b"<form action='/cm-sent' style='margin:40px'><input name='q' value='hello field' "
+            b"style='width:300px;height:40px;border:0;background:rgb(250,200,220)'></form>"
+            b"<a href='/cm-link' style='display:block;margin:0 40px;width:160px;height:80px;background:rgb(230,200,40)'></a>"
+            b"<img src='/cm.svg' style='display:block;margin:40px;width:160px;height:80px'>"
+            b"<div id='own' style='margin:0 40px;width:160px;height:80px;background:rgb(120,60,160)'></div>"
+            b"<script>document.getElementById('own').addEventListener('contextmenu', e => {"
+            b" e.preventDefault(); fetch('/own-menu'); });</script>")
+    site = FakeWebServer(extra={"/cm": ("text/html", page), "/cm-link": ("text/html", page),
+                                "/cm.svg": ("image/svg+xml", svg)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "contextmenu") as s:
+            s.start("xshell", [os.path.join(base.OUT, "xshell")])
+            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            time.sleep(2.0 * base.TIME_SCALE)
+            b = MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/cm")
+            wait_for(lambda: on_screen(s, GREEN, "cm0") > 1000 and on_screen(s, PURPLE, "cm0p") > 1000, 20, "the page")
+            time.sleep(1.0 * base.TIME_SCALE)
+
+            def right_click(at):
+                b.ptr.to(*at)
+                time.sleep(0.2)
+                for down in (1, 0):
+                    b.ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT,
+                                          struct.pack(INPUT_FMT, INPUT_MOUSE_BUTTON, RIGHT, down, 0, 0)))
+                    time.sleep(0.1)
+                time.sleep(0.5 * base.TIME_SCALE)
+
+            def menu_has(*items):
+                wait_for(lambda: all(i in [t.strip() for t in b.texts()] for i in items), 5,
+                         f"the menu with {items}: {b.texts()[-14:]}")
+
+            def menu_press(item):
+                # (The menu's, not the toolbar's Back or Reload: the menu's come last.)
+                hits = [(x, y) for x, y, t in b.screen() if t.strip() == item]
+                check(hits, f"{item} isn't in the menu: {b.texts()[-14:]}")
+                b.ptr.click(b.ox + hits[-1][0] + 5, b.oy + hits[-1][1] + 6)
+
+            field = centre_of(s, PINK, "cm-field")
+            link = centre_of(s, YELLOW, "cm-link")
+            image = centre_of(s, GREEN, "cm-image")
+            own = centre_of(s, PURPLE, "cm-own")
+
+            right_click(field)                                  # the field's: Select all, then Cut
+            menu_has("Cut", "Copy", "Paste", "Select all")
+            menu_press("Select all")
+            right_click(field)
+            menu_has("Cut")
+            menu_press("Cut")
+            time.sleep(0.5 * base.TIME_SCALE)
+
+            right_click(link)                                   # the link's address, pasted in the field
+            menu_has("Open link in new tab", "Copy link address", "Find on page")
+            check("/cm-link" not in site.requests, "the right click followed the link")
+            menu_press("Copy link address")
+            time.sleep(0.5 * base.TIME_SCALE)
+            right_click(field)
+            menu_has("Paste")
+            menu_press("Paste")
+            time.sleep(0.5 * base.TIME_SCALE)
+            b.enter()
+            want = f"/cm-sent?q=http%3A%2F%2F127.0.0.1%3A{site.port}%2Fcm-link"
+            wait_for(lambda: want in site.requests, 10, f"the form sent with the link's address only: {site.requests}")
+            time.sleep(1.0 * base.TIME_SCALE)
+            right_click((960, 700))                             # Back, from the page the form went to
+            menu_has("Find on page")
+            menu_press("Back")
+            wait_for(lambda: on_screen(s, GREEN, "cm1") > 1000, 20, "Back to the page")
+            time.sleep(1.0 * base.TIME_SCALE)
+            image = centre_of(s, GREEN, "cm-image2")
+            own = centre_of(s, PURPLE, "cm-own2")
+
+            svgs = site.requests.count("/cm.svg")
+            right_click(image)                                  # the image, in a tab of its own
+            menu_has("Open image in new tab", "Copy image address")
+            menu_press("Open image in new tab")
+            wait_for(lambda: site.requests.count("/cm.svg") > svgs, 15, "the image opened in a new tab")
+
+            right_click(own)                                    # the page's own: no menu of ours
+            wait_for(lambda: "/own-menu" in site.requests, 10, "the page's script to hear contextmenu")
+            time.sleep(0.5 * base.TIME_SCALE)
+            check("Find on page" not in [t.strip() for t in b.texts()], f"our menu showed over the page's own: {b.texts()[-10:]}")
+
+            pages = site.requests.count("/cm") + sum(r.startswith("/cm-sent") for r in site.requests)
+            right_click((own[0] + 400, own[1]))                 # the page's: Reload
+            menu_has("Back", "Forward", "Reload", "Find on page", "Open in Chromium")
+            menu_press("Reload")
+            wait_for(lambda: site.requests.count("/cm") + sum(r.startswith("/cm-sent") for r in site.requests) > pages, 10,
+                     "Reload to load the page again")
+            b.close()
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
