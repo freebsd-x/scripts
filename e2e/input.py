@@ -352,3 +352,35 @@ def s_cursor_owner(work):
         finally:
             p.close()
             ed.close()
+
+
+def s_vkb_korean(work):
+    """The on-screen keyboard types: its keys reach a text field as a physical
+    keyboard's do (they used to come as a bare release, which fields ignore), through
+    the input method: its 한/영 key switches to Korean, where g k s r m f make 한글,
+    and back to English."""
+    KEYBOARD = "\u2328"   # (the taskbar's ⌨, as the dump has it)
+    with Session(work, "vkb-korean") as s:
+        sh = MouseDriver(s, "xshell")
+        wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+        time.sleep(2.0 * base.TIME_SCALE)
+        c = MouseDriver(s, "contacts")
+        field = lambda: [t.strip() for t in c.texts()]
+        c.press("Search contacts…")
+        time.sleep(0.5 * base.TIME_SCALE)
+        sh.press(KEYBOARD)
+        wait_for(lambda: "SPACE" in [t.strip() for t in sh.texts()], 5, "the on-screen keyboard")
+
+        def keys(*labels):
+            for label in labels:
+                sh.press(label)
+                time.sleep(0.3 * base.TIME_SCALE)
+
+        keys("h", "i")
+        wait_for(lambda: "hi" in field(), 5, f"its keys typing hi: {field()[:12]}")
+        keys("한/영", "g", "k", "s", "r", "m", "f")
+        keys("한/영")                                       # (back: finishes 글)
+        wait_for(lambda: "hi한글" in field(), 5, f"한/영 then gksrmf making 한글: {field()[:12]}")
+        keys("x")
+        wait_for(lambda: "hi한글x" in field(), 5, f"English again: {field()[:12]}")
+        c.close()

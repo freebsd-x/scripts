@@ -136,6 +136,8 @@ SCENARIOS = {
     "contrast": s_contrast,
     "app-tasks": s_app_tasks,
     "terminal-exit": s_terminal_exit,
+    "terminal-clipboard": s_terminal_clipboard,
+    "vkb-korean": s_vkb_korean,
     "start-quick": s_start_quick,
     "wifi-scan-once": s_wifi_scan_once,
     "sign-in": s_sign_in,

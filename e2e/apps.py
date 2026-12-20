@@ -1729,6 +1729,67 @@ def _terminal_exit(work):
         term.c.close()
 
 
+def s_terminal_clipboard(work):
+    """Copy and paste in the Terminal: a line selected (three clicks) is copied by
+    Ctrl+Shift+C and pasted back by Ctrl+Shift+V; Ctrl+C is the program's ^C even with a
+    selection (a sleep stops); the right button's menu has Copy (only with a selection),
+    Paste, Select all and Find, and its Paste pastes."""
+    saved_shell = os.environ.get("SHELL")
+    os.environ["SHELL"] = "/bin/sh"        # (the compositor's: zsh would stop at its first-run wizard)
+    try:
+        with Session(work, "terminal-clipboard") as s:
+            t = MouseDriver(s, "terminal")
+            lines = lambda: [x.strip() for x in t.texts()]
+            t.type("echo clipword")
+            t.enter()
+            wait_for(lambda: "clipword" in lines(), 5, f"the word printed: {lines()[-8:]}")
+            x, y = [(x, y) for x, y, what in t.screen() if what.strip() == "clipword"][-1]
+            t.ptr.to(t.ox + x + 4, t.oy + y + 6)
+            for state in (1, 0, 1, 0, 1, 0): t.ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, state)
+            time.sleep(0.5 * base.TIME_SCALE)
+            t.key(46, "C", shift=True, ctrl=True)                   # copied
+            time.sleep(0.5 * base.TIME_SCALE)
+            t.type("echo again ")
+            t.key(47, "V", shift=True, ctrl=True)
+            wait_for(lambda: any(l.endswith("echo again clipword") for l in lines()), 5, f"Ctrl+Shift+V to paste it: {lines()[-8:]}")
+            t.enter()
+            wait_for(lambda: "again clipword" in lines(), 5, f"the pasted line run: {lines()[-8:]}")
+
+            t.type("sleep 30")                                      # ^C, a selection or not
+            t.enter()
+            time.sleep(1.0 * base.TIME_SCALE)
+            x, y = [(x, y) for x, y, what in t.screen() if what.strip() == "again clipword"][-1]
+            t.ptr.to(t.ox + x + 4, t.oy + y + 6)
+            for state in (1, 0, 1, 0, 1, 0): t.ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, state)
+            time.sleep(0.5 * base.TIME_SCALE)
+            t.key(46, "c", ctrl=True)
+            t.type("echo stopped")
+            t.enter()
+            wait_for(lambda: "stopped" in lines(), 5, f"Ctrl+C to stop the sleep: {lines()[-8:]}")
+
+            def menu(at):
+                t.ptr.to(*at)
+                t.ptr._inject(INPUT_MOUSE_BUTTON, 273, 1)
+                t.ptr._inject(INPUT_MOUSE_BUTTON, 273, 0)
+                wait_for(lambda: "Select all" in lines(), 5, f"the right button's menu: {lines()[-12:]}")
+            x, y = [(x, y) for x, y, what in t.screen() if what.strip() == "stopped"][-1]
+            menu((t.ox + x + 4, t.oy + y + 6))
+            for item in ("Copy", "Paste", "Find"):
+                check(item in lines(), f"no {item} in the menu: {lines()[-12:]}")
+            t.key(1)                                                # Esc closes it
+            wait_for(lambda: "Select all" not in lines(), 5, "Esc to close the menu")
+            t.type("echo menu ")
+            menu((t.ox + x + 4, t.oy + y + 6))
+            t.press("Paste")                                        # still "clipword"
+            wait_for(lambda: any(l.endswith("echo menu clipword") for l in lines()), 5, f"the menu's Paste: {lines()[-8:]}")
+            t.close()
+    finally:
+        if saved_shell is None:
+            del os.environ["SHELL"]
+        else:
+            os.environ["SHELL"] = saved_shell
+
+
 def s_media(work):
     """What the media apps open really shows and plays, opened at launch and,
     inside the sandbox, through the picker: right colours, moving time, readable
