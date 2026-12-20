@@ -164,6 +164,7 @@ SCENARIOS = {
     "contextmenu": s_contextmenu,
     "downloads": s_downloads,
     "websettings": s_websettings,
+    "webswap": s_webswap,
     "bookmarks": s_bookmarks,
     "tab-session": s_tab_session,
     "select": s_select,

@@ -4,6 +4,7 @@ from . import base
 from .base import *  # the plumbing, and the modules it imports
 from .fakes import *
 import urllib.parse
+import threading
 import zlib
 
 
@@ -1948,5 +1949,70 @@ def s_websettings(work):
             settings()
             says("125%")
             says("☑  Ask where to save each file")
+    finally:
+        site.close()
+
+
+def s_webswap(work):
+    """A link going on to another site (a new process in the window's place) or to a new
+    tab: the old page stays shown till the new one has its page, then it's there at once,
+    the same size (no moment of nothing, no window growing in: that was a blink)."""
+    RED, BLUE, GREEN = (200, 60, 60), (40, 60, 200), (60, 180, 60)
+    site = FakeWebServer(extra={})
+    here, other = f"http://127.0.0.1:{site.port}", f"http://localhost:{site.port}"
+    link = lambda to, extra="": (f"<!doctype html><title>One</title><body style='margin:0;background:rgb(200,60,60)'>"
+                                 f"<a href='{to}'{extra} style='display:block;margin:40px;width:300px;height:120px;background:rgb(40,60,200)'></a>").encode()
+    site.pages["/two"] = ("text/html", b"<!doctype html><title>Two</title><body style='margin:0;background:rgb(60,180,60)'>")
+    site.pages["/to-site"] = ("text/html", link(other + "/two"))
+    site.pages["/to-tab"] = ("text/html", link(here + "/two", " target=_blank"))
+    cap = os.path.join(base.OUT, "freebsdx-headless-capture")
+
+    def counts(ppm):
+        data = open(ppm, "rb").read().split(b"\n", 3)
+        w, h = map(int, data[1].split())
+        pix = data[3]
+        got = {"red": 0, "green": 0}
+        for y in range(0, h, 8):
+            for x in range(0, w, 8):
+                o = (y * w + x) * 3
+                c = (pix[o], pix[o + 1], pix[o + 2])
+                if c == RED: got["red"] += 1
+                elif c == GREEN: got["green"] += 1
+        return got
+
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        for path in ("/to-site", "/to-tab"):
+            with Session(work, "webswap" + path.replace("/", "-")) as s:
+                MouseDriver(s, "xshell")
+                wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+                time.sleep(2.0 * base.TIME_SCALE)
+                b = MouseDriver(s, "browser", here + path)
+                wait_for(lambda: on_screen(s, RED, "sw0") > 20000, 20, f"{path}: the first page")
+                time.sleep(1.5 * base.TIME_SCALE)
+                blue = centre_of(s, BLUE, "sw1")
+                frames, stop = [], [False]
+                def grab():
+                    for i in range(150):
+                        if stop[0]: break
+                        p = os.path.join(s.logs, f"swap{i:03d}.ppm")
+                        subprocess.run([cap, p], env=s.env(), capture_output=True, timeout=15 * base.TIME_SCALE)
+                        frames.append(p)
+                t = threading.Thread(target=grab)
+                t.start()
+                time.sleep(0.3)
+                b.ptr.click(*blue)
+                try:
+                    wait_for(lambda: frames and counts(frames[-1])["green"] > 12000, 15, f"{path}: the second page")
+                    time.sleep(0.5)
+                finally:
+                    stop[0] = True
+                    t.join()
+                seen = [counts(p) for p in frames]
+                full = lambda c: c["red"] > 12000 or c["green"] > 12000
+                gaps = [i for i, c in enumerate(seen) if not full(c)]
+                check(not gaps, f"{path}: {len(gaps)} frame(s) with neither page whole: {[seen[i] for i in gaps[:6]]}")
+                for p in frames:
+                    os.remove(p)
     finally:
         site.close()
