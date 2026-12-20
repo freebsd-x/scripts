@@ -127,6 +127,7 @@ SCENARIOS = {
     "camera": s_camera,
     "root-asks": s_root_asks,
     "auto-sleep": s_auto_sleep,
+    "battery": s_battery,
     "consent": s_consent,
     "screen-reader": s_screen_reader,
     "shell-keyboard": s_shell_keyboard,

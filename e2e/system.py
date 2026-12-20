@@ -49,7 +49,7 @@ def s_sleep(work):
         check("locked screen shown" in log, "it suspended without a locked frame shown")
         locked = log.find("[event] Screen locked (before sleep)")
         check(0 <= locked < log.find(asked), "it didn't lock before it suspended")
-        # The log says so once each, in the form `xlogs --events` finds (ROADMAP 4).
+        # The log says so once each, in the form `xlog --events` finds (ROADMAP 4).
         check(log.count("[event] Desktop started (") == 1, "no single 'Desktop started' event")
         check(0 <= log.find("[event] Going to sleep (") < log.find(asked), "no 'Going to sleep' event before the suspend")
         wait_for(lambda: "[LockService] Lock screen registered." in sess.read_log("compositor"), 10, "the lock screen")
@@ -96,6 +96,79 @@ def s_power(work):
             wait_for(lambda: done(what) == 1, 5, f"{yes} to be asked for")
         ptr.close()
         st.close()
+
+
+def s_battery(work):
+    """A laptop's battery, made up (FBX_TEST_BATTERY): the time left and to full are
+    told; 20% and 10% are noticed, and at 10% Battery Saver goes on, then off again
+    when it's plugged in; nearly empty and still unplugged, it says so and, after the
+    grace (3 s here, a minute for real), locks and sleeps, once; plugged in in time,
+    it stays awake. Each step is an [event] line."""
+    asked = "[Sleep] suspend (headless: not done)"
+    batt = os.path.join(work, "battery.txt")
+    kept = os.path.join(work, "battery", "home", ".freebsdx", "notifications")
+    def battery(on_ac, percent, bits, rate, remaining, full=33000):
+        with open(batt + ".new", "w") as f:
+            f.write(f"{on_ac} {percent} {bits} {rate} {remaining} {full}\n")
+        os.replace(batt + ".new", batt)
+    def state():
+        r = call("com.freebsdx.Power", 0x01)
+        check(r is not None, "no reply to GetPowerState")
+        return struct.unpack("<IIIIII", r[44:68])   # on_ac, life, state, left, to full, critical
+    notices = lambda: re.findall(r"^(?:title|message)=(.*)$", open(kept).read(), re.M) if os.path.exists(kept) else []
+    battery(0, 15, 1, 8000, 20000)                  # 20 Wh at 8 W: 2 h 30 min
+    sess = Session(work, "battery")
+    sess.start("compositor", [os.path.join(base.OUT, "freebsdx"), "--headless"],
+               FBX_TEST_BATTERY=batt, FBX_TEST_BATTERY_GRACE="3")
+    try:
+        wait_for(lambda: os.path.exists(SOCK), 15, "the compositor socket")
+        time.sleep(1.0)
+        sess.shell()
+        st = state()
+        check(st[:4] == (0, 15, 0, 150) and st[5] == 0, f"on battery at 15%: {st}")
+        wait_for(lambda: "Battery low: 15%" in notices(), 10, "the 20% notice")
+        xshell = lambda: sess.read_log("xshell")
+        battery(0, 9, 1, 8000, 3000)
+        wait_for(lambda: "[event] Battery Saver on: battery at 9%" in xshell(), 10, "Battery Saver on at 10%")
+        wait_for(lambda: "Battery low: 9%" in notices(), 10, "the 10% notice")
+        check("Battery Saver is on. Plug in soon." in notices(), f"the 10% notice: {notices()}")
+        battery(1, 9, 2, 20000, 3000)               # charging: 30 Wh to go at 20 W, 1 h 30 min
+        wait_for(lambda: "[event] Plugged in (battery 9%)" in sess.read_log("compositor"), 10, "the plug-in event")
+        wait_for(lambda: "[event] Battery Saver off: plugged in" in xshell(), 10, "Battery Saver off when plugged in")
+        st = state()
+        check(st[:3] == (1, 9, 1) and st[4] == 90, f"charging: {st}")
+        # Nearly empty, and plugged in before the grace is up: awake.
+        battery(0, 4, 1, 8000, 1300)
+        wait_for(lambda: "[event] [WARN] Battery nearly empty (4%): going to sleep in 3 s" in sess.read_log("compositor"), 10,
+                 "the nearly-empty event")
+        check(state()[5] == 1, "not told as critical")
+        battery(1, 4, 2, 20000, 1300)
+        time.sleep(5)
+        check(asked not in sess.read_log("compositor"), "it slept though it was plugged in in time")
+        # Nearly empty and left so: asleep, locked first, once.
+        battery(0, 4, 5, 8000, 1300)                # discharging + the battery's own critical bit
+        wait_for(lambda: asked in sess.read_log("compositor"), 15, "the sleep when nearly empty")
+        log = sess.read_log("compositor")
+        check("[event] [WARN] Battery nearly empty (4%), still unplugged: going to sleep" in log, "no event before it slept")
+        locked = log.find("[event] Screen locked (before sleep)")
+        check(0 <= locked < log.find(asked), "it didn't lock before it slept")
+        check(any("goes to sleep in a minute" in n for n in notices()), f"the nearly-empty notice: {notices()}")
+        time.sleep(1.0)
+        check(sess.read_log("compositor").count(asked) == 1, "it asked to sleep more than once")
+    finally:
+        sess.__exit__(None, None, None)
+    # A desktop with no battery says none, and is never "nearly empty".
+    battery(1, 100, 7, 0, 0)
+    sess = Session(work, "no-battery")
+    sess.start("compositor", [os.path.join(base.OUT, "freebsdx"), "--headless"], FBX_TEST_BATTERY=batt)
+    try:
+        wait_for(lambda: os.path.exists(SOCK), 15, "the compositor socket")
+        time.sleep(2.0)
+        st = state()
+        check(st[2] == 3 and st[5] == 0, f"no battery: {st}")
+        check("Battery nearly empty" not in sess.read_log("compositor"), "a desktop was nearly empty")
+    finally:
+        sess.__exit__(None, None, None)
 
 
 def s_auto_sleep(work):

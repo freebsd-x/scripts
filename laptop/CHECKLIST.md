@@ -21,15 +21,22 @@ instead), or **n/a**.
    - Expect: the battery icon shows a percentage and stops showing the plug within
      a few seconds. Plug it back in: the plug returns.
    - Note how long each change took.
+   - Log: `[event] On battery (N%)`, then `[event] Plugged in (battery N%)`.
 2. **Battery in Settings.** Open Settings, Power, Battery; and Battery Health in Quick Settings.
-   - Expect: the same percentage as the taskbar, and a time left while unplugged.
-     Battery Health shows the battery's wear.
+   - Expect: the same percentage as the taskbar, and a time left while unplugged
+     ("2 h 10 min left", also in Quick Settings). Plugged in and charging: "Charging,
+     full in …". Battery Health shows the battery's wear.
+   - Running low (only if you're happy to run it down, plugged in nearby): at 20% a
+     "Battery low" notice; at 10% another, and Battery Saver turns on by itself (the
+     screen dims to 30%); plugging in turns it off again. At 5% a "Plug in now" notice,
+     and a minute later, still unplugged, it locks and sleeps.
+   - Log: `[event] Battery Saver on: battery at N%`, `[event] [WARN] Battery nearly empty …`.
 3. **Sleep from the menu.** Choose Sleep from the power menu. Wait 30 seconds, then
    press a key or open the lid.
    - Expect: the screen goes dark and the power light changes.
    - On wake, expect the lock screen. After you log in, expect all of these to
      work again: Wi-Fi, sound, the touchpad, and the brightness keys.
-   - Log: `[event] Going to sleep …`, then `[event] Woke from sleep …` (`xlogs --events`).
+   - Log: `[event] Going to sleep …`, then `[event] Woke from sleep …` (`xlog --events`).
 4. **Close the lid.** In Settings, Power, set "When Lid Closes" to Sleep.
    Close the lid for 30 seconds, then open it.
    - Expect: the same as test 3.
