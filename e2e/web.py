@@ -1577,6 +1577,83 @@ def s_select(work):
         site.close()
 
 
+def test_pdf(title):
+    """A small PDF of one page saying `title`."""
+    objects = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Count 1/Kids[4 0 R]>>",
+               "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+               "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 5 0 R/Resources<</Font<</F1 3 0 R>>>>>>"]
+    text = f"BT /F1 48 Tf 40 600 Td ({title}) Tj ET"
+    objects.append(f"<</Length {len(text)}>>stream\n{text}\nendstream")
+    out, at = "%PDF-1.5\n", []
+    for n, o in enumerate(objects, 1):
+        at.append(len(out))
+        out += f"{n} 0 obj\n{o}\nendobj\n"
+    end = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n" + "".join(f"{a:010d} 00000 n \n" for a in at)
+    out += f"trailer<</Size {len(objects) + 1}/Root 1 0 R>>\nstartxref\n{end}\n%%EOF\n"
+    return out.encode()
+
+
+def s_webpdf(work):
+    """A PDF gone to in the Browser opens in the PDF Viewer, as Edge shows one: it's kept in
+    Downloads and the page stays (the downloads list not opened for it); gone to in a
+    Browser of its own, the page says it's opening there. One the site sends as an
+    attachment is only downloaded."""
+    YELLOW, GREEN = (230, 200, 40), (40, 180, 90)
+    guide, form = test_pdf("Handbook guide"), test_pdf("Tax form")
+    box = lambda c: f"display:block;margin:30px 40px;width:200px;height:70px;background:rgb({c})"
+    page = (f"<!doctype html><title>Papers</title><body style='margin:0;background:#fff'>"
+            f"<a href='/guide.pdf' style='{box('230,200,40')}'></a>"
+            f"<a href='/form.pdf' style='{box('40,180,90')}'></a>").encode()
+    site = FakeWebServer(
+        extra={"/papers": ("text/html", page), "/guide.pdf": ("application/pdf", guide), "/form.pdf": ("application/pdf", form),
+               "/manual.pdf": ("application/pdf", guide)},
+        headers={"/form.pdf": [("Content-Disposition", 'attachment; filename="form.pdf"')]})
+    viewer = os.path.join(base.OUT, "pdfviewer")
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "webpdf") as s:
+            s.start("xshell", [os.path.join(base.OUT, "xshell")])
+            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            time.sleep(2.0 * base.TIME_SCALE)
+            folder = os.path.join(s.home, "Downloads")
+            got = lambda name: open(os.path.join(folder, name), "rb").read() if os.path.exists(os.path.join(folder, name)) else None
+            titled = lambda name: re.findall(r"PDF Viewer — ([^\n\"']+?\.pdf)", s.read_log("compositor"))
+            b = MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/papers")
+            wait_for(lambda: on_screen(s, GREEN, "pdf0") > 1000, 20, "the page")
+            time.sleep(1.0 * base.TIME_SCALE)
+            yellow, green = centre_of(s, YELLOW, "pdf-y"), centre_of(s, GREEN, "pdf-g")
+            shown = lambda: [t.strip() for t in b.texts()]
+
+            b.ptr.click(*yellow)                                # shown: in the PDF Viewer
+            wait_for(lambda: got("guide.pdf") == guide, 20, f"guide.pdf in Downloads: {os.listdir(folder) if os.path.isdir(folder) else 'no folder'}")
+            wait_for(lambda: procs_running(viewer) == 1, 15, "the PDF Viewer to open it")
+            wait_for(lambda: "guide.pdf" in titled("guide.pdf"), 10, f"guide.pdf in its title: {titled('')}")
+            check("Open folder" not in shown(), "the downloads list opened for a PDF shown")
+            kill_session(r"(^|/)pdfviewer( |$)")              # (its window was over the page)
+            wait_for(lambda: procs_running(viewer) == 0, 10, "the PDF Viewer closed")
+            time.sleep(1.0 * base.TIME_SCALE)
+            check(on_screen(s, YELLOW, "pdf1") > 1000, "the page went away for the PDF")
+
+            b.ptr.click(*green)                                 # an attachment: only kept
+            wait_for(lambda: got("form.pdf") == form, 20, f"form.pdf in Downloads: {os.listdir(folder)}")
+            wait_for(lambda: "Open folder" in shown() and "form.pdf" in shown(), 5, f"the list showing it: {shown()[-12:]}")
+            time.sleep(2.0 * base.TIME_SCALE)
+            check(procs_running(viewer) == 0, f"a PDF Viewer for an attachment ({procs_running(viewer)} running)")
+            check("form.pdf" not in titled(""), "the attachment opened")
+            b.close()
+
+            # Gone to in a Browser of its own: it says where it's gone.
+            c = AppDriver(s, "browser", f"http://127.0.0.1:{site.port}/manual.pdf")
+            wait_for(lambda: "Opening in PDF Viewer" in [t.strip() for t in c.texts()], 15, f"what it says: {c.texts()[-8:]}")
+            wait_for(lambda: got("manual.pdf") == guide, 20, f"manual.pdf in Downloads: {os.listdir(folder)}")
+            wait_for(lambda: "manual.pdf" in titled(""), 15, f"manual.pdf in the PDF Viewer: {titled('')}")
+            c.close()
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_downloads(work):
     """Downloads in the Browser: a file the server sends as an attachment goes to
     ~/Downloads, whole, while the page stays; an <a download> link too, under its name; a
