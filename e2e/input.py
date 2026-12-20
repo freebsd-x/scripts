@@ -317,8 +317,8 @@ def s_dnd_stays(work):
                 return int(x) + int(w) // 2, int(y) + int(h) // 2, label
             raise Failed("there's no Do Not Disturb tile")
 
-        d.press("🔊")
-        time.sleep(1.5 * base.TIME_SCALE)
+        quick_tiles(s, d)
+        time.sleep(0.5 * base.TIME_SCALE)
         x, y, before = tile()
         d.ptr.click(d.ox + x, d.oy + y)
         time.sleep(1.0 * base.TIME_SCALE)

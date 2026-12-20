@@ -672,4 +672,26 @@ def window_top(ppm, x, below_y):
 
 
 # What `from .base import *` gives: everything but the two settings read live.
+def control_at(s, d, label):
+    """The middle of the shell's control whose label is `label` (its accessible name,
+    from the ui-dump), or None."""
+    d.screen()
+    block = s.read_log("xshell").rsplit("[ui-dump] begin", 1)[1]
+    for x, y, w, h, l in re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in [^|\n]*\|([^\n]*)", block):
+        if l.split("|")[-1] == label:
+            return int(x) + int(w) // 2, int(y) + int(h) // 2
+    return None
+
+
+def quick_tiles(s, d):
+    """Open Quick Settings on its tiles: the sound icon opens it on the sound outputs
+    (with the volume), and Back goes to the tiles."""
+    d.press("\U0001F50A")
+    wait_for(lambda: control_at(s, d, "Back"), 5, "the sound icon to open Quick Settings on the sound outputs")
+    x, y = control_at(s, d, "Back")
+    d.ptr.click(d.ox + x, d.oy + y)
+    wait_for(lambda: control_at(s, d, "Choose the tiles"), 5, "Back to the tiles")
+
+
 __all__ = [n for n in dir() if not n.startswith('_') and n not in ('OUT', 'TIME_SCALE')]
+

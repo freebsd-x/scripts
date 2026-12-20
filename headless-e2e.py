@@ -141,6 +141,7 @@ SCENARIOS = {
     "vkb-korean": s_vkb_korean,
     "start-quick": s_start_quick,
     "wifi-scan-once": s_wifi_scan_once,
+    "quick-wifi": s_quick_wifi,
     "sign-in": s_sign_in,
     "accounts": s_accounts,
     "dnd-stays": s_dnd_stays,

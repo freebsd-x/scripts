@@ -961,7 +961,7 @@ def s_start_quick(work):
         wait_for(lambda: config("shell.interrupt") == "Mail,Clock", 8, f"who may interrupt carried over: {config('shell.interrupt')}")
 
         # Quick Settings: the twelve tiles, the sliders, the battery.
-        d.press("🔊")
+        quick_tiles(s, d)
         first = ["Wi-Fi", "Bluetooth", "Airplane Mode", "Do Not Disturb", "Night Light", "Dark Mode", "Battery Saver", "Microphone",
                  "Keep Awake", "VPN", "Screen Capture", "Game Mode"]
         shown = labels()
@@ -1037,8 +1037,7 @@ def s_wifi_scan_once(work):
         time.sleep(1.5 * base.TIME_SCALE)
         scans = lambda: s.read_log("compositor").count("Wi-Fi scan on")
         before = scans()
-        d.press("🔊")                                             # Quick Settings
-        time.sleep(1.0 * base.TIME_SCALE)
+        quick_tiles(s, d)                                         # Quick Settings
         d.screen()
         block = s.read_log("xshell").rsplit("[ui-dump] begin", 1)[1]
         wifi = [(int(x) + int(w) // 2, int(y) + int(h) // 2, l.split("|")[-1])
@@ -1051,6 +1050,76 @@ def s_wifi_scan_once(work):
         time.sleep(15 * base.TIME_SCALE)                           # (it looped every second or two)
         n = scans() - before
         check(n <= 2, f"{n} Wi-Fi scans in 15 s after opening the list once (it scans again on each scan's end)")
+
+
+def s_quick_wifi(work):
+    """Quick Settings' Wi-Fi tile: its "›" (a third of the tile now) opens the list
+    without turning Wi-Fi off (a thin strip at its edge made that tap turn it off); the
+    tile turns it off, and on again goes back to the saved network (it did nothing:
+    a network had to be chosen again). Against a fake wpa_supplicant (FBX_TEST_WPA):
+    the computer's own Wi-Fi is never touched, and nothing is tapped until the fake
+    is seen to be the one asked."""
+    import socket, threading
+    fake = tempfile.mkdtemp(prefix="fbx-wpa.")
+    heard, stop = [], threading.Event()
+    joined = [True]                          # the fake's state: on a network, or not
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    srv.bind(os.path.join(fake, "wlan0"))
+    srv.settimeout(0.2)
+    def serve():
+        while not stop.is_set():
+            try: cmd, who = srv.recvfrom(4096)
+            except OSError: continue
+            cmd = cmd.decode(errors="replace")
+            heard.append(cmd)
+            if cmd == "DISCONNECT": joined[0] = False
+            if cmd == "RECONNECT": joined[0] = True
+            say = (b"wpa_state=COMPLETED\nssid=FakeNet\n" if joined[0] else b"wpa_state=DISCONNECTED\n") if cmd == "STATUS" else b"OK\n"
+            try: srv.sendto(say, who)
+            except OSError: pass
+    threading.Thread(target=serve, daemon=True).start()
+    old = os.environ.get("FBX_TEST_WPA")
+    os.environ["FBX_TEST_WPA"] = fake
+    try:
+        with Session(work, "quick-wifi") as s:
+            d = MouseDriver(s, "xshell")
+            time.sleep(1.5 * base.TIME_SCALE)
+            # The Wi-Fi icon opens Quick Settings on its networks (Look Again is there).
+            net = [(x, y) for x, y, t in d.screen() if y > 1000 and t.strip().startswith("\u2581")]
+            if net:
+                d.ptr.click(d.ox + net[0][0] + 5, d.oy + net[0][1] + 6)
+                wait_for(lambda: control_at(s, d, "Look for networks again"), 5, "the Wi-Fi icon to open on the networks")
+                d.key(1); time.sleep(1.0 * base.TIME_SCALE)
+            quick_tiles(s, d)                                         # Quick Settings
+            def control(want):
+                d.screen()
+                block = s.read_log("xshell").rsplit("[ui-dump] begin", 1)[1]
+                found = [(int(x), int(y), int(w), int(h), l.split("|")[-1])
+                         for x, y, w, h, l in re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in [^|\n]*\|([^\n]*)", block)
+                         if want(l.split("|")[-1])]
+                check(found, f"no such control in Quick Settings: {want}")
+                return found[0]
+            x, y, w, h, _ = control(lambda l: l == "More about Wi-Fi")
+            check(w >= 30, f"the Wi-Fi tile's \u203a is {w} px wide: easy to miss")
+            d.ptr.click(d.ox + x + w // 2, d.oy + y + h // 2)        # its list
+            wait_for(lambda: "SCAN" in heard, 8, f"the list's scan, at the fake: {heard}")
+            check("DISCONNECT" not in heard, f"opening the list turned Wi-Fi off: {heard}")
+            d.key(1)                                                  # Esc: back
+            time.sleep(1.0 * base.TIME_SCALE)
+            if not any(t.strip() == "More about Wi-Fi" for _, _, t in d.screen()):
+                quick_tiles(s, d)
+            x, y, w, h, _ = control(lambda l: l.startswith("Wi-Fi, "))  # the tile ("Wi-Fi, on")
+            d.ptr.click(d.ox + x + w // 2, d.oy + y + h // 2)
+            wait_for(lambda: "DISCONNECT" in heard, 5, f"the tile to turn Wi-Fi off: {heard}")
+            wait_for(lambda: control(lambda l: l.startswith("Wi-Fi, "))[4] == "Wi-Fi, off", 5, "the tile to show it off")
+            d.ptr.click(d.ox + x + w // 2, d.oy + y + h // 2)        # and on again
+            wait_for(lambda: "RECONNECT" in heard, 5, f"on again to reconnect: {heard}")
+    finally:
+        stop.set()
+        srv.close()
+        if old is None: os.environ.pop("FBX_TEST_WPA", None)
+        else: os.environ["FBX_TEST_WPA"] = old
+        shutil.rmtree(fake, ignore_errors=True)
 
 
 def s_accounts(work):

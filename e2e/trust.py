@@ -86,6 +86,7 @@ def s_gates(work):
                    ("com.freebsdx.Power", 0x02, b""),          # Sleep
                    ("com.freebsdx.System", 0x02, b""),         # Shut Down
                    ("com.freebsdx.Window", 0x02, struct.pack("<I", 999)),
+                   ("com.freebsdx.MicMute", 0x02, struct.pack("<I", 1)),   # muting: the shell's
                    # Not listed for apps (xbus_policy.h): closed by default. Only
                    # the harmless list op: a broken gate mustn't unload anything.
                    ("com.freebsdx.KernelModules", 0x01, struct.pack("<I", 0)),
@@ -96,6 +97,9 @@ def s_gates(work):
         check(log.count("DENIED") >= len(refused), "denials weren't logged")
         check(call("com.freebsdx.Configuration", 0x01, key) is not None, "a config read was refused")
         check(call("com.freebsdx.Power", 0x01) is not None, "a power-state read was refused")
+        # Whether the microphone is muted: the Assistant asks before it listens (it
+        # was refused, with no answer, so voice never started).
+        check(call("com.freebsdx.MicMute", 0x01) is not None, "the microphone's state was refused")
         # 32 non-zero name bytes and a non-zero payload: strcmp on that name
         # used to read on past the message.
         c = connect()
