@@ -165,6 +165,7 @@ SCENARIOS = {
     "downloads": s_downloads,
     "websettings": s_websettings,
     "webswap": s_webswap,
+    "websearch": s_websearch,
     "bookmarks": s_bookmarks,
     "tab-session": s_tab_session,
     "select": s_select,

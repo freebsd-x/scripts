@@ -1950,6 +1950,7 @@ def s_websettings(work):
             settings()
             says("125%")
             says("☑  Ask where to save each file")
+
     finally:
         site.close()
 
@@ -2015,5 +2016,58 @@ def s_webswap(work):
                 check(not gaps, f"{path}: {len(gaps)} frame(s) with neither page whole: {[seen[i] for i in gaps[:6]]}")
                 for p in frames:
                     os.remove(p)
+    finally:
+        site.close()
+
+
+def s_websearch(work):
+    """Words typed in the address field are searched for, as in Chromium: with Naver to
+    start with, or the engine picked in Settings (kept for the next start); an address is
+    gone to; "?" first searches whatever follows. (No site handoff: the one process, its
+    address field read. Only the address asked for is checked.)"""
+    GREEN = (40, 180, 90)
+    site = FakeWebServer(extra={"/page": ("text/html", b"<!doctype html><title>P</title><body style='margin:0;background:rgb(40,180,90)'>")})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "websearch") as s:
+            MouseDriver(s, "xshell")
+            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            time.sleep(2.0 * base.TIME_SCALE)
+            u = lambda p: f"http://127.0.0.1:{site.port}{p}"
+
+            def start():
+                d = MouseDriver(s, "browser", u("/page"), env={"XWEB_NO_HANDOFF": "1"})
+                wait_for(lambda: on_screen(s, GREEN, "ws0") > 1000, 20, "the page")
+                return d
+            b = start()
+            def address():
+                b.texts()
+                found = re.findall(r"control [^\n]* in TextInput\|([^|\n]*)\|Address", s.read_log("browser"))
+                return found[-1] if found else ""
+            def goes(typed, want):
+                b.key(32, alt=True)
+                b.type(typed)
+                b.enter()
+                wait_for(lambda: address() == want, 8, f"{typed!r} to go to {want}, not {address()!r}")
+
+            goes("freebsd handbook", "https://search.naver.com/search.naver?query=freebsd+handbook")
+            b.press("Favourites")
+            b.press("Settings")
+            wait_for(lambda: "Search engine" in [t.strip() for t in b.texts()], 5, "the settings")
+            b.press("Bing")
+            time.sleep(0.8 * base.TIME_SCALE)                   # (kept within half a second)
+            b.key(1)
+            goes("free bsd 한글", "https://www.bing.com/search?q=free+bsd+%ED%95%9C%EA%B8%80")
+            goes("?example.com", "https://www.bing.com/search?q=example.com")
+            goes("freebsd", "https://www.bing.com/search?q=freebsd")
+            goes("example.com/a b", "https://www.bing.com/search?q=example.com%2Fa+b")
+            goes(u("/page"), u("/page"))
+            goes(f"localhost:{site.port}/page", f"https://localhost:{site.port}/page")   # (https, as before)
+
+            kill_session(os.path.join(base.OUT, "browser"))
+            time.sleep(1.0 * base.TIME_SCALE)
+            b.c.close()
+            b = start()
+            goes("kept", "https://www.bing.com/search?q=kept")
     finally:
         site.close()
