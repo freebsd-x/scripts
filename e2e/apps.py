@@ -3073,3 +3073,135 @@ def s_assistant_name(work):
                   "the rename started a new chat")
         finally:
             server.close()
+
+
+def s_assistant_speak(work):
+    """Answers read aloud: with Read aloud on, the answer's words (not its markdown)
+    go to the voice helper (a fake one here: Piper isn't run), the first sentence on
+    its own, and its sound plays. Stop stops it at once and nothing more is said. Set
+    to "When I ask by voice" in Settings, a typed question isn't read aloud."""
+    import http.server
+    import json
+
+    answers = {
+        "weather": "It's **sunny** today.\n- Take a hat\n- Drink water",
+        "long story": "Once upon a time. There was a small fox in the woods. It liked the snow very much. The end.",
+        "again": "Still sunny.",
+    }
+
+    class Fake:
+        """Answers a POST with `answer(body)`: (status, content type, bytes)."""
+        def __init__(self, answer):
+            self.requests = []
+            outer = self
+
+            class Handler(http.server.BaseHTTPRequestHandler):
+                def do_POST(self):
+                    body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+                    outer.requests.append(body)
+                    code, kind, data = answer(body)
+                    self.send_response(code)
+                    self.send_header("Content-Type", kind)
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+
+                def log_message(self, *a):
+                    pass
+
+            self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            self.port = self.httpd.server_address[1]
+            threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+        def close(self):
+            self.httpd.shutdown()
+            self.httpd.server_close()
+
+    def chat(body):
+        asked = [m["content"] for m in body["messages"] if m["role"] == "user"][-1]
+        reply = {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": answers[asked]}}]}
+        return 200, "application/json", json.dumps(reply).encode()
+
+    per_char = {"value": 0.04}     # seconds of sound for each character said
+
+    def speech(body):
+        # Silence: the test session's sound service plays through the real sound card.
+        n = int(len(body["text"]) * per_char["value"] * 44100)
+        return 200, "audio/L16; rate=44100; channels=2", bytes(4 * n)
+
+    def allow(s, consents, what):
+        wait_for(lambda: s.read_log("compositor").count("Consent: asking") > consents, 20, f"the consent prompt for {what}")
+        h, x, y = map(int, wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")),
+                                    10, "the consent card")[-1])
+        ptr = Pointer()
+        ptr.click(x + 425, y + h - 61)
+        ptr.close()
+
+    with Session(work, "assistant-speak", strict=True) as s:
+        ai, voice = Fake(chat), Fake(speech)
+        try:
+            store = os.path.join(s.home, ".freebsdx-assistant")
+            os.makedirs(store, mode=0o700, exist_ok=True)
+            kept = os.path.join(store, "settings.json")
+            with open(kept, "w") as f:
+                json.dump({"server": "custom-openai", "speak": "always",
+                           "voice_server": f"http://127.0.0.1:{voice.port}/v1",
+                           "servers": {"custom-openai": {"url": f"http://127.0.0.1:{ai.port}/v1", "model": "fake-model"}}}, f)
+            s.shell()
+            app = MouseDriver(s, "assistant")
+            shown = lambda t: any(x.strip() == t for x in app.texts())
+            reading = lambda: any(x.startswith("Reading the answer aloud") for x in app.texts())
+            log = lambda: s.read_log("compositor")
+            # Sounds played and stopped (the Assistant's are the only ones here).
+            opened = lambda: len(re.findall(r"\[AudioService\] Stream \d+ opened by ", log()))
+            closed = lambda: len(re.findall(r"\[AudioService\] Stream \d+ closed\.", log()))
+            said = lambda: [r["text"] for r in voice.requests]
+
+            # Read aloud: the words, the first sentence on its own, and they're played.
+            consents = log().count("Consent: asking")
+            app.type("weather")
+            app.enter()
+            allow(s, consents, "the AI server")
+            wait_for(lambda: any("sunny" in t for t in app.texts()), 20, f"the answer ({app.texts()[-6:]})")
+            allow(s, consents + 1, "the voice helper")
+            wait_for(lambda: len(voice.requests) >= 2, 20, f"the answer sent to the voice helper: {said()}")
+            check(said() == ["It's sunny today.", "Take a hat. Drink water."], f"what was to be said: {said()}")
+            wait_for(lambda: opened() >= 2, 10, "the two parts to be played")
+            wait_for(lambda: not reading() and not shown("Stop"), 10, f"reading aloud to finish ({app.texts()[-4:]})")
+
+            # Stop while it's speaking: silent at once, nothing more said.
+            per_char["value"] = 0.3                                   # ~5 s for the first sentence
+            app.ptr.click(app.ox + 300, app.where("Send")[1])
+            time.sleep(0.3 * base.TIME_SCALE)
+            before, plays = len(voice.requests), opened()
+            app.type("long story")
+            app.enter()
+            wait_for(lambda: opened() > plays and reading(), 20, f"the story to be read aloud ({app.texts()[-4:]})")
+            check(said()[before] == "Once upon a time.", f"the first part: {said()[before:]}")
+            app.press("Stop")
+            wait_for(lambda: closed() >= opened(), 3, f"the sound to stop: {opened()} played, {closed()} stopped")
+            time.sleep(6 * base.TIME_SCALE)                           # (the next part would have played by now)
+            check(opened() == plays + 1, f"more was played after Stop: {opened() - plays} parts")
+            check(not reading() and not shown("Stop"), f"still reading aloud after Stop: {app.texts()[-4:]}")
+
+            # "When I ask by voice", chosen in Settings: a typed question isn't read aloud.
+            app.press("Settings")
+            wait_for(lambda: shown("Read aloud"), 5, f"the Read aloud choice ({app.texts()[:14]})")
+            app.press(lambda t: t.strip().startswith("Always"))
+            wait_for(lambda: shown("When I ask by voice"), 5, f"the choices ({app.texts()[:20]})")
+            app.press("When I ask by voice")
+            time.sleep(0.3 * base.TIME_SCALE)
+            app.press("Save")
+            wait_for(lambda: not shown("Save"), 8, "Settings to close")
+            check(json.load(open(kept)).get("speak") == "voice", f"not kept: {open(kept).read()[:300]}")
+            app.ptr.click(app.ox + 300, app.where("Send")[1])
+            time.sleep(0.3 * base.TIME_SCALE)
+            before = len(voice.requests)
+            app.type("again")
+            app.enter()
+            wait_for(lambda: any("Still sunny" in t for t in app.texts()), 20, f"the third answer ({app.texts()[-6:]})")
+            time.sleep(2 * base.TIME_SCALE)
+            check(len(voice.requests) == before, f"a typed question was read aloud: {said()[before:]}")
+        finally:
+            ai.close()
+            voice.close()
