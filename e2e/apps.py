@@ -3078,8 +3078,10 @@ def s_assistant_name(work):
 def s_assistant_speak(work):
     """Answers read aloud: with Read aloud on, the answer's words (not its markdown)
     go to the voice helper (a fake one here: Piper isn't run), the first sentence on
-    its own, and its sound plays. Stop stops it at once and nothing more is said. Set
-    to "When I ask by voice" in Settings, a typed question isn't read aloud."""
+    its own, and its sound plays. A streamed answer is read as it's written: its first
+    sentence is said while the rest is still to come. Stop stops it at once and nothing
+    more is said. Set to "When I ask by voice" in Settings, a typed question isn't read
+    aloud."""
     import http.server
     import json
 
@@ -3087,6 +3089,7 @@ def s_assistant_speak(work):
         "weather": "It's **sunny** today.\n- Take a hat\n- Drink water",
         "long story": "Once upon a time. There was a small fox in the woods. It liked the snow very much. The end.",
         "again": "Still sunny.",
+        "slow story": "",
     }
 
     class Fake:
@@ -3100,6 +3103,20 @@ def s_assistant_speak(work):
                     body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
                     outer.requests.append(body)
                     code, kind, data = answer(body)
+                    if kind == "text/event-stream":       # `data`: the events, and Events to wait on
+                        self.send_response(code)
+                        self.send_header("Content-Type", kind)
+                        self.end_headers()
+                        for piece in data:
+                            if isinstance(piece, threading.Event):
+                                piece.wait(30)
+                                continue
+                            self.wfile.write(b"data: " + json.dumps(piece).encode() + b"\n\n")
+                            self.wfile.flush()
+                            time.sleep(0.05)
+                        self.wfile.write(b"data: [DONE]\n\n")
+                        self.wfile.flush()
+                        return
                     self.send_response(code)
                     self.send_header("Content-Type", kind)
                     self.send_header("Content-Length", str(len(data)))
@@ -3117,8 +3134,16 @@ def s_assistant_speak(work):
             self.httpd.shutdown()
             self.httpd.server_close()
 
+    gate = threading.Event()               # set: the streamed answer's rest may come
+    streamed = ["The fox ", "woke up", " early. It ", "was cold", " outside", ". It ran ", "to the river."]
+
     def chat(body):
         asked = [m["content"] for m in body["messages"] if m["role"] == "user"][-1]
+        if asked == "slow story":
+            d = lambda delta, finish=None: {"choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+            pieces = [d({"role": "assistant", "content": ""})] + [d({"content": w}) for w in streamed[:3]]
+            pieces += [gate] + [d({"content": w}) for w in streamed[3:]] + [d({}, "stop")]
+            return 200, "text/event-stream", pieces
         reply = {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": answers[asked]}}]}
         return 200, "application/json", json.dumps(reply).encode()
 
@@ -3168,6 +3193,22 @@ def s_assistant_speak(work):
             check(said() == ["It's sunny today.", "Take a hat. Drink water."], f"what was to be said: {said()}")
             wait_for(lambda: opened() >= 2, 10, "the two parts to be played")
             wait_for(lambda: not reading() and not shown("Stop"), 10, f"reading aloud to finish ({app.texts()[-4:]})")
+
+            # Read as it's written: the first sentence is said while the rest is held back.
+            app.ptr.click(app.ox + 300, app.where("Send")[1])
+            time.sleep(0.3 * base.TIME_SCALE)
+            before = len(voice.requests)
+            app.type("slow story")
+            app.enter()
+            wait_for(lambda: len(voice.requests) > before, 20, f"the first sentence said while it's written ({app.texts()[-4:]})")
+            check(said()[before:] == ["The fox woke up early."], f"said before the rest came: {said()[before:]}")
+            check(not any("river" in t for t in app.texts()), "the answer was already whole")
+            gate.set()
+            wait_for(lambda: any("to the river." in t for t in app.texts()), 20, f"the rest of the answer ({app.texts()[-4:]})")
+            wait_for(lambda: "".join(said()[before:]).endswith("It ran to the river."), 20, f"the rest said: {said()[before:]}")
+            check(" ".join(said()[before:]) == "The fox woke up early. It was cold outside. It ran to the river.",
+                  f"what was said of it: {said()[before:]}")
+            wait_for(lambda: not reading() and not shown("Stop"), 15, f"reading aloud to finish ({app.texts()[-4:]})")
 
             # Stop while it's speaking: silent at once, nothing more said.
             per_char["value"] = 0.3                                   # ~5 s for the first sentence
