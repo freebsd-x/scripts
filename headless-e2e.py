@@ -166,6 +166,7 @@ SCENARIOS = {
     "websettings": s_websettings,
     "webswap": s_webswap,
     "websearch": s_websearch,
+    "webframes": s_webframes,
     "bookmarks": s_bookmarks,
     "tab-session": s_tab_session,
     "select": s_select,

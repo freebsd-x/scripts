@@ -612,7 +612,9 @@ def s_webnav(work):
     url = lambda path: f"http://127.0.0.1:{site.port}{path}"
     SCAN = dict(zip("abcdefghijklmnopqrstuvwxyz", [30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44]))
     try:
-        # Unless told otherwise, a page can't reach this machine.
+        # Unless told otherwise, a page can't reach this machine. (Not told by a scenario
+        # run before this one.)
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
         with Session(work, "webnav-private") as s:
             s.shell()
             p = s.start("xwebview", [os.path.join(base.OUT, "xwebview"), url("/first")])
@@ -2070,4 +2072,58 @@ def s_websearch(work):
             b = start()
             goes("kept", "https://www.bing.com/search?q=kept")
     finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
+def s_webframes(work):
+    """Frames as reCAPTCHA uses them: one hidden away (visibility:hidden, far off the page)
+    is loaded all the same and laid out at its size for its script to measure; it finds
+    the page's other frame by name (parent.frames.a) and they talk by postMessage, each
+    answering the event's source. The page turns green once it's all been done."""
+    GREEN, BLUE = (40, 180, 90), (40, 40, 220)
+    top = b"""<!doctype html><title>Frames</title><body style='margin:0;background:rgb(220,40,40)'>
+<iframe name="a" src="/a" width="200" height="100" style="border:0"></iframe>
+<div style="visibility:hidden;position:absolute;top:-10000px;left:0"><iframe name="b" src="/b" width="400" height="300"></iframe></div>
+<script>
+addEventListener('message', (e) => {
+  if (typeof e.data !== 'string' || !e.data.startsWith('done ')) return;
+  console.log('webframes: ' + e.data);
+  document.body.style.background = e.data === 'done 400 300 pong' ? 'rgb(40,180,90)' : 'rgb(40,40,220)';
+});
+</script>"""
+    a = b"""<!doctype html><body style='margin:0;background:rgb(40,180,90)'><script>
+addEventListener('message', (e) => { if (e.data && e.data.ping) e.source.postMessage('pong', '*'); });
+</script>"""
+    bf = b"""<!doctype html><body style='margin:0'><div id="d">Select all squares with <b>buses</b></div><script>
+const r = document.body.getBoundingClientRect();
+const size = Math.round(r.width) + ' ' + Math.round(innerHeight);
+let answered = false;
+addEventListener('message', (e) => {
+  if (e.data !== 'pong' || answered) return;
+  answered = true;
+  parent.postMessage('done ' + size + ' pong', '*');
+});
+const ask = () => {
+  if (answered) return;
+  const other = parent.frames.a;
+  if (other) other.postMessage({ ping: 1 }, '*');
+  setTimeout(ask, 200);
+};
+ask();
+</script>"""
+    site = FakeWebServer(extra={"/top": ("text/html", top), "/a": ("text/html", a), "/b": ("text/html", bf)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "webframes") as s:
+            MouseDriver(s, "xshell")
+            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/top")
+            said = lambda: (re.findall(r"webframes: ([^\n]*)", s.read_log("browser")) or [""])[-1]
+            wait_for(lambda: said(), 25, "the hidden frame to talk to the other (nothing said)")
+            check(said() == "done 400 300 pong", f"the hidden frame measured or answered wrongly: {said()!r}")
+            wait_for(lambda: on_screen(s, GREEN, "frames") > 1000, 10, "the page green")
+            check(on_screen(s, BLUE, "frames-blue") == 0, "the page blue: something went wrong")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
         site.close()
