@@ -210,7 +210,11 @@ def s_power_each(work):
         wait_for(lambda: "[event] On battery (60%)" in log(), 10, "the unplug event")
         check(u32s("com.freebsdx.Power", 0x08, 4)[0] == 12, "sleep on battery")
         check(brightness() == 70, f"the brightness changed on the first unplug: {brightness()}")
-        # The keys, on battery: that's the battery's.
+        # The keys, on battery: that's the battery's. (A Shift first: idle counts from
+        # the start, so the screen may be off by now, and then a key only wakes it.)
+        for state in (1, 0):
+            c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 42, state, 0, 0)))
+        time.sleep(0.5)
         brighter(-40)
         wait_for(lambda: brightness() == 30, 10, "the brightness key on battery")
         # Plugged in: its own brightness back; unplugged again, the battery's.
