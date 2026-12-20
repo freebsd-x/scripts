@@ -4,6 +4,7 @@ from . import base
 from .base import *  # the plumbing, and the modules it imports
 from .fakes import *
 import urllib.parse
+import zlib
 
 
 def s_webview(work):
@@ -1650,6 +1651,111 @@ def s_webpdf(work):
             wait_for(lambda: "manual.pdf" in titled(""), 15, f"manual.pdf in the PDF Viewer: {titled('')}")
             c.close()
     finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
+def pdf_page_texts(data):
+    """The text of each page of a PDF from xkit's PdfWriter: its fonts' ToUnicode maps
+    applied to what each page shows; a line for each place it moves down to."""
+    objs = {int(m.group(1)): m.group(2) for m in re.finditer(rb"(\d+) 0 obj\n(.*?)\nendobj\n", data, re.S)}
+
+    def stream(n):
+        m = re.search(rb">>stream\n(.*)\nendstream", objs[n], re.S)
+        return zlib.decompress(m.group(1)) if m else b""
+    resources = next(o for o in objs.values() if o.startswith(b"<</Font<<"))
+    maps = {}
+    for name, ref in re.findall(rb"/F(\d+) (\d+) 0 R", resources.split(b">>")[0]):
+        uni = re.search(rb"/ToUnicode (\d+) 0 R", objs[int(ref)])
+        cmap = stream(int(uni.group(1))) if uni else b""
+        maps[int(name)] = {int(a, 16): bytes.fromhex(b.decode()).decode("utf-16-be")
+                           for a, b in re.findall(rb"<([0-9A-F]{2})> <((?:[0-9A-F]{4})+)>", cmap)}
+    pages = []
+    for n in sorted(objs):
+        if not objs[n].startswith(b"<</Type/Page/"):
+            continue
+        body = stream(int(re.search(rb"/Contents (\d+) 0 R", objs[n]).group(1))).decode("latin-1")
+        lines, font, y = [], 0, None
+        for m in re.finditer(r"/F(\d+) [\d.]+ Tf|1 0 0 1 [-\d.]+ ([-\d.]+) Tm|<([0-9A-F]*)> Tj", body):
+            if m.group(1):
+                font = int(m.group(1))
+            elif m.group(2):
+                if y is None or abs(float(m.group(2)) - y) > 2:
+                    lines.append("")
+                y = float(m.group(2))
+            else:
+                h = m.group(3)
+                lines[-1] += "".join(maps.get(font, {}).get(int(h[i:i + 2], 16), "?") for i in range(0, len(h), 2))
+        pages.append("\n".join(lines))
+    return pages
+
+
+def s_webprint(work):
+    """Printing a page in the Browser (Ctrl+P), as Edge prints one: laid out again for
+    paper with its print rules (an @media print one, a <link media=print> sheet), cut into
+    pages, its text kept as text (Korean too) and its pictures; the date and title at the
+    top of each page, the address and "1 / 3" at the bottom. Stand-ins for CUPS's lp and
+    lpstat take what's printed."""
+    tools = os.path.join(work, "print-tools")
+    os.makedirs(tools, exist_ok=True)
+    args, doc = os.path.join(tools, "args"), os.path.join(tools, "doc")
+
+    def tool(name, body):
+        with open(os.path.join(tools, name), "w") as f:
+            f.write("#!/bin/sh\n" + body + "\n")
+        os.chmod(os.path.join(tools, name), 0o755)
+    tool("lpstat", "case \"$1\" in -r) echo 'scheduler is running';; -d) echo 'system default destination: Desk';;\n"
+                   "-p) printf 'printer Desk is idle.  enabled since today\\n\\tDescription: The desk one\\n';; esac")
+    tool("lp", f"for f; do :; done; cp \"$f\" {doc}; printf '%s\\n' \"$@\" > {args}.new; mv {args}.new {args}; echo 'request id is Desk-7 (1 file(s))'")
+    png = os.path.join(work, "red.png")
+    write_png(png, 120, 80, (0xc0, 0x20, 0x20))
+    paras = "".join(f"<p>Paragraph {i}: the quick brown fox jumps over the lazy dog, again and again.</p>" for i in range(1, 61))
+    page = ("<!doctype html><title>Field notes</title>"
+            "<link rel=stylesheet media=print href='/print.css'>"
+            "<style>body{font:16px 'DejaVu Sans',sans-serif;margin:20px;background:#223}"
+            ".onlyprint{display:none} @media print{.noprint{display:none} .onlyprint{display:block}}</style>"
+            "<h1>Field notes</h1><img src='/red.png' width=120 height=80>"
+            "<p>한글 문단입니다</p><p class=noprint>SCREEN ONLY TEXT</p><p class=onlyprint>PRINT ONLY TEXT</p>"
+            "<p class=fromlink>LINKED SCREEN TEXT</p>" + paras).encode()
+    site = FakeWebServer(extra={"/notes": ("text/html", page), "/print.css": ("text/css", b".fromlink{display:none}"),
+                                "/red.png": ("image/png", open(png, "rb").read())})
+    old_path = os.environ["PATH"]
+    os.environ["PATH"] = tools + ":" + old_path
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "webprint") as s:
+            d = MouseDriver(s, "xshell")
+            url = f"http://127.0.0.1:{site.port}/notes"
+            b = AppDriver(s, "browser", url)
+            wait_for(lambda: "Field notes" in [t.strip() for t in b.texts()], 20, "the page")
+            time.sleep(1.5 * base.TIME_SCALE)
+            b.key(25, ctrl=True)                                # Ctrl+P
+            wait_for(lambda: any("from Browser" in t or "Field notes" in t for t in d.texts()) and
+                     any("The desk one" in t for t in d.texts()), 10, f"the print window: {d.texts()[:40]}")
+            hits = [(y, x) for x, y, t in d.screen() if t == "Print"]
+            check(hits, f"no Print button: {d.texts()[:40]}")
+            y, x = max(hits)
+            d.ptr.click(d.ox + x + 5, d.oy + y + 6)
+            wait_for(lambda: os.path.exists(args), 15, "lp to be run")
+            data = open(doc, "rb").read()
+            check(data.startswith(b"%PDF-"), f"not a PDF: {data[:20]}")
+            pages = pdf_page_texts(data)
+            whole = "\n".join(pages)
+            check(len(pages) >= 2, f"60 paragraphs should be two pages or more: {len(pages)}")
+            for want in ("Paragraph 1:", "Paragraph 60:", "한글 문단입니다", "PRINT ONLY TEXT"):
+                check(want in whole, f"{want!r} isn't printed")
+            for unwanted in ("SCREEN ONLY TEXT", "LINKED SCREEN TEXT"):
+                check(unwanted not in whole, f"{unwanted!r} is printed (its print rule wasn't used)")
+            for n, text in enumerate(pages, 1):
+                check(f"{n} / {len(pages)}" in text, f"page {n} doesn't say '{n} / {len(pages)}'")
+                check("Field notes" in text.split("\n")[1] or "Field notes" in text.split("\n")[0], f"page {n} has no title at its top")
+                check(url in text, f"page {n} doesn't have the address")
+            for i in range(1, 61):                              # no line cut in two: each paragraph whole on a page
+                check(any(f"Paragraph {i}: the quick" in p for p in pages), f"paragraph {i} isn't whole on a page")
+            check(b"/Subtype/Image" in data, "the picture isn't in the PDF")
+            b.close()
+    finally:
+        os.environ["PATH"] = old_path
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
         site.close()
 
