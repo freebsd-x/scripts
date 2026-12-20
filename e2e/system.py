@@ -171,6 +171,82 @@ def s_battery(work):
         sess.__exit__(None, None, None)
 
 
+def s_power_each(work):
+    """A laptop has its own screen-off, sleep and brightness for plugged in and on battery
+    (FBX_TEST_BATTERY): the one in use follows the plug. Set never plugged in, the screen
+    goes off and it sleeps only on battery; the brightness keys set the one for now, and
+    each comes back with its plug. Settings shows a row for each (a desktop one)."""
+    asked = "[Sleep] suspend (headless: not done)"
+    batt = os.path.join(work, "power-each.txt")
+    def battery(on_ac, bits=None):
+        with open(batt + ".new", "w") as f:
+            f.write(f"{on_ac} 60 {bits if bits is not None else (2 if on_ac else 1)} 8000 20000 33000\n")
+        os.replace(batt + ".new", batt)
+    def u32s(service, op, n, payload=b""):
+        r = call(service, op, payload)
+        check(r is not None, f"no reply from {service} {op}")
+        return struct.unpack(f"<{n}I", r[44:44 + 4 * n])
+    brightness = lambda: u32s("com.freebsdx.Backlight", 0x01, 1)[0]
+    battery(1)
+    config = ("screen.timeout_secs=0\nscreen.timeout_secs.battery=8\npower.sleep_after=0\npower.sleep_after.battery=12\n"
+              "backlight.level=70\nscreenlock.enabled=0\n")
+    sess = Session(work, "power-each", config=config)
+    sess.start("compositor", [os.path.join(base.OUT, "freebsdx"), "--headless"], FBX_TEST_BATTERY=batt)
+    try:
+        wait_for(lambda: os.path.exists(SOCK), 15, "the compositor socket")
+        time.sleep(1.5)
+        log = lambda: sess.read_log("compositor")
+        c = connect()
+        def brighter(by):
+            t = 28 if by > 0 else 29
+            c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, t, abs(by), 0, 0, 0)))
+        # Sleep: each told; plugged in, never, and the screen stays on.
+        check(u32s("com.freebsdx.Power", 0x08, 4) == (0, 0, 0, 12), "the sleep settings, plugged in")
+        check(brightness() == 70, f"the brightness at the start: {brightness()}")
+        time.sleep(7)
+        check(asked not in log() and "[event] Screen off" not in log(), "the screen went off or it slept, plugged in, set to never")
+        # Unplugged: the brightness as it was.
+        battery(0)
+        wait_for(lambda: "[event] On battery (60%)" in log(), 10, "the unplug event")
+        check(u32s("com.freebsdx.Power", 0x08, 4)[0] == 12, "sleep on battery")
+        check(brightness() == 70, f"the brightness changed on the first unplug: {brightness()}")
+        # The keys, on battery: that's the battery's.
+        brighter(-40)
+        wait_for(lambda: brightness() == 30, 10, "the brightness key on battery")
+        # Plugged in: its own brightness back; unplugged again, the battery's.
+        battery(1)
+        wait_for(lambda: brightness() == 70, 10, "the plugged-in brightness back")
+        check("Plugged in: brightness 70%" in log(), "not said")
+        battery(0)
+        wait_for(lambda: brightness() == 30, 10, "the on-battery brightness back")
+        c.close()
+        # Left alone on battery: the screen off (8 s), then asleep (12 s).
+        wait_for(lambda: "[event] Screen off" in log() or "[event] Screen dimmed" in log(), 20, "the screen off on battery")
+        wait_for(lambda: asked in log(), 20, "the sleep on battery")
+        # Settings: a row for each, as set.
+        st = AppDriver(sess, "settings_app", "--open", "power")
+        texts = st.texts()
+        for t in ("Sleep After, Plugged In", "Sleep After, On Battery"):
+            check(t in texts, f"Settings' power page lacks {t!r}: {texts[:40]}")
+        st.close()
+    finally:
+        sess.__exit__(None, None, None)
+    # A desktop (no battery): one of each, named as before.
+    battery(1, bits=7)
+    sess = Session(work, "power-desktop", config="power.sleep_after=900\n")
+    sess.start("compositor", [os.path.join(base.OUT, "freebsdx"), "--headless"], FBX_TEST_BATTERY=batt)
+    try:
+        wait_for(lambda: os.path.exists(SOCK), 15, "the compositor socket")
+        time.sleep(1.5)
+        st = AppDriver(sess, "settings_app", "--open", "power")
+        wait_for(lambda: "Sleep After" in st.texts(), 10, "a desktop's Sleep After")
+        texts = st.texts()
+        check(not any("On Battery" in t or "Plugged In" in t for t in texts), f"a desktop shows two of each: {texts[:40]}")
+        check("15 m" in texts, f"a desktop's Sleep After isn't as set: {texts[:40]}")
+        st.close()
+    finally:
+        sess.__exit__(None, None, None)
+
 def s_auto_sleep(work):
     """Settings > Sleep After: so long without input and the computer sleeps, once,
     not again and again until there is some. (Headless: it only says so.)"""

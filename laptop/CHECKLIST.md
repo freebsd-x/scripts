@@ -117,6 +117,18 @@ instead), or **n/a**.
       them is expected; note it anyway.
     - Log: `[BluetoothService]` lines.
 
+## Battery and plugged in
+
+15. **One setting for each.** In Settings, Power, set "Sleep After, On Battery" to
+    5 m and "Sleep After, Plugged In" to Never. In Lock Screen, set "Turn Screen
+    Off After, On Battery" to 2 m and "Plugged In" to 10 m.
+    - Unplug and leave it alone: the screen goes off after 2 minutes, and it
+      sleeps after 5. Plugged in, the screen goes off after 10 and it never sleeps.
+    - Brightness: plugged in, set it high with the keys; unplug and set it low.
+      Plug in again: it goes back to high. Unplug: back to low.
+    - Log: `xlog --events` shows "On battery" and "Plugged in";
+      `[BacklightService]` lines show "brightness N%".
+
 ## Afterwards
 
 Run `fbx-hwreport` again, and send both reports with your notes.
