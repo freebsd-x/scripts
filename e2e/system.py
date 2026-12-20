@@ -275,6 +275,23 @@ def s_auto_sleep(work):
         check(asked not in s.read_log("compositor"), "it slept without being told to")
 
 
+def s_microphone(work):
+    """The microphone through the desktop (Audio OpenInput): an app the desktop doesn't
+    know is refused it (status Denied, no stream), and can't choose which input
+    everyone records from (SetDefaultSource is the user's, in Settings)."""
+    A = "com.freebsdx.Audio"
+    OPEN_INPUT, SET_DEFAULT_SOURCE = 0x0C, 0x0D
+    DENIED = 2
+    with Session(work, "microphone") as s:
+        r = call(A, OPEN_INPUT, struct.pack("<II248x", 16000, 1))
+        check(r is not None, "OpenInput wasn't answered")
+        payload = struct.unpack(XBUS_FMT, r[:struct.calcsize(XBUS_FMT)])[4]
+        status = struct.unpack_from("<I", payload)[0]
+        check(status == DENIED, f"OpenInput from an unknown app: status {status}, not Denied")
+        r = call(A, SET_DEFAULT_SOURCE, b"bt:000000000000".ljust(256, b"\0"))
+        check(r is not None, "SetDefaultSource wasn't answered")
+
+
 def s_volume(work):
     """The volume follows the sliders: the shell's (it sends 0xFF for "leave mute as
     it is") and Settings' (0xFFFFFFFF) both change the level, neither mutes or
