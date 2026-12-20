@@ -134,11 +134,26 @@ class FakeWebServer:
 class FakeMailServer:
     """Enough IMAP and SMTP for Mail: folders that keep what is done to them, one thread
     per connection, and a record of what it was told. With `tls`, wrapped in that
-    certificate. `folders`: name -> [[uid, {flags}, message]]."""
-    IMAP_PORT, IMAPS_PORT, SMTP_PORT = 11143, 11993, 11025
+    certificate. `folders`: name -> [[uid, {flags}, message]]. `ports`: (IMAP, IMAPS,
+    SMTP), from free_ports(): free ones, so two runs at once don't collide (fixed ones
+    did: "Address already in use"); the same for each server a scenario starts again."""
     USES = {"Sent Messages": "\\Sent", "Drafts": "\\Drafts", "Deleted Messages": "\\Trash", "Junk": "\\Junk"}
 
-    def __init__(self, cert=None, inbox=None):
+    @staticmethod
+    def free_ports(n=3):
+        """n ports nobody listens on now (the system's choice), for the servers to come."""
+        socks = []
+        for _ in range(n):
+            s = socket.socket()
+            s.bind(("127.0.0.1", 0))
+            socks.append(s)
+        ports = tuple(s.getsockname()[1] for s in socks)
+        for s in socks:
+            s.close()
+        return ports
+
+    def __init__(self, cert=None, inbox=None, ports=None):
+        self.IMAP_PORT, self.IMAPS_PORT, self.SMTP_PORT = ports or self.free_ports()
         self.logins, self.sent, self.told, self.socks, self.cert = [], [], [], [], cert
         self.lock = threading.Lock()
         self.folders = {name: [] for name in ("INBOX", "Sent Messages", "Drafts", "Deleted Messages", "Junk", "&vPStXA-")}

@@ -1959,7 +1959,9 @@ def s_mail(work):
     connections, verifies certificates, keeps accounts and messages, and says when
     it can't reach a server."""
     problems = []
-    os.environ["FBX_TEST_CONNECT_PORTS"] = f"{FakeMailServer.IMAP_PORT},{FakeMailServer.IMAPS_PORT},{FakeMailServer.SMTP_PORT}"
+    ports = FakeMailServer.free_ports()          # (IMAP, IMAPS, SMTP): the compositor allows them
+    IMAP_PORT, IMAPS_PORT, SMTP_PORT = ports
+    os.environ["FBX_TEST_CONNECT_PORTS"] = f"{IMAP_PORT},{IMAPS_PORT},{SMTP_PORT}"
     cert = os.path.join(work, "mail-cert.pem")
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost",
                     "-addext", "subjectAltName=DNS:localhost", "-keyout", cert, "-out", cert],
@@ -1970,7 +1972,7 @@ def s_mail(work):
         os.makedirs(store, exist_ok=True)
         with open(os.path.join(store, "accounts"), "w") as f:
             f.write("\t".join(["me", "Me", "me@example.com", "localhost", str(imap_port), "1" if ssl_on else "0",
-                               "localhost", str(FakeMailServer.SMTP_PORT), "0", "me", "secret"]) + "\n")
+                               "localhost", str(SMTP_PORT), "0", "me", "secret"]) + "\n")
         return store
 
     def status(d):
@@ -1985,8 +1987,8 @@ def s_mail(work):
     try:
         with Session(work, "mail") as s:
             s.shell()
-            server = FakeMailServer(cert)
-            store = seed(s, FakeMailServer.IMAP_PORT)
+            server = FakeMailServer(cert, ports=ports)
+            store = seed(s, IMAP_PORT)
 
             # Fetching: it starts with a sync.
             server.put("INBOX", b"Date: Fri, 6 Nov 2026 01:00:00 +0900\r\nFrom: Bora <bora@example.com>\r\nTo: me@example.com\r\nCc: dana@example.com\r\n"
@@ -2053,7 +2055,7 @@ def s_mail(work):
             d.close()
 
             # Sending, with attachments picked in the sandbox. Refused, it's kept as a draft.
-            server = FakeMailServer(cert)
+            server = FakeMailServer(cert, ports=ports)
             server.refuse_sending = True
             with open(os.path.join(s.home, "att.bin"), "wb") as f:
                 f.write(b"attached bytes!")     # 15 bytes: base64 has no padding...
@@ -2098,9 +2100,9 @@ def s_mail(work):
             server.close()
 
             # Certificates: a server this machine trusts, then one it doesn't.
-            server = FakeMailServer(cert)
+            server = FakeMailServer(cert, ports=ports)
             shutil.rmtree(os.path.join(store, "me"))
-            seed(s, FakeMailServer.IMAPS_PORT, ssl_on=True)
+            seed(s, IMAPS_PORT, ssl_on=True)
             os.environ["CURL_CA_BUNDLE"] = cert
             d = AppDriver(s, "mail")
             wait_text(d, "Hello from IMAP", "fetching over TLS from a trusted server")
@@ -2121,7 +2123,7 @@ def s_mail(work):
                 problems.append("the compositor logged no refusal")
 
             # Only Mail may ask at all.
-            r = call("com.freebsdx.Fetch", 2, struct.pack("<HH252s", FakeMailServer.IMAP_PORT, 0, b"localhost"))
+            r = call("com.freebsdx.Fetch", 2, struct.pack("<HH252s", IMAP_PORT, 0, b"localhost"))
             if r is None or struct.unpack("<i", r[-256:-252])[0] != 1:
                 problems.append("a client that isn't Mail wasn't refused a connection")
 
