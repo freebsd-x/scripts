@@ -1371,6 +1371,14 @@ def s_tab_session(work):
             u = lambda p: f"http://127.0.0.1:{site.port}{p}"
             session = lambda: (open(os.path.join(s.home, ".freebsdx", "browser", "session"), "rb").read()
                                if os.path.exists(os.path.join(s.home, ".freebsdx", "browser", "session")) else b"")
+            # Started on its own with no session yet: a New tab (not an empty window).
+            b = AppDriver(s, "browser")
+            wait_for(lambda: "New tab" in [t.strip() for t in b.texts()], 15, f"a New tab: {b.texts()[:12]}")
+            check(kill_session(os.path.join(base.OUT, "browser")) >= 1, "the Browser's process")
+            time.sleep(1.0 * base.TIME_SCALE)
+            b.c.close()
+            os.remove(os.path.join(s.home, ".freebsdx", "browser", "session"))   # (that New tab not part of what follows)
+
             b = AppDriver(s, "browser", u("/apple"))
             shown = lambda: [t.strip() for t in b.texts()]
             wait_for(lambda: on_screen(s, RED, "ts0") > 20000, 20, "the first page")
@@ -1397,8 +1405,10 @@ def s_tab_session(work):
             wait_for(lambda: b"/banana" in session(), 5, "it in the session again")
 
             # The window closes (no tab closed by itself): both come back on a start of its own.
+            # (Started again soon after: the tabs just ended, though the compositor may not
+            # have let go of them yet, aren't another Browser open.)
             check(kill_session(os.path.join(base.OUT, "browser")) >= 2, "the two tabs' processes")
-            time.sleep(1.5 * base.TIME_SCALE)
+            time.sleep(0.5 * base.TIME_SCALE)
             b.c.close()
             b = AppDriver(s, "browser")
             shown = lambda: [t.strip() for t in b.texts()]
