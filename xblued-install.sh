@@ -9,8 +9,10 @@
 
 set -eu
 
-REPO="/home/wheel/freebsd-x"
-BIN_SRC="${REPO}/out/xblued"
+# The workspace this script is in; the build in out-opt (else out), or XBLUED_BIN.
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+BIN_SRC="${XBLUED_BIN:-${REPO}/out-opt/xblued}"
+[ -r "$BIN_SRC" ] || BIN_SRC="${REPO}/out/xblued"
 RCD_SRC="${REPO}/core/xserver/rc.d/xblued"
 BIN_DST="/usr/local/bin/xblued"
 RCD_DST="/usr/local/etc/rc.d/xblued"
@@ -34,16 +36,18 @@ echo "=> installing rc.d     -> $RCD_DST"
 install -m 755 "$RCD_SRC" "$RCD_DST"
 echo "=> enabling in /etc/rc.conf (xblued_enable=YES)"
 sysrc xblued_enable=YES >/dev/null
-# Only these compositor binaries may use the daemon: the dev builds in this
-# checkout and the installed one.
-COMPOSITORS="${REPO}/out/freebsdx:${REPO}/builddir/freebsdx:/usr/local/bin/freebsdx:/usr/local/bin/xserver"
+# Only these compositor binaries may use the daemon: the ones xsessiond trusts
+# (the desktop that's started is one of them), else the dev builds here and the
+# installed one.
+COMPOSITORS="$(sysrc -n xsessiond_compositor 2>/dev/null || true)"
+[ -n "$COMPOSITORS" ] || COMPOSITORS="${REPO}/out/freebsdx:${REPO}/out-opt/freebsdx:/usr/local/bin/freebsdx:/usr/local/bin/xserver"
 sysrc xblued_compositor="${COMPOSITORS}" >/dev/null
 install -d -m 700 /var/db/xblued
 
-# FreeBSD's own pairing daemon would answer the same requests as xblued
-# (phase 2); it isn't needed. Only suggest it — don't change it here.
+# FreeBSD's own pairing daemon would answer the same requests as xblued, which
+# pairs itself. Only said — not changed here.
 if service hcsecd enabled >/dev/null 2>&1; then
-    echo "NOTE: hcsecd is enabled; xblued will do pairing itself (phase 2)."
+    echo "NOTE: hcsecd is enabled; xblued pairs devices itself, so it can be turned off."
 fi
 
 if ! ls /usr/local/share/iwmbt-firmware >/dev/null 2>&1 && \
