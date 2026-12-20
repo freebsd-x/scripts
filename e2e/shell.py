@@ -8,8 +8,10 @@ def s_swipes(work):
     """Three-finger swipes on the touchpad (as Windows 11): sideways through the apps (the
     Alt+Tab pictures while the fingers move, the one they stop at in front when they lift;
     back where they started, nothing changes); down the desktop (every window put away),
-    up or down again the windows back, the one in front in front. Two fingers are the
-    app's (scrolling), not the desktop's."""
+    up or down again the windows back, the one in front in front; up otherwise all the
+    windows, over a dimmed screen, where a click on one brings it to the front and Esc,
+    a click on nothing or three fingers down put it away. Two fingers are the app's
+    (scrolling), not the desktop's."""
     BLUE = (10, 132, 255)
     with Session(work, "swipes") as s:
         shots = 0
@@ -89,6 +91,45 @@ def s_swipes(work):
             n_down = log().count("[wm] Swipe down")
             swipe(3, 0, 200, cancelled=True)
             check(log().count("[wm] Swipe down") == n_down and same(), "a cancelled swipe put the windows away")
+
+            # Up: all the windows, over a dimmed screen; a click on one brings it to the front.
+            def esc():
+                for state in (1, 0):
+                    c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 1, state, 0, 0)))
+                    time.sleep(0.1)
+                time.sleep(0.6 * base.TIME_SCALE)
+            dimmed = lambda: desk() < shown * 0.5
+            def picture_of(name):
+                return next(((x, y) for x, y, t in bar.screen() if t.strip().startswith(name)), None)
+            swipe(3, 0, -200)
+            check("[wm] Swipe up: all the windows" in log(), "the swipe up for all the windows not said")
+            wait_for(dimmed, 10, "all the windows over a dimmed screen")
+            x, y = wait_for(lambda: picture_of("Calculator"), 10, "the calculator's picture")
+            check(picture_of("Notes"), f"no picture of the notes: {bar.texts()[:30]}")
+            bar.ptr.click(x + 30, y + 90)
+            wait_for(lambda: front(0) and not dimmed(), 10, "a click on its picture to bring the calculator to the front")
+            # (What shows of the desktop depends on which is in front: counted again.)
+            shown = desk()
+            # Esc puts it away, and nothing changes.
+            swipe(3, 0, -200)
+            wait_for(dimmed, 10, "all the windows again")
+            esc()
+            wait_for(lambda: same() and front(0), 10, "Esc to put all the windows away")
+            # Three fingers down puts it away too (not the desktop), and so does a click on nothing.
+            swipe(3, 0, -200)
+            wait_for(dimmed, 10, "all the windows a third time")
+            swipe(3, 0, 200)
+            wait_for(lambda: same() and front(0), 10, "a swipe down to put all the windows away")
+            check("[wm] Swipe down: all the windows put away" in log(), "not said")
+            swipe(3, 0, -200)
+            wait_for(dimmed, 10, "all the windows a fourth time")
+            bar.ptr.click(960, 40)
+            wait_for(lambda: same() and front(0), 10, "a click on nothing to put all the windows away")
+            # And then down is the desktop again (the compositor was told it's away).
+            swipe(3, 0, 200)
+            wait_for(lambda: desk() > shown * 1.3, 10, "the desktop after all the windows")
+            swipe(3, 0, -200)
+            wait_for(same, 10, "the windows back")
         finally:
             c.close()
 
