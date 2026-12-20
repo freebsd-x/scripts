@@ -163,6 +163,7 @@ SCENARIOS = {
     "downloads": s_downloads,
     "bookmarks": s_bookmarks,
     "tab-session": s_tab_session,
+    "select": s_select,
     "assistant-stream": s_assistant_stream,
     "assistant-keep": s_assistant_keep,
     "assistant-listen": s_assistant_listen,

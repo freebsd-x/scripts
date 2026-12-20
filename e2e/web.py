@@ -3,6 +3,7 @@
 from . import base
 from .base import *  # the plumbing, and the modules it imports
 from .fakes import *
+import urllib.parse
 
 
 def s_webview(work):
@@ -1425,6 +1426,152 @@ def s_tab_session(work):
             # Another program asks for the session: refused.
             r = call("com.freebsdx.Fetch", 0x13, b"\0" * 256)
             check(r is None or struct.unpack("<i", r[44:48])[0] != 0, "another program got the session")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
+def s_select(work):
+    """Selecting text in the Browser, as in Edge: a drag selects (lit in blue), Ctrl+C
+    copies it; a double-click the word, a triple-click the paragraph; a drag over two
+    paragraphs has a line end between them; Ctrl+A selects the page; a click elsewhere
+    clears it. The pointer is an I-beam over text."""
+    PINK, SELECTED = (230, 60, 160), (173, 214, 255)
+    page = ("<!doctype html><title>Select</title><body style='margin:0;background:#fff;"
+            "font:32px \"DejaVu Sans Mono\",monospace;color:#000'>"
+            f"<div style='height:20px;background:rgb{PINK}'></div>"
+            "<p style='margin:20px 40px'>alpha bravo charlie</p>"
+            "<p style='margin:20px 40px'>delta echo <a href='/x' style='color:#000'>foxtrot</a> golf</p>"
+            # (What's pasted here is sent back: the test can't read the clipboard, not being in front.)
+            "<textarea id=t style='margin:20px 40px;width:600px;height:80px;font:16px monospace;background:rgb(200,240,200)'></textarea>"
+            "<input id=f value='one two three' style='margin:0 40px;width:600px;height:40px;padding:0;border:0;"
+            "font:32px \"DejaVu Sans Mono\",monospace;background:rgb(240,220,160)'>"
+            "<script>document.getElementById('t').addEventListener('input', e => "
+            "fetch('/got?v=' + encodeURIComponent(e.target.value)));"
+            "document.getElementById('f').addEventListener('input', e => "
+            "fetch('/field?v=' + encodeURIComponent(e.target.value)));</script>").encode()
+    site = FakeWebServer(extra={"/select": ("text/html", page)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "select") as s:
+            s.shell()
+            b = MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/select")
+            wait_for(lambda: on_screen(s, PINK, "sel0") > 1000, 20, "the page")
+            time.sleep(1.0 * base.TIME_SCALE)
+            # The page's top left: the pink bar's.
+            parts = open(os.path.join(s.logs, "sel0.ppm"), "rb").read().split(b"\n", 3)
+            w = int(parts[1].split()[0])
+            pink = [(i // 3 % w, i // 3 // w) for i in range(0, len(parts[3]) - 2, 3)
+                    if all(abs(parts[3][i + k] - PINK[k]) < 10 for k in range(3))]
+            left, top = min(x for x, _ in pink), min(y for _, y in pink)
+            ch = 32 * 0.602                                      # (DejaVu Sans Mono's advance)
+            line1, line2 = top + 40 + 18, top + 40 + 37 + 20 + 18
+            at = lambda col: int(left + 40 + col * ch)
+            ptr = b.ptr
+
+            GREEN = (200, 240, 200)
+            box = centre_of(s, GREEN, "sel-box")
+
+            def clipboard():
+                """What's on it: pasted into the page's box (its old text replaced first)."""
+                before = len(site.requests)
+                ptr.click(*box)
+                b.key(30, ctrl=True)
+                b.key(14)                                       # (emptied: a paste of the same text is an input too)
+                time.sleep(0.3)
+                before = len(site.requests)
+                b.key(47, ctrl=True)
+                end = time.time() + 5
+                while time.time() < end:
+                    got = [r for r in site.requests[before:] if r.startswith("/got?v=")]
+                    if got:
+                        time.sleep(0.3)   # (the last of them)
+                        got = [r for r in site.requests[before:] if r.startswith("/got?v=")]
+                        return urllib.parse.unquote(got[-1][len("/got?v="):])
+                    time.sleep(0.1)
+                return None
+
+            def clicks(x, y, n):
+                ptr.to(x, y)
+                time.sleep(0.2)
+                for _ in range(n):
+                    ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 1)
+                    ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 0)
+                time.sleep(0.5 * base.TIME_SCALE)
+
+            ptr.drag(at(6) + 2, line1, int(ch * 5), 0)          # "bravo", dragged over
+            wait_for(lambda: on_screen(s, SELECTED, "sel1") > 200, 5, "the selection lit")
+            b.key(46, ctrl=True)
+            got = clipboard()
+            check(got == "bravo", f"Ctrl+C to copy it: {got!r}")
+
+            clicks(at(14), line1, 2)                            # a double-click: the word
+            b.key(46, ctrl=True)
+            got = clipboard()
+            check(got == "charlie", f"the word double-clicked: {got!r}")
+
+            clicks(at(2), line2, 3)                             # a triple-click: the paragraph, the link's text too
+            b.key(46, ctrl=True)
+            got = clipboard()
+            check(got == "delta echo foxtrot golf", f"the paragraph: {got!r}")
+
+            ptr.drag(at(0) + 1, line1, int(ch * 5), line2 - line1)   # over two paragraphs
+            wait_for(lambda: on_screen(s, SELECTED, "sel-two") > 200, 5, "the two lines lit")
+            b.key(46, ctrl=True)
+            got = clipboard()
+            check(got == "alpha bravo charlie\ndelta", f"a line end between them: {got!r}")
+
+            clicks(at(40), line2 + 200, 1)                      # (the keys the page's, not the box's)
+            b.key(30, ctrl=True)                                # Ctrl+A: all of it
+            b.key(46, ctrl=True)
+            got = clipboard()
+            check(got == "alpha bravo charlie\ndelta echo foxtrot golf", f"the page (not the box's text): {got!r}")
+
+            ptr.drag(at(6) + 2, line1, int(ch * 5), 0)          # selected, then a click elsewhere: none
+            wait_for(lambda: on_screen(s, SELECTED, "sel2") > 200, 5, "the selection lit again")
+            clicks(at(40), line2 + 200, 1)
+            wait_for(lambda: on_screen(s, SELECTED, "sel3") < 50, 5, "the selection gone")
+            b.key(46, ctrl=True)
+            got = clipboard()
+            check(got == "alpha bravo charlie\ndelta echo foxtrot golf", f"Ctrl+C with nothing selected changed it: {got!r}")
+
+            shape = lambda: (lambda r: struct.unpack("<I", r[44:48])[0] if r else None)(call("com.freebsdx.Headless", 0x05))
+            # In a field, part of its text: a double-click selects a word, Shift+Left the
+            # letters before the caret, a drag what it's over; Ctrl+X takes it out.
+            SAND = (240, 220, 160)
+            fx, fy = centre_of(s, SAND, "sel-field")
+            fleft = fx - 300                                    # (600 wide, no padding or border)
+            fat = lambda col: int(fleft + col * ch)
+            clicks(fat(5), fy, 2)                               # "two"
+            b.key(46, ctrl=True)
+            got = clipboard()
+            check(got == "two", f"the field's word double-clicked: {got!r}")
+            clicks(fat(13) + 4, fy, 1)                          # the end, then Shift+Left five times: "three"
+            for _ in range(5):
+                b.key(105, shift=True)
+            b.key(46, ctrl=True)
+            got = clipboard()
+            check(got == "three", f"Shift+Left in the field: {got!r}")
+            ptr.drag(fat(0) + 1, fy, int(ch * 3), 0)            # "one", dragged over, cut
+            wait_for(lambda: on_screen(s, SELECTED, "sel-fdrag") > 200, 5, "the field's selection lit")
+            before = len(site.requests)
+            b.key(45, ctrl=True)
+            wait_for(lambda: "/field?v=%20two%20three" in site.requests[before:], 5,
+                     f"Ctrl+X to take it out of the field: {site.requests[before:]}")
+            got = clipboard()
+            check(got == "one", f"what Ctrl+X cut: {got!r}")
+
+            # The I-beam over text, the arrow off it. (Moved within the window: an app that
+            # set a shape doesn't set it again when the pointer comes back from outside.)
+            off, on = (at(40), line2 + 200), (at(3), line1)
+            ptr.to(*off)
+            ptr._inject(INPUT_MOUSE_MOVE, 1, 0)
+            wait_for(lambda: shape() == 1, 5, f"the arrow off text: {shape()}")
+            ptr._inject(INPUT_MOUSE_MOVE, on[0] - off[0] - 1, on[1] - off[1])
+            wait_for(lambda: shape() == 9, 5, f"the I-beam over text: {shape()}")
+            ptr._inject(INPUT_MOUSE_MOVE, off[0] - on[0], off[1] - on[1])
+            wait_for(lambda: shape() == 1, 5, f"the arrow off it again: {shape()}")
+            b.close()
     finally:
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
         site.close()
