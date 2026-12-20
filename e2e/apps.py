@@ -2154,6 +2154,12 @@ def s_mail(work):
     check(not problems, "; ".join(problems))
 
 
+def as_typed(content):
+    """A question as the person typed it: the Assistant sends it with notes after it,
+    the date and time ("(Now: …)") and what it looked up ("(Checked with …)")."""
+    return re.split(r"\n\n\((?:Now: |Checked with )", content or "", maxsplit=1)[0]
+
+
 def s_assistant_chat(work):
     """The Assistant talks to a server the user chose (a fake OpenAI-style one on
     this machine): the desktop asks before the first connection; with Allow the
@@ -2252,8 +2258,11 @@ def s_assistant_chat(work):
             check(headers.get("authorization") == "Bearer test-key", f"key header: {headers.get('authorization')!r}")
             check(first.get("model") == "fake-model", f"model: {first.get('model')!r}")
             check(first["messages"][0]["role"] == "system", "no system message first")
-            check(first["messages"][-1] == {"role": "user", "content": "what time is it"},
-                  f"the question went as {first['messages'][-1]!r}")
+            q = first["messages"][-1]
+            check(q.get("role") == "user" and as_typed(q.get("content")) == "what time is it",
+                  f"the question went as {q!r}")
+            check(f"(Now: {time.strftime('%A %Y-%m-%d')} " in q.get("content", ""),
+                  f"the date and time didn't go with it: {q.get('content')!r}")
             check(any(t["function"]["name"] == "get_current_time" for t in first.get("tools", [])), "tools not offered")
             _, second, _ = server.requests[1]
             tool = second["messages"][-1]
@@ -2457,7 +2466,7 @@ def s_assistant_keep(work):
 
     def asked(req):
         """What each side said, from a request: [(role, text)], without the instructions."""
-        return [(m["role"], m.get("content") or "") for m in req["messages"] if m["role"] != "system"]
+        return [(m["role"], as_typed(m.get("content") or "")) for m in req["messages"] if m["role"] != "system"]
 
     with Session(work, "assistant-keep", strict=True) as s:
         server = Server()
@@ -2590,7 +2599,7 @@ def s_assistant_actions(work):
     day = time.strftime("%Y-%m-%d", time.localtime(time.time() + 86400))   # tomorrow
     calls = {   # what's asked → the tool the "AI" calls for it
         "open calculator":  ("open_app", {"name": "calculator"}),
-        "volume to 30":     ("set_volume", {"level": 30}),
+        "set the volume to thirty": ("set_volume", {"level": 30}),   # (not "volume 30": built in)
         "mute it":          ("set_mute", {"muted": True}),
         "lunch tomorrow":   ("add_calendar_event", {"title": "Lunch with Sam", "date": day, "start_time": "12:30",
                                                     "end_time": "13:30", "location": "Park", "reminder_minutes": 0}),
@@ -2602,6 +2611,7 @@ def s_assistant_actions(work):
     class Server:
         def __init__(self):
             self.tool_results = []       # what each tool said, in order
+            self.questions = 0           # questions it was sent
             outer = self
 
             class Handler(http.server.BaseHTTPRequestHandler):
@@ -2613,7 +2623,8 @@ def s_assistant_actions(work):
                         msg = {"role": "assistant", "content": "DONE: " + last.get("content", "")[:200]}
                         reply = {"choices": [{"finish_reason": "stop", "message": msg}]}
                     else:
-                        name, args = calls[last.get("content", "")]
+                        outer.questions += 1
+                        name, args = calls[as_typed(last.get("content", ""))]
                         call_ = {"id": "call_1", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
                         reply = {"choices": [{"finish_reason": "tool_calls",
                                               "message": {"role": "assistant", "content": None, "tool_calls": [call_]}}]}
@@ -2673,7 +2684,7 @@ def s_assistant_actions(work):
             time.sleep(0.5 * base.TIME_SCALE)
 
             # Changing something: asked first. Allow does it.
-            ask("volume to 30")
+            ask("set the volume to thirty")
             wait_for(lambda: shows("Let the Assistant set the volume to 30%?"), 15, f"the question ({app.texts()[-10:]})")
             check(volume() == (55, 0), f"the volume changed before Allow: {volume()}")
             app.press("Allow")
@@ -2687,6 +2698,15 @@ def s_assistant_actions(work):
             app.press("Don't Allow")
             check("said no" in result(3, "set_mute"), f"set_mute said {server.tool_results[2]!r}")
             check(volume() == (30, 0), f"muted after Don't Allow: {volume()}")
+
+            # A built-in command: done without the AI, still asked first, answered at once.
+            questions = server.questions
+            ask("볼륨 20으로 해줘")
+            wait_for(lambda: shows("Let the Assistant set the volume to 20%?"), 15, f"the built-in's question ({app.texts()[-6:]})")
+            app.press("Allow")
+            wait_for(lambda: shows("볼륨을 20%로 맞췄어요."), 10, f"the built-in's answer ({app.texts()[-6:]})")
+            check(volume() == (20, 0), f"the volume is {volume()}, not (20, 0)")
+            check(server.questions == questions, "the built-in command was sent to the AI")
 
             # The calendar: an event added (Allow), and read back.
             ask("lunch tomorrow")
@@ -2744,7 +2764,7 @@ def s_assistant_settings(work):
                         outer.tool_results.append(last.get("content", ""))
                         reply = {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "DONE: " + last.get("content", "")[:200]}}]}
                     else:
-                        name, args = calls[last.get("content", "")]
+                        name, args = calls[as_typed(last.get("content", ""))]
                         c = {"id": "call_1", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
                         reply = {"choices": [{"finish_reason": "tool_calls", "message": {"role": "assistant", "content": None, "tool_calls": [c]}}]}
                     data = json.dumps(reply).encode()
@@ -2881,7 +2901,7 @@ def s_assistant_clock(work):
                         outer.tool_results.append(last.get("content", ""))
                         reply = {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "DONE: " + last.get("content", "")[:200]}}]}
                     else:
-                        name, args = calls[last.get("content", "")]
+                        name, args = calls[as_typed(last.get("content", ""))]
                         c = {"id": "call_1", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
                         reply = {"choices": [{"finish_reason": "tool_calls", "message": {"role": "assistant", "content": None, "tool_calls": [c]}}]}
                     data = json.dumps(reply).encode()
@@ -3071,7 +3091,7 @@ def s_assistant_name(work):
             wait_for(lambda: shown("Friday: HELLO 2."), 20, f"the second answer under the new name ({app.texts()[-6:]})")
             second = server.requests[1]
             check("“Friday”" in system(second) and "Jarvis" not in system(second), f"told {system(second)[-160:]!r}")
-            check([m["content"] for m in second["messages"] if m["role"] == "user"] == ["hi", "who are you"],
+            check([as_typed(m["content"]) for m in second["messages"] if m["role"] == "user"] == ["hi", "who are you"],
                   "the rename started a new chat")
         finally:
             server.close()
@@ -3140,13 +3160,13 @@ def s_assistant_speak(work):
     streamed = ["The fox ", "woke up", " early. It ", "was cold", " outside", ". It ran ", "to the river."]
 
     def chat(body):
-        asked = [m["content"] for m in body["messages"] if m["role"] == "user"][-1]
-        if asked == "slow story":
+        q = as_typed([m["content"] for m in body["messages"] if m["role"] == "user"][-1])
+        if q == "slow story":
             d = lambda delta, finish=None: {"choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
             pieces = [d({"role": "assistant", "content": ""})] + [d({"content": w}) for w in streamed[:3]]
             pieces += [gate] + [d({"content": w}) for w in streamed[3:]] + [d({}, "stop")]
             return 200, "text/event-stream", pieces
-        reply = {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": answers[asked]}}]}
+        reply = {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": answers[q]}}]}
         return 200, "application/json", json.dumps(reply).encode()
 
     per_char = {"value": 0.04}     # seconds of sound for each character said
