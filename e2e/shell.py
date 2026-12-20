@@ -119,9 +119,8 @@ def s_taskbar_apps(work):
                 ed.ptr._inject(INPUT_MOUSE_MOVE, (to[0] - frm[0]) // 8, (to[1] - frm[1]) // 8)
             ed.ptr._inject(INPUT_MOUSE_MOVE, 2000 if to[0] > 1900 else -2000 if to[0] < 10 else 0, -2000 if to[1] < 10 else 0)
             ed.ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 0)
-            time.sleep(2.5 * base.TIME_SCALE)                      # (it glides there, slower and slower)
-            ed.locate(at)
-            check((ed.ox, ed.oy) == want, f"{what}: its content is at {ed.ox}, {ed.oy}, not {want}")
+            # (It glides there, slower and slower: looked at until it's there.)
+            check(ed.locate_until(at, want), f"{what}: its content is at {ed.ox}, {ed.oy}, not {want}")
         dropped((home[0] + 300, home[1] - 14), (0, 500), (300, 500), (0, 28), "dragged to the left edge")
         dropped((300, 14), (1919, 500), (1500, 500), (960, 28), "dragged to the right edge")
         dropped((1300, 14), (1919, 0), (1500, 300), (960, 28), "dragged to the upper right corner")
@@ -301,8 +300,11 @@ def s_taskbar_clicks(work):
         ed.type("12")
         wait_for(lambda: any("12" in t for t in ed.texts()), 8, f"the keys to go to the app again: {ed.texts()[:20]}")
         ed.ptr.drag(ed.ox + 300, ed.oy - 14, -ed.ox, 200, steps=8)
-        time.sleep(2.0 * base.TIME_SCALE)
-        ed.locate((600, 600))
+        # (Looked at until it's there: the move animates, and under load it takes longer.)
+        try:
+            wait_for(lambda: (ed.locate((600, 600)), abs(ed.ox) <= 2)[1], 10, "the window at the left")
+        except Failed:
+            pass
         check(abs(ed.ox) <= 2, f"the window is at {ed.ox}, not at the left")
         opens("a window under its button")
         check(ed.p.poll() is None, "the app ended")

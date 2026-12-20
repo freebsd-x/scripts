@@ -29,17 +29,17 @@ instead), or **n/a**.
    - Expect: the screen goes dark and the power light changes.
    - On wake, expect the lock screen. After you log in, expect all of these to
      work again: Wi-Fi, sound, the touchpad, and the brightness keys.
-   - Log: `[Sleep]` lines, then `[Idle] Woken by …`.
+   - Log: `[event] Going to sleep …`, then `[event] Woke from sleep …` (`xlogs --events`).
 4. **Close the lid.** In Settings, Power, set "When Lid Closes" to Sleep.
    Close the lid for 30 seconds, then open it.
    - Expect: the same as test 3.
-   - Log: `[Idle] Lid closed`, then `[Idle] Lid opened`.
+   - Log: `[event] Lid closed`, then `[event] Lid opened`.
    - With the setting on "Nothing", expect only the screen to go dark.
 5. **Leave it alone.** Don't touch anything for the time set under Settings,
    Lock Screen, "Turn Screen Off After" (pick 2 m for the test).
    - Expect: the screen dims, then goes dark, and stays dark until you touch a key
      or the touchpad.
-   - Log: the `[Idle] Woken by …` line names what woke it. Write it down if you
+   - Log: the `[event] Screen on, woken by …` line names what woke it. Write it down if you
      didn't touch it.
 6. **Heat and fan.** With nothing open, plugged in, run
    `sysctl -n hw.acpi.thermal.tz0.temperature dev.cpu.0.freq` a few times over a

@@ -557,6 +557,18 @@ class MouseDriver(AppDriver):
         m = re.findall(r"\[ui-dump\] pointer (\d+),(\d+)", self.s.read_log(self.name))
         self.ox, self.oy = at[0] - int(m[-1][0]), at[1] - int(m[-1][1])
 
+    def locate_until(self, at, want, timeout=10):
+        """locate() until the window is at `want` (a move or a maximize animates, and
+        under load it takes longer): True once it is, False if it isn't in time."""
+        deadline = time.time() + timeout * TIME_SCALE
+        while True:
+            self.locate(at)
+            if (self.ox, self.oy) == tuple(want):
+                return True
+            if time.time() >= deadline:
+                return False
+            time.sleep(0.3)
+
     def reveal(self, what, side=0.6):
         """Turns the wheel until `what` is in the window, away from its edges."""
         _, h = self.size()

@@ -47,13 +47,17 @@ def s_sleep(work):
         wait_for(lambda: asked in sess.read_log("compositor"), 10, "the suspend to be asked for")
         log = sess.read_log("compositor")
         check("locked screen shown" in log, "it suspended without a locked frame shown")
-        locked = log.find("[LockService] Screen locked.")
+        locked = log.find("[event] Screen locked (before sleep)")
         check(0 <= locked < log.find(asked), "it didn't lock before it suspended")
+        # The log says so once each, in the form `xlogs --events` finds (ROADMAP 4).
+        check(log.count("[event] Desktop started (") == 1, "no single 'Desktop started' event")
+        check(0 <= log.find("[event] Going to sleep (") < log.find(asked), "no 'Going to sleep' event before the suspend")
         wait_for(lambda: "[LockService] Lock screen registered." in sess.read_log("compositor"), 10, "the lock screen")
         time.sleep(1.0)
         check(sess.read_log("compositor").count(asked) == 1, "it asked to suspend more than once")
     finally:
         sess.__exit__(None, None, None)
+    check("[event] Desktop stopped" in sess.read_log("compositor"), "no 'Desktop stopped' event at the end")
 
 
 def s_power(work):
@@ -308,20 +312,20 @@ def s_idle_lock(work):
         wait_for(lambda: count(s, "Screen locked") == 1, 15, "the idle lock")
         wait_for(lambda: count(s, "Lock screen registered") == 1, 15, "the lock screen")
         check(on_screen(s, (220, 40, 40), "locked") == 0, "the desktop shows while locked")
-        wait_for(lambda: count(s, "[Idle] Screen off") == 1, 15, "the screen to go dark")
+        wait_for(lambda: count(s, "[event] Screen off") == 1, 15, "the screen to go dark")
         time.sleep(0.5)
         check(on_screen(s, (0, 0, 0), "dark") > 50000, "a dark screen isn't black")
         c = connect()
         ev(c, INPUT_MOUSE_MOVE, 1, 0)                   # a mouse that trembles: still dark
         time.sleep(1.5)
-        check(count(s, "[Idle] Screen on") == 0, "a pointer moving one unit woke it")
+        check(count(s, "[event] Screen on") == 0, "a pointer moving one unit woke it")
         ev(c, INPUT_MOUSE_MOVE, 40, 10)                 # one that's moved
-        wait_for(lambda: count(s, "[Idle] Screen on") == 1, 5, "the mouse to wake it")
-        check(count(s, "[Idle] Woken by the pointer moving (40,10)") == 1, "it doesn't say what woke it")
-        wait_for(lambda: count(s, "[Idle] Screen off") == 2, 15, "the screen to go dark again")
+        wait_for(lambda: count(s, "[event] Screen on") == 1, 5, "the mouse to wake it")
+        check(count(s, "Screen on, woken by the pointer moving (40,10)") == 1, "it doesn't say what woke it")
+        wait_for(lambda: count(s, "[event] Screen off") == 2, 15, "the screen to go dark again")
         ev(c, 2, 30, 1, ord("a")), ev(c, 2, 30, 0)
-        wait_for(lambda: count(s, "[Idle] Screen on") == 2, 5, "a key to wake it")
-        check(count(s, "[Idle] Woken by key 30 (down)") == 1, "it doesn't say the key woke it")
+        wait_for(lambda: count(s, "[event] Screen on") == 2, 5, "a key to wake it")
+        check(count(s, "Screen on, woken by key 30 (down)") == 1, "it doesn't say the key woke it")
         check(count(s, "Screen unlocked") == 0, "waking it unlocked it")
 
         # Passing for the lock screen, and guessing at the password.

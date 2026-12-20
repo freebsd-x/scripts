@@ -194,18 +194,14 @@ def s_snap(work):
         ptr.to(ed.ox + w - 69, ed.oy - 14)
         wait_for(lambda: zone(HALF_LEFT), 6, "the snap layouts under the maximize button")
         ptr.click(*zone(HALF_LEFT))
-        time.sleep(2.0 * base.TIME_SCALE)                       # (it glides there)
-        ed.locate((300, 500))
-        check((ed.ox, ed.oy) == (0, 28), f"the left half: its content is at {ed.ox}, {ed.oy}")
+        check(ed.locate_until((300, 500), (0, 28)), f"the left half: its content is at {ed.ox}, {ed.oy}")   # (it glides there)
 
         # Snap assist: the others, for the right half.
         wait_for(lambda: ASKS in sh.texts(), 6, "snap assist for the rest of the screen")
         offered = [(x, y, l) for x, y, l in controls() if x > 960 and 40 < y < 1000 and l]
         check(offered, f"snap assist offers nothing: {controls()[:40]}")
         ptr.click(offered[0][0], offered[0][1])
-        time.sleep(2.0 * base.TIME_SCALE)
-        notes.locate((1500, 500))
-        check((notes.ox, notes.oy) == (960, 28), f"the right half: its content is at {notes.ox}, {notes.oy}")
+        check(notes.locate_until((1500, 500), (960, 28)), f"the right half: its content is at {notes.ox}, {notes.oy}")
         wait_for(lambda: ASKS not in sh.texts(), 6, "snap assist to go once the screen is full")
 
         # The taskbar shows the two as one; a click there brings both back.
@@ -227,9 +223,8 @@ def s_snap(work):
 
         # The line between them moves for both.
         ptr.drag(960, 500, 200, 0, steps=10)
-        time.sleep(2.0 * base.TIME_SCALE)
+        notes.locate_until((1700, 500), (1160, 28))
         ed.locate((300, 500))
-        notes.locate((1700, 500))
         check(notes.ox == 1160, f"the notes' left edge didn't follow: {notes.ox}")
         check(ed.size()[0] == 1160, f"the editor isn't 1160 wide: {ed.size()}")
 
@@ -240,9 +235,7 @@ def s_snap(work):
         wait_for(lambda: zone(HALF_LEFT), 6, "the snap layouts from Super+Z")
         key(106)                                           # Right: the right half
         key(28)                                            # Enter
-        time.sleep(2.0 * base.TIME_SCALE)
-        ed.locate((1700, 500))
-        check((ed.ox, ed.oy) == (960, 28), f"Super+Z, Right, Enter: its content is at {ed.ox}, {ed.oy}")
+        check(ed.locate_until((1700, 500), (960, 28)), f"Super+Z, Right, Enter: its content is at {ed.ox}, {ed.oy}")
         wait_for(lambda: ASKS in sh.texts(), 6, "snap assist for the left half")
         key(1)                                             # Esc
         wait_for(lambda: ASKS not in sh.texts(), 6, "Esc to put snap assist away")
@@ -385,9 +378,7 @@ def s_title_bar(work):
             # The empty part moves the window; a tab doesn't.
             was = (t.ox, t.oy)
             ptr.drag(t.ox + 700, t.oy + 20, 60, 40, steps=4)
-            time.sleep(1.0 * base.TIME_SCALE)
-            t.locate((960, 540))
-            check((t.ox, t.oy) == (was[0] + 60, was[1] + 40), f"dragged by its bar: at {t.ox},{t.oy}, was at {was}")
+            check(t.locate_until((960, 540), (was[0] + 60, was[1] + 40)), f"dragged by its bar: at {t.ox},{t.oy}, was at {was}")
             ptr.drag(t.ox + 60, t.oy + 20, 60, 40, steps=4)
             time.sleep(1.0 * base.TIME_SCALE)
             t.locate((960, 540))
@@ -400,9 +391,7 @@ def s_title_bar(work):
             time.sleep(0.5)
             ptr.to(t.ox + 700, t.oy + 20)
             for state in (1, 0, 1, 0): ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, state)
-            time.sleep(1.5 * base.TIME_SCALE)
-            t.locate((960, 540))
-            check((t.ox, t.oy) == (0, 0), f"a double click on its bar: at {t.ox},{t.oy}, not filling the screen")
+            check(t.locate_until((960, 540), (0, 0)), f"a double click on its bar: at {t.ox},{t.oy}, not filling the screen")
             ptr.to(1919, 0)
             is_at(1920 - 41, 34, RED, "the close button under the screen's corner")
 
@@ -498,6 +487,9 @@ def s_shell_crash(work):
         app.ptr.click(x + 5, y + 6)
         wait_for(lambda: on_screen(s, GREEN, "back") > 1000, 10, "the new taskbar to bring it back")
         check(os.path.exists(s.log("xshell") + ".crashed"), "the crashed shell's log isn't kept")
+        clog = s.read_log("compositor")
+        check(re.search(r"\[event\] \[ERROR\] The shell \(pid \d+\) crashed: ", clog), "no event says the shell crashed")
+        check("[event] The shell started again (pid " in clog, "no event says the shell started again")
 
         time.sleep(61)                                       # (long enough ago not to count)
         ev(2, 38, 1, mods=8), ev(2, 38, 0)                   # Super+L

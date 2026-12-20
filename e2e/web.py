@@ -1376,7 +1376,7 @@ def s_tab_session(work):
             b = AppDriver(s, "browser")
             wait_for(lambda: "New tab" in [t.strip() for t in b.texts()], 15, f"a New tab: {b.texts()[:12]}")
             check(kill_session(os.path.join(base.OUT, "browser")) >= 1, "the Browser's process")
-            time.sleep(1.0 * base.TIME_SCALE)
+            wait_for(lambda: not session_pids(os.path.join(base.OUT, "browser")), 15, "the Browser's process to end")
             b.c.close()
             os.remove(os.path.join(s.home, ".freebsdx", "browser", "session"))   # (that New tab not part of what follows)
 
@@ -1409,7 +1409,8 @@ def s_tab_session(work):
             # (Started again soon after: the tabs just ended, though the compositor may not
             # have let go of them yet, aren't another Browser open.)
             check(kill_session(os.path.join(base.OUT, "browser")) >= 2, "the two tabs' processes")
-            time.sleep(0.5 * base.TIME_SCALE)
+            # Ended, not a while: under load a tab takes more than a moment to.
+            wait_for(lambda: not session_pids(os.path.join(base.OUT, "browser")), 15, "the tabs' processes to end")
             b.c.close()
             b = AppDriver(s, "browser")
             shown = lambda: [t.strip() for t in b.texts()]
@@ -1421,7 +1422,7 @@ def s_tab_session(work):
 
             # Started with an address while they're open: they stay, it's a new start's only.
             check(kill_session(os.path.join(base.OUT, "browser")) >= 2, "the tabs' processes again")
-            time.sleep(1.5 * base.TIME_SCALE)
+            wait_for(lambda: not session_pids(os.path.join(base.OUT, "browser")), 15, "the tabs' processes to end")
             b.c.close()
             b = AppDriver(s, "browser", u("/cherry"))
             shown = lambda: [t.strip() for t in b.texts()]
@@ -1942,7 +1943,7 @@ def s_websettings(work):
             # The next start: both kept.
             time.sleep(1.0 * base.TIME_SCALE)                   # (AppSettings: saved within half a second)
             check(kill_session(os.path.join(base.OUT, "browser")) >= 1, "the Browser's process")
-            time.sleep(1.0 * base.TIME_SCALE)
+            wait_for(lambda: not session_pids(os.path.join(base.OUT, "browser")), 15, "the Browser's process to end")
             b.c.close()
             b = MouseDriver(s, "browser", u("/page"))
             wait_for(lambda: on_screen(s, GREEN, "st3") > at_100 * 1.4, 20, "the next start at 125%")
