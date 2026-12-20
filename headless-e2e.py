@@ -163,6 +163,7 @@ SCENARIOS = {
     "zoom": s_zoom,
     "contextmenu": s_contextmenu,
     "downloads": s_downloads,
+    "websettings": s_websettings,
     "bookmarks": s_bookmarks,
     "tab-session": s_tab_session,
     "select": s_select,

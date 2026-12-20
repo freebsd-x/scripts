@@ -1830,3 +1830,123 @@ def s_downloads(work):
     finally:
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
         site.close()
+
+
+def s_websettings(work):
+    """The Browser's settings (Favourites, then Settings, as Edge's): the zoom for pages,
+    kept for the next start; each download asking where it goes (the shell's save dialog:
+    a folder picked, or cancelled for nothing); clearing cookies (twice, as it signs you
+    out of sites: the next page comes without) and history."""
+    GREEN, YELLOW, RED = (40, 180, 90), (230, 200, 40), (220, 40, 40)
+    report = bytes(i % 251 for i in range(200 * 1024))
+    page = (b"<!doctype html><title>Set</title><body style='margin:0;background:#fff'>"
+            b"<div style='margin:30px 40px;width:300px;height:150px;background:rgb(40,180,90)'></div>"
+            b"<a href='/report.bin' style='display:block;margin:0 40px;width:200px;height:60px;background:rgb(230,200,40)'></a>")
+    colour = lambda c: f"<!doctype html><title>Me</title><body style='margin:0;background:rgb({c})'>".encode()
+    site = FakeWebServer(
+        extra={"/page": ("text/html", page), "/report.bin": ("application/octet-stream", report)},
+        headers={"/report.bin": [("Content-Disposition", 'attachment; filename="report.bin"')]},
+        set_cookies={"/page": ["sid=s3cret; Path=/; Max-Age=3600"]},
+        by_cookie={p: ("sid=s3cret", colour("40,180,90"), colour("220,40,40")) for p in ("/me", "/me2")})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "websettings") as s:
+            d = MouseDriver(s, "xshell")                        # (the shell, its dialogs read)
+            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            time.sleep(2.0 * base.TIME_SCALE)
+            u = lambda p: f"http://127.0.0.1:{site.port}{p}"
+            folder = os.path.join(s.home, "Downloads")
+            jar = os.path.join(s.home, ".local", "share", "freebsdx", "cookies.txt")
+            b = MouseDriver(s, "browser", u("/page"))
+            shown = lambda: [t.strip() for t in b.texts()]
+            says = lambda what, t=8: wait_for(lambda: any(what in x for x in shown()), t, f"{what!r} shown: {shown()[-24:]}")
+            wait_for(lambda: on_screen(s, GREEN, "st0") > 1000, 20, "the page")
+            time.sleep(1.0 * base.TIME_SCALE)
+            at_100 = on_screen(s, GREEN, "st1")
+
+            def settings():
+                b.press("Favourites")
+                says("Favourites")
+                b.press("Settings")
+                says("Page zoom")
+
+            # The zoom for pages: two steps up, 125%, the page with it.
+            settings()
+            says("100%")
+            b.press("+")
+            says("110%")
+            b.press("+")
+            says("125%")
+            wait_for(lambda: on_screen(s, GREEN, "st2") > at_100 * 1.4, 8, f"the page at 125% ({at_100} at 100%)")
+
+            # Ask where: the dialog, a folder picked (the home one, up from Downloads).
+            b.press(lambda t: "Ask where to save each file" in t)
+            says("☑  Ask where to save each file")
+            b.key(1)                                            # Esc: the panel closes
+            wait_for(lambda: "Page zoom" not in shown(), 5, "the panel to close")
+            def shell_shows(what):
+                wait_for(lambda: any(what in t for t in d.texts()), 8, f"the dialog to say {what!r}: {d.texts()[:40]}")
+            def shell_button(what):
+                hits = [(y, x) for x, y, t in d.screen() if t.strip() == what]
+                check(hits, f"no {what} button: {d.texts()[:40]}")
+                y, x = max(hits)
+                d.ptr.click(d.ox + x + 5, d.oy + y + 6)
+            yellow = centre_of(s, YELLOW, "st-y")
+            b.ptr.click(*yellow)
+            shell_shows("report.bin")
+            shell_button("← Back")
+            time.sleep(0.8 * base.TIME_SCALE)
+            shell_button("Save")
+            mine = os.path.join(s.home, "report.bin")
+            wait_for(lambda: os.path.exists(mine) and open(mine, "rb").read() == report, 15, f"report.bin in the home folder: {os.listdir(s.home)}")
+            check(not os.path.exists(os.path.join(folder, "report.bin")), "it went to Downloads too")
+            check(not any(n.endswith(".part") for n in os.listdir(s.home)), "a .part left behind")
+            # Again, cancelled: nothing comes.
+            b.key(1)
+            time.sleep(0.5 * base.TIME_SCALE)
+            b.ptr.click(*yellow)
+            shell_shows("report.bin")
+            shell_button("Cancel")
+            time.sleep(2.0 * base.TIME_SCALE)
+            there = os.listdir(folder) if os.path.isdir(folder) else []
+            check(not there, f"a cancelled one came anyway: {there}")
+            check("no place picked" in s.read_log("browser"), "the Browser wasn't told it was cancelled")
+
+            # Cookies: the site's comes back, until they're cleared (asked twice).
+            b.key(32, alt=True)                                 # Alt+D
+            b.type(u("/me"))
+            b.enter()
+            wait_for(lambda: on_screen(s, GREEN, "st-me") > 20000, 15, "the cookie sent (a green page)")
+            settings()
+            b.press("Clear cookies")
+            says("press Clear cookies again")
+            check(os.path.getsize(jar) > 0 if os.path.exists(jar) else False, "no cookie kept before clearing")
+            b.press("Clear cookies")
+            says("Cookies cleared")
+            wait_for(lambda: os.path.getsize(jar) == 0, 5, "the cookie file emptied")
+            b.key(1)
+            b.key(32, alt=True)
+            b.type(u("/me2"))
+            b.enter()
+            wait_for(lambda: on_screen(s, RED, "st-me2") > 20000, 15, "the next page without the cookie (red)")
+
+            # History: cleared from here too.
+            settings()
+            b.press("Clear history")
+            says("History cleared")
+            b.press("History")
+            says("Nothing in history")
+            b.key(1)
+
+            # The next start: both kept.
+            time.sleep(1.0 * base.TIME_SCALE)                   # (AppSettings: saved within half a second)
+            check(kill_session(os.path.join(base.OUT, "browser")) >= 1, "the Browser's process")
+            time.sleep(1.0 * base.TIME_SCALE)
+            b.c.close()
+            b = MouseDriver(s, "browser", u("/page"))
+            wait_for(lambda: on_screen(s, GREEN, "st3") > at_100 * 1.4, 20, "the next start at 125%")
+            settings()
+            says("125%")
+            says("☑  Ask where to save each file")
+    finally:
+        site.close()
