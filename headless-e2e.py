@@ -128,6 +128,7 @@ SCENARIOS = {
     "root-asks": s_root_asks,
     "auto-sleep": s_auto_sleep,
     "battery": s_battery,
+    "swipes": s_swipes,
     "consent": s_consent,
     "screen-reader": s_screen_reader,
     "shell-keyboard": s_shell_keyboard,

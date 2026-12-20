@@ -4,6 +4,95 @@ from . import base
 from .base import *  # the plumbing, and the modules it imports
 
 
+def s_swipes(work):
+    """Three-finger swipes on the touchpad (as Windows 11): sideways through the apps (the
+    Alt+Tab pictures while the fingers move, the one they stop at in front when they lift;
+    back where they started, nothing changes); down the desktop (every window put away),
+    up or down again the windows back, the one in front in front. Two fingers are the
+    app's (scrolling), not the desktop's."""
+    BLUE = (10, 132, 255)
+    with Session(work, "swipes") as s:
+        shots = 0
+
+        def pixel(x, y):
+            nonlocal shots
+            shots += 1
+            ppm = os.path.join(s.logs, f"swipe-{shots:03}.ppm")
+            subprocess.run([os.path.join(base.OUT, "freebsdx-headless-capture"), ppm], capture_output=True, timeout=15 * base.TIME_SCALE)
+            head, dims, _, rgb = open(ppm, "rb").read().split(b"\n", 3)
+            w = int(dims.split()[0])
+            return tuple(rgb[(y * w + x) * 3:(y * w + x) * 3 + 3])
+
+        near = lambda got, want: all(abs(a - b) <= 12 for a, b in zip(got, want))
+        def widgets_button():
+            bar.screen()
+            block = s.read_log("xshell").rsplit("[ui-dump] begin", 1)[1]
+            for x, y, w, h, rest in re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in [^|\n]*\|([^\n]*)", block):
+                if rest.split("|")[-1].startswith("Widgets"):
+                    return int(w) + 10
+            return 0
+        icon = lambda i: 112 + shift + 48 * i
+        mark = lambda i: pixel(icon(i), 1066)
+        front = lambda i: near(pixel(icon(i) - 7, 1066), BLUE)
+        # (Put away or not shows on the screen, not the taskbar: a window behind another is
+        # grey there too. The headless desktop is one colour where no window is.)
+        desk = lambda: on_screen(s, (10, 26, 46), f"desk-{time.monotonic_ns()}")
+
+        bar = MouseDriver(s, "xshell")
+        time.sleep(1.0 * base.TIME_SCALE)
+        shift = widgets_button()
+        s.start("calculator", [os.path.join(base.OUT, "calculator")])
+        wait_for(lambda: front(0), 15, "the calculator's icon")
+        s.start("notes", [os.path.join(base.OUT, "notes")])
+        wait_for(lambda: front(1) and not front(0), 15, "the notes' icon")
+
+        c = connect()
+        def swipe(fingers, dx, dy, cancelled=False, n=20, then=None):
+            send = lambda *v: c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, *v, 0, 0)))
+            send(8, fingers, 0)
+            for ddx, ddy in [(dx, dy)] + ([then] if then else []):
+                for _ in range(n):
+                    send(9, int(ddx * 100 / n), int(ddy * 100 / n))
+                    time.sleep(0.01)
+            send(10, 1 if cancelled else 0, 0)
+            time.sleep(0.6 * base.TIME_SCALE)
+        log = lambda: s.read_log("compositor")
+        try:
+            # Two fingers: not the desktop's.
+            swipe(2, 0, 300)
+            check("[wm] Swipe" not in log() and front(1), "a two-finger swipe did something on the desktop")
+            # Sideways: to the one used before (as Alt+Tab), and back.
+            swipe(3, 130, 0)
+            wait_for(lambda: front(0), 10, "a swipe right to bring the calculator to the front")
+            check("[wm] Swipe: switched to" in log(), "no switch said")
+            swipe(3, -130, 0)
+            wait_for(lambda: front(1), 10, "a swipe left to bring the notes back")
+            # Out and back where it started, in one swipe: nothing changes.
+            before = log().count("[wm] Swipe: switched to")
+            swipe(3, 200, 0, then=(-200, 0))
+            check(log().count("[wm] Swipe: switched to") == before and front(1), "out and back switched")
+            # Down: the desktop; up: back, the one in front in front.
+            shown = desk()
+            same = lambda: abs(desk() - shown) < shown * 0.05
+            swipe(3, 5, 200)
+            wait_for(lambda: desk() > shown * 1.3, 10, "a swipe down to put both windows away")
+            check("[wm] Swipe down: the desktop shown (2 windows put away)" in log(), "the desktop's swipe not said")
+            swipe(4, 0, -200)
+            wait_for(lambda: same() and front(1), 10, "a swipe up to bring both back, as they were")
+            check("[wm] Swipe up: 2 windows back" in log(), "not both back")
+            # Down twice: the second is back, as Super+D.
+            swipe(3, 0, 200)
+            wait_for(lambda: desk() > shown * 1.3, 10, "the desktop again")
+            swipe(3, 0, 200)
+            wait_for(lambda: same() and front(1), 10, "a second swipe down to bring them back")
+            # Cancelled (a finger more or fewer): nothing.
+            n_down = log().count("[wm] Swipe down")
+            swipe(3, 0, 200, cancelled=True)
+            check(log().count("[wm] Swipe down") == n_down and same(), "a cancelled swipe put the windows away")
+        finally:
+            c.close()
+
+
 def s_taskbar_apps(work):
     """The taskbar: an icon for each app, brought to the front, minimized and back with a
     click, its windows' pictures over it, a menu, its place by dragging; Alt+Tab goes to the

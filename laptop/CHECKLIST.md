@@ -81,6 +81,13 @@ instead), or **n/a**.
       Mouse & Pointer in Quick Settings. "Tap to click" there should turn tapping
       on and off.
     - The pointer shouldn't move while you type.
+    - With two or three windows open, three fingers: slide right, and the Alt+Tab
+      pictures follow your fingers; lift them, and the one they stopped at is in front.
+      Slide left goes the other way; out and back to where you started changes nothing.
+    - Three fingers down: every window goes into the taskbar (the desktop shows). Up, or
+      down again: they all come back, the one that was in front still in front.
+    - Note how far you had to move for each, and whether it felt too sensitive or too stiff.
+      Log: `[wm] Swipe …` lines (`xlog --from wm`).
     - Note any gesture that does something unexpected.
 
 ## Sound
