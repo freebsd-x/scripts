@@ -1759,6 +1759,36 @@ def s_terminal_clipboard(work):
             t.enter()
             wait_for(lambda: "again clipword" in lines(), 5, f"the pasted line run: {lines()[-8:]}")
 
+            # A drag over part of a line, then Ctrl+Shift+C, copies that part (it was the
+            # whole screen).
+            t.type("echo alpha betagamma delta")
+            t.enter()
+            wait_for(lambda: "alpha betagamma delta" in lines(), 5, f"the line printed: {lines()[-8:]}")
+            x, y = [(x, y) for x, y, what in t.screen() if what.strip() == "alpha betagamma delta"][-1]
+            t.ptr.drag(t.ox + x + 2, t.oy + y + 6, 60, 0, steps=6)
+            time.sleep(0.3 * base.TIME_SCALE)
+            t.key(46, "C", shift=True, ctrl=True)
+            time.sleep(0.5 * base.TIME_SCALE)
+            t.type("echo got:")
+            t.key(47, "V", shift=True, ctrl=True)
+            time.sleep(1.0 * base.TIME_SCALE)
+            got = [l for l in lines() if "echo got:" in l]
+            check(got and got[-1].startswith("$ echo got:alph") or (got and "got:alph" in got[-1]),
+                  f"the drag's part pasted: {lines()[-8:]}")
+            check(got and "clipword" not in got[-1] and "delta" not in got[-1],
+                  f"more than the drag was copied: {got[-1:] if got else lines()[-8:]}")
+            dragged = got[-1].split("got:", 1)[1]
+            t.key(46, "c", ctrl=True)                               # (the line put away)
+            # With nothing selected, Ctrl+Shift+C copies nothing (it was the whole screen):
+            # the clipboard keeps what it had.
+            t.key(46, "C", shift=True, ctrl=True)
+            time.sleep(0.5 * base.TIME_SCALE)
+            t.type("echo kept:")
+            t.key(47, "V", shift=True, ctrl=True)
+            wait_for(lambda: any(l.endswith("echo kept:" + dragged) for l in lines()), 5,
+                     f"the clipboard kept the drag's {dragged!r}: {lines()[-8:]}")
+            t.key(46, "c", ctrl=True)
+
             t.type("sleep 30")                                      # ^C, a selection or not
             t.enter()
             time.sleep(1.0 * base.TIME_SCALE)
@@ -1784,8 +1814,8 @@ def s_terminal_clipboard(work):
             wait_for(lambda: "Select all" not in lines(), 5, "Esc to close the menu")
             t.type("echo menu ")
             menu((t.ox + x + 4, t.oy + y + 6))
-            t.press("Paste")                                        # still "clipword"
-            wait_for(lambda: any(l.endswith("echo menu clipword") for l in lines()), 5, f"the menu's Paste: {lines()[-8:]}")
+            t.press("Paste")                                        # still the drag's
+            wait_for(lambda: any(l.endswith("echo menu " + dragged) for l in lines()), 5, f"the menu's Paste: {lines()[-8:]}")
             t.close()
     finally:
         if saved_shell is None:
