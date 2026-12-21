@@ -1060,23 +1060,27 @@ def s_settings(work):
         page("Sound")
         shows(st, "Output Volume")
         check("Dark Mode" not in st.texts(), "two pages at once")
-        # The Microphone row: automatic, ticked; the built-in one chosen, ticked
+        # The Microphone row: automatic, selected; the built-in one chosen, selected
         # instead (Settings may choose it, with no microphone prompt); automatic again.
+        # The outputs are a choice of the same kind, one selected.
         shows(st, "Microphone")
-        ticked = lambda name: (lambda t: t.startswith(name) and len(t) > len(name) + 1)
-        shows(st, ticked("Automatic"), "Automatic, ticked")
-
-        def press_text(name):
-            hits = [(x, y) for x, y, t in st.screen() if t.startswith(name)]
-            check(hits, f"{name} isn't shown: {st.texts()[:60]}")
-            st.ptr.click(st.ox + hits[0][0] + 20, st.oy + hits[0][1] + 8)
-            time.sleep(0.4 * base.TIME_SCALE)
-
-        press_text("Built-in Microphone")
-        shows(st, ticked("Built-in Microphone"), "Built-in Microphone, ticked")
-        check(not any(ticked("Automatic")(t) for t in st.texts()), "two inputs ticked")
-        press_text("Automatic")
-        shows(st, ticked("Automatic"), "Automatic, ticked again")
+        selected = lambda name: control(name, "Radio")[2] == "selected"
+        wait_for(lambda: selected("Automatic"), 6, "Automatic, selected")
+        check(not selected("Built-in Microphone"), "two inputs selected")
+        shows(st, "Output Device")
+        st.screen()
+        block = s.read_log("settings_app").rsplit("[ui-dump] begin", 1)[1]
+        outs = [n for v, n in re.findall(r"control [^ ]+ in Radio\|([^|\n]*)\|([^\n]*)", block)
+                if v == "selected" and n not in ("Automatic", "Built-in Microphone")]
+        check(len(outs) == 1, f"not one output selected: {outs}")
+        # Its name chooses it, not only the circle.
+        hits = [(x, y) for x, y, t in st.screen() if t == "Built-in Microphone"]
+        check(hits, f"Built-in Microphone isn't shown: {st.texts()[:60]}")
+        st.ptr.click(st.ox + hits[0][0] + 40, st.oy + hits[0][1] + 8)
+        wait_for(lambda: selected("Built-in Microphone"), 6, "Built-in Microphone, selected by its name")
+        check(not selected("Automatic"), "two inputs selected")
+        press_control("Automatic", "Radio")
+        wait_for(lambda: selected("Automatic"), 6, "Automatic, selected again")
         page("Mouse & Touchpad")
         shows(st, "Pointer Speed")
         check("Tap to Click" not in st.texts(), "a touchpad is told of, and there's none")
