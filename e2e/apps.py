@@ -1723,6 +1723,10 @@ def _terminal_exit(work):
         term.enter()
         wait_for(lambda: "still here" in [t.strip() for t in term.texts()], 5 * base.TIME_SCALE,
                  "typing in the tab that's left")
+        term.type("pwd")                                             # it started in the user's home
+        term.enter()
+        wait_for(lambda: os.path.realpath(s.home) in [os.path.realpath(t.strip()) for t in term.texts() if t.strip().startswith("/")],
+                 5 * base.TIME_SCALE, f"the shell to be in the home folder ({[t for t in term.texts() if t.strip().startswith('/')]})")
         term.type("exit")
         term.enter()
         wait_for(lambda: term.p.poll() is not None, 8 * base.TIME_SCALE, "the window to close with the last tab")
