@@ -383,4 +383,12 @@ def s_vkb_korean(work):
         wait_for(lambda: "hi한글" in field(), 5, f"한/영 then gksrmf making 한글: {field()[:12]}")
         keys("x")
         wait_for(lambda: "hi한글x" in field(), 5, f"English again: {field()[:12]}")
+        # A press in the app's window keeps it (it's there to type into one); one on the
+        # bare desktop puts it away, as a click away from a popup closes that.
+        shown = lambda: "SPACE" in [t.strip() for t in sh.texts()]
+        c.ptr.click(960, 540)
+        time.sleep(1.0 * base.TIME_SCALE)
+        check(shown(), "a press in the app's window put the keyboard away")
+        c.ptr.click(40, 40)
+        wait_for(lambda: not shown(), 5, "a press on the bare desktop to put the keyboard away")
         c.close()
