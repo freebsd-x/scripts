@@ -1060,6 +1060,23 @@ def s_settings(work):
         page("Sound")
         shows(st, "Output Volume")
         check("Dark Mode" not in st.texts(), "two pages at once")
+        # The Microphone row: automatic, ticked; the built-in one chosen, ticked
+        # instead (Settings may choose it, with no microphone prompt); automatic again.
+        shows(st, "Microphone")
+        ticked = lambda name: (lambda t: t.startswith(name) and len(t) > len(name) + 1)
+        shows(st, ticked("Automatic"), "Automatic, ticked")
+
+        def press_text(name):
+            hits = [(x, y) for x, y, t in st.screen() if t.startswith(name)]
+            check(hits, f"{name} isn't shown: {st.texts()[:60]}")
+            st.ptr.click(st.ox + hits[0][0] + 20, st.oy + hits[0][1] + 8)
+            time.sleep(0.4 * base.TIME_SCALE)
+
+        press_text("Built-in Microphone")
+        shows(st, ticked("Built-in Microphone"), "Built-in Microphone, ticked")
+        check(not any(ticked("Automatic")(t) for t in st.texts()), "two inputs ticked")
+        press_text("Automatic")
+        shows(st, ticked("Automatic"), "Automatic, ticked again")
         page("Mouse & Touchpad")
         shows(st, "Pointer Speed")
         check("Tap to Click" not in st.texts(), "a touchpad is told of, and there's none")
