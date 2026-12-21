@@ -2547,7 +2547,8 @@ def s_assistant_listen(work):
     """Super+H opens the Assistant listening: started that way when it isn't open, and
     when it is, it's brought to the front and listens. Super+Shift+H isn't it (that's
     focus). The test's home has no speech model, so listening says so and the
-    microphone is never opened: that answer only comes from trying to listen."""
+    microphone is never opened: that answer only comes from trying to listen. The
+    listen's end is told to the desktop, for earbuds whose button began it."""
     def key_h(c, mods):
         for state in (1, 0):
             c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 35, state, mods, 0)))
@@ -2574,8 +2575,13 @@ def s_assistant_listen(work):
         app = AppDriver(s, "assistant")                  # open already: asked to listen
         time.sleep(1.0 * base.TIME_SCALE)
         check(not any(n in t for t in app.texts() for n in no_model), "it tried to listen before being asked")
+        # The listen's end is told to the desktop (earbuds whose button began it stop
+        # showing it): Audio VoiceRecognitionOff, here as soon as it can't listen.
+        off = "[ui-call] com.freebsdx.Audio 0x0e"
+        check(off not in s.read_log("assistant"), "it said a listen ended before one began")
         key_h(c, 8)
         wait_for(lambda: any(n in t for t in app.texts() for n in no_model), 8, f"it to try to listen: {app.texts()[-12:]}")
+        wait_for(lambda: off in s.read_log("assistant"), 5, "it to tell the desktop the listen ended")
         check(len(session_pids("assistant", exact=True)) == 1, "a second Assistant was started")
         check(not any(t.strip() == "h" for t in app.texts()), "the H was typed into the window in front")
         c.close()
