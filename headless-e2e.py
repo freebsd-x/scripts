@@ -157,6 +157,7 @@ SCENARIOS = {
     "weather": s_weather,
     "clock": s_clock,
     "welcome": s_welcome,
+    "own-desktop": s_own_desktop,
     "calculator": s_calculator,
     "maps": s_maps,
     "printing": s_printing,

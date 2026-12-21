@@ -786,6 +786,122 @@ def s_widgets(work):
         hasnt("Add widgets")
 
 
+def s_own_desktop(work):
+    """Each person's own desktop (xsessiond_desktop, design §17): xsessiond starts the sign-in
+    screen itself, as xgreeter; a wrong password there starts nothing, a right one hands over:
+    the sign-in screen ends and xsessiond starts that person's desktop with their own home,
+    environment and socket, and nothing of its own. Signing out ends it and the sign-in screen
+    comes back; stopping xsessiond ends the sign-in screen. Made-up accounts, headless; in its
+    test mode xsessiond changes nobody's uid (everything runs as us)."""
+    accts = os.path.join(work, "own-accts")
+    run = os.path.join(work, "own-run")
+    etc = os.path.join(accts, "etc")
+    home, greeter_home = os.path.join(accts, "home", "sam"), os.path.join(accts, "greeter")
+    for d in (etc, os.path.join(accts, "dev"), os.path.join(home, ".config", "freebsd-x"), greeter_home, run):
+        os.makedirs(d, exist_ok=True)
+    with open(os.path.join(home, ".config", "freebsd-x", "config"), "w") as f:
+        f.write("welcome.done=1\n")
+    uid = os.getuid()
+    hash_ = subprocess.run(["openssl", "passwd", "-6", "-salt", "fbxe2e00", "sampass"],
+                           capture_output=True, text=True, check=True).stdout.strip()
+    with open(os.path.join(etc, "master.passwd"), "w") as f:
+        f.write("root:*:0:0::0:0:Charlie &:/root:/bin/sh\n"
+                f"sam:{hash_}:{uid}:{uid}::0:0:Sam Lee:{home}:/bin/sh\n"
+                f"xgreeter:*:{uid}:{uid}::0:0:FreeBSD-X sign-in screen:{greeter_home}:/usr/sbin/nologin\n")
+    os.chmod(os.path.join(etc, "master.passwd"), 0o600)
+    with open(os.path.join(etc, "group"), "w") as f:
+        f.write(f"video:*:44:\nsam:*:{uid}:\n")
+    subprocess.run(["/usr/sbin/pwd_mkdb", "-d", etc, "-p", os.path.join(etc, "master.passwd")], check=True)
+    greeter_sock = os.path.join(run, "xdg", "xgreeter", "freebsdx.sock")
+    desk_sock = os.path.join(run, "xdg", "sam", "freebsdx.sock")
+    s = Session(work, "own-desktop")
+    xs = lambda: s.read_log("xsessiond")
+    saved_sock = base.SOCK
+    try:
+        s.start("xsessiond", [os.path.join(base.OUT, "xsessiond")],
+                XSESSIOND_COMPOSITOR=os.path.realpath(os.path.join(base.OUT, "freebsdx")),
+                XSESSIOND_ACCOUNTS=accts, XSESSIOND_FAKE_VT=os.path.join(accts, "vt.log"),
+                XSESSIOND_DEV_PREFIX=accts + "/dev/", XSESSIOND_DESKTOP_TEST=run,
+                XSESSIOND_SESSION_SCRIPT=os.path.join(ROOT, "core", "xserver", "session", "freebsdx-session"),
+                FBX_TEST_PASSWD=os.path.join(etc, "passwd"))
+        wait_for(lambda: "the sign-in screen started" in xs(), 10, "xsessiond to start the sign-in screen")
+        wait_for(lambda: os.path.exists(greeter_sock), 20, "the sign-in screen's socket")
+        time.sleep(1.0 * base.TIME_SCALE)
+        greeter_log = os.path.join(greeter_home, ".local", "state", "freebsdx", "freebsdx.log")
+        check(os.path.exists(greeter_log), "the sign-in screen's log isn't in its own home")
+
+        # The sign-in screen's app, on the sign-in screen's socket.
+        base.SOCK = greeter_sock
+        d = MouseDriver(s, "xlogin", env={"XBUS_SOCKET": greeter_sock})
+        def controls():
+            d.screen()
+            block = s.read_log("xlogin").rsplit("[ui-dump] begin", 1)[1]
+            return [(int(x) + int(w) // 2, int(y) + int(h) // 2, rest.split("|")[-1])
+                    for x, y, w, h, rest in re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in [^|\n]*\|([^\n]*)", block)]
+        wait_for(lambda: any(t.strip() == "Sam Lee" for t in d.texts()), 10, f"Sam Lee in {d.texts()[:30]}")
+        check(not any("sign-in screen" in t for t in d.texts()), "xgreeter is offered as a person")
+        hits = [(x, y) for x, y, l in controls() if l == "sam" or l.startswith("sam,")]
+        if hits:
+            d.ptr.click(d.ox + hits[0][0], d.oy + hits[0][1])
+            time.sleep(0.6 * base.TIME_SCALE)
+
+        # Wrong: nothing started, still signing in.
+        d.type("nope")
+        d.enter()
+        wait_for(lambda: any("That password isn't right" in t for t in d.texts()), 10, "the wrong password refused")
+        check("signed in:" not in xs() and "desktop started" not in xs(), "a wrong password started a desktop")
+        time.sleep(3.0 * base.TIME_SCALE)                 # (the wait after a wrong one)
+
+        # Right: handed over.
+        d.type("sampass")
+        try:
+            d.enter()
+        except OSError:
+            pass                                          # (it ends at the key press: the release finds it gone)
+        wait_for(lambda: "signed in: sam" in xs(), 15, "xsessiond to take the sign-in")
+        wait_for(lambda: "sam's desktop started" in xs(), 15, "sam's desktop")
+        wait_for(lambda: os.path.exists(desk_sock), 20, "sam's desktop's socket")
+        check(xs().count("the sign-in screen started") == 1, "the sign-in screen came back at once")
+        check("Signed in: sam (their own desktop)" in open(greeter_log, errors="replace").read(),
+              "the sign-in screen didn't say it handed over")
+        try:
+            d.close()
+        except Exception:
+            pass
+
+        # Their desktop: their home, their socket, nothing of xsessiond's.
+        leader = int(re.findall(r"sam's desktop started \(pid (\d+)\)", xs())[-1])
+        kids = subprocess.run(["pgrep", "-P", str(leader)], capture_output=True, text=True).stdout.split()
+        prog = lambda k: (subprocess.run(["ps", "-o", "command=", "-p", k], capture_output=True, text=True).stdout.split() or [""])[0]
+        comp = [k for k in kids if os.path.basename(prog(k)) == "freebsdx"]
+        check(comp, f"no compositor under {leader}: {kids}")
+        env = subprocess.run(["procstat", "-e", comp[0]], capture_output=True, text=True).stdout
+        for want in (f"HOME={home}", "USER=sam", "LOGNAME=sam", f"XBUS_SOCKET={desk_sock}",
+                     f"XDG_RUNTIME_DIR={os.path.dirname(desk_sock)}"):
+            check(want in env, f"sam's desktop lacks {want}: {env[:600]}")
+        for leak in ("XSESSIOND_COMPOSITOR", "XSESSIOND_ACCOUNTS", "XSESSIOND_DESKTOP_TEST"):
+            check(leak not in env, f"xsessiond's own {leak} reached sam's desktop")
+        args = subprocess.run(["ps", "-o", "command=", "-p", comp[0]], capture_output=True, text=True).stdout
+        check("--session" in args, f"not started as a person's desktop: {args}")
+        check(os.path.exists(os.path.join(home, ".local", "state", "freebsdx", "freebsdx.log")), "sam's log isn't in sam's home")
+
+        # Signing out: the desktop ends, the sign-in screen comes back.
+        out = subprocess.run([os.path.join(base.OUT, "fbx-session"), "sign-out"], env=dict(os.environ, XBUS_SOCKET=desk_sock),
+                             capture_output=True, text=True, timeout=10)
+        check(out.returncode == 0, f"fbx-session sign-out: {out.stdout} {out.stderr}")
+        wait_for(lambda: "sam's desktop ended" in xs(), 15, "sam's desktop to end")
+        wait_for(lambda: xs().count("the sign-in screen started") == 2, 15, "the sign-in screen again")
+        check("not starting it again" not in xs(), "xsessiond gave up")
+        check(subprocess.run(["pgrep", "-P", str(leader)], capture_output=True).returncode != 0, "sam's desktop left processes")
+        again = int(re.findall(r"the sign-in screen started \(pid (\d+)\)", xs())[-1])
+    finally:
+        base.SOCK = saved_sock
+        s.__exit__(None, None, None)
+    # xsessiond stopped: the sign-in screen with it.
+    wait_for(lambda: subprocess.run(["pgrep", "-s", str(again)], capture_output=True).returncode != 0, 10,
+             "the sign-in screen to end with xsessiond")
+
+
 def s_welcome(work):
     """The welcome (#41). A new person's first sign-in opens it, once: it's marked seen, and
     the next sign-in doesn't. Run again (as from Settings) its pages set the name (through
@@ -818,7 +934,7 @@ def s_welcome(work):
                         f"sam:*:{uid}:{uid}::0:0:Sam Lee:{s.home}:/bin/sh\n")
             os.chmod(os.path.join(etc, "master.passwd"), 0o600)
             with open(os.path.join(etc, "group"), "w") as f:
-                f.write(f"sam:*:{uid}:\n")
+                f.write(f"video:*:44:\nsam:*:{uid}:\n")      # (everyone added is put in video: the GPU)
             subprocess.run(["/usr/sbin/pwd_mkdb", "-d", etc, "-p", os.path.join(etc, "master.passwd")], check=True)
             s.start("xsessiond", [os.path.join(base.OUT, "xsessiond")],
                     XSESSIOND_COMPOSITOR=os.path.realpath(os.path.join(base.OUT, "freebsdx")),
@@ -1271,7 +1387,7 @@ def s_accounts(work):
                         f"sam:*:{uid}:{uid}::0:0:Sam Lee:{s.home}:/bin/sh\n")
             os.chmod(os.path.join(etc, "master.passwd"), 0o600)
             with open(os.path.join(etc, "group"), "w") as f:
-                f.write(f"wheel:*:0:root,sam\nsam:*:{uid}:\n")
+                f.write(f"wheel:*:0:root,sam\nvideo:*:44:\nsam:*:{uid}:\n")
             subprocess.run(["/usr/sbin/pwd_mkdb", "-d", etc, "-p", os.path.join(etc, "master.passwd")], check=True)
             subprocess.run(["/usr/sbin/pw", "-V", etc, "usermod", "sam", "-h", "0"], input=b"old-secret\n", check=True)
             hash_of = lambda who: next((l.split(":")[1] for l in open(os.path.join(etc, "master.passwd")) if l.startswith(who + ":")), None)
