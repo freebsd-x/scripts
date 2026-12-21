@@ -219,6 +219,25 @@ def write_png(path, w, h, rgb):
 SANITIZER_RE = re.compile(r"(ERROR: AddressSanitizer: .*|\S+: runtime error: .*)")
 
 
+# Services that run off the compositor's loop (xbus_dispatcher.cc's workers): one of theirs
+# in a "slow XBus handler" line means it's on the loop again, holding up the desktop.
+OFF_LOOP_RE = re.compile(r"slow XBus handler: (com\.freebsdx\.(?:Disk|Network|Bluetooth|SysLog) op \d+ took \d+ ms)")
+
+
+def off_loop_reports(work, scanned):
+    """Calls to an off-loop service that held up the loop, in compositor logs not yet scanned."""
+    found = []
+    for dirpath, _, files in os.walk(work):
+        for fn in files:
+            path = os.path.join(dirpath, fn)
+            if fn != "compositor.log" or path in scanned:
+                continue
+            scanned.add(path)
+            with open(path, errors="replace") as f:
+                found += [m.group(1) for m in OFF_LOOP_RE.finditer(f.read())]
+    return found
+
+
 def sanitizer_reports(work, scanned):
     """Distinct sanitizer reports ("<log>: <first line>") in logs not yet scanned."""
     found = []

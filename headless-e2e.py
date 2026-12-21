@@ -283,12 +283,15 @@ def main():
 
     work = tempfile.mkdtemp(prefix="fbx-e2e.")
     scanned = set()
+    loop_scanned = set()
     failed = 0
     names = args.scenarios or (ASAN_DEFAULT if args.asan and not args.all else list(SCENARIOS))
     for name in names:
         t0 = time.time()
         try:
             SCENARIOS[name](work)
+            slow = off_loop_reports(work, loop_scanned)
+            check(not slow, "on the compositor's loop again: " + "; ".join(slow[:3]))
             if args.asan:
                 reports = sanitizer_reports(work, scanned)
                 check(not reports, f"{len(reports)} sanitizer report(s): " + "; ".join(reports[:3]))
