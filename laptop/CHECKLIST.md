@@ -37,6 +37,10 @@ instead), or **n/a**.
    - On wake, expect the lock screen. After you log in, expect all of these to
      work again: Wi-Fi, sound, the touchpad, and the brightness keys.
    - Log: `[event] Going to sleep …`, then `[event] Woke from sleep …` (`xlog --events`).
+   - If it says `[event] [WARN] Didn't sleep: the kernel refused (…)` instead, with a
+     "This computer didn't sleep" notice, the computer stayed on: the reason is the
+     driver's. `hw.xdrm_intel.panel_off` in it: run `sudo sh kernel/xdrm/hwtest/default.sh`
+     again (it now turns that on) and restart.
 4. **Close the lid.** In Settings, Power, set "When Lid Closes" to Sleep.
    Close the lid for 30 seconds, then open it.
    - Expect: the same as test 3.
