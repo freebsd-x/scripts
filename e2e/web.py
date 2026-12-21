@@ -246,6 +246,51 @@ def s_webform(work):
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
 
 
+def s_websocket(work):
+    """A page's WebSocket, carried by xfetch: it opens with the protocol the page offered,
+    messages go both ways (the server's first one too, sent with the handshake), the page's
+    site's cookie and its origin go with the handshake, and the page's close is answered."""
+    GREEN = (40, 200, 40)
+    sockets = FakeWebSocketServer()
+    site = FakeWebServer(set_cookies={"/socket": ["sid=ws1; Path=/"]})
+    script = f"""<script>
+        const got = [];
+        const s = new WebSocket('ws://localhost:{sockets.port}/chat?room=1', ['echo', 'other']);
+        s.binaryType = 'arraybuffer';
+        s.onopen = () => {{ s.send('ping'); s.send(new Uint8Array([1, 2, 3])); }};
+        s.onmessage = (e) => {{
+          got.push(typeof e.data === 'string' ? e.data : Array.from(new Uint8Array(e.data)).join(','));
+          if (got.length < 3) return;
+          const ok = got.join('|') === 'hello|echo:ping|3,2,1' && s.protocol === 'echo';
+          document.getElementById('box').style.background = ok ? 'rgb(40,200,40)' : 'rgb(40,40,220)';
+          s.close(1000, 'done');
+        }};
+        s.onclose = (e) => {{ if (e.code === 1000 && e.wasClean) document.getElementById('after').style.background = 'rgb(40,200,40)'; }};
+        </script>"""
+    site.pages["/socket"] = ("text/html", f"""<!doctype html><title>Socket</title><body style="margin:0;background:rgb(240,240,240)">
+        <div id=box style="width:300px;height:100px;background:rgb(220,40,40)"></div>
+        <div id=after style="width:300px;height:100px;background:rgb(220,40,40)"></div>{script}""".encode())
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "websocket") as s:
+            s.shell()
+            p = s.start("xwebview", [os.path.join(base.OUT, "xwebview"), f"http://localhost:{site.port}/socket"])
+            # Both boxes green (on_screen samples every fourth pixel: one box alone is about 7,500).
+            wait_for(lambda: on_screen(s, GREEN, "echoed") > 11000, 30, "the page's messages echoed and its close answered")
+            check(len(sockets.handshakes) == 1, f"handshakes: {sockets.handshakes}")
+            h = sockets.handshakes[0]
+            check(h["path"] == "/chat?room=1", f"the address: {h}")
+            check(h["origin"] == f"http://localhost:{site.port}", f"the origin: {h}")
+            check(h["protocols"] == ["echo", "other"], f"the protocols: {h}")
+            check("sid=ws1" in h["cookie"], f"the page's site's cookie didn't go with it: {h}")
+            check(sockets.closes == [(1000, "done")], f"the page's close: {sockets.closes}")
+            p.terminate()
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+        sockets.close()
+
+
 def s_webcookies(work):
     """Cookies: a site's cookie comes back to it on the next page and with its own files,
     is kept on disk where only the user can read it, and isn't sent with a file another

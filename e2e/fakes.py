@@ -131,6 +131,106 @@ class FakeWebServer:
         self.server.server_close()
 
 
+class FakeWebSocketServer:
+    """A WebSocket server on this machine (RFC 6455, enough of it): it greets each
+    connection with "hello", answers text with "echo:<it>" and bytes reversed, and answers
+    a close with the same. It chooses the protocol "echo" if offered. What each handshake
+    came with (path, Origin, Cookie, the protocols) and each close's code and reason are kept."""
+
+    def __init__(self):
+        import hashlib
+        import socket
+        import struct
+        self.handshakes = []   # {"path", "origin", "cookie", "protocols"}
+        self.closes = []       # (code, reason)
+        outer = self
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(8)
+        self.listener = listener
+        self.port = listener.getsockname()[1]
+
+        def exactly(conn, n):
+            data = b""
+            while len(data) < n:
+                more = conn.recv(n - len(data))
+                if not more:
+                    raise ConnectionError("closed")
+                data += more
+            return data
+
+        def send(conn, opcode, payload):
+            head = bytes([0x80 | opcode])
+            if len(payload) < 126:
+                head += bytes([len(payload)])
+            elif len(payload) < 65536:
+                head += bytes([126]) + struct.pack(">H", len(payload))
+            else:
+                head += bytes([127]) + struct.pack(">Q", len(payload))
+            conn.sendall(head + payload)
+
+        def serve(conn):
+            try:
+                request = b""
+                while b"\r\n\r\n" not in request:
+                    more = conn.recv(4096)
+                    if not more:
+                        return
+                    request += more
+                lines = request.split(b"\r\n\r\n")[0].decode("latin-1").split("\r\n")
+                path = lines[0].split(" ")[1]
+                headers = {}
+                for line in lines[1:]:
+                    name, _, value = line.partition(":")
+                    headers[name.strip().lower()] = value.strip()
+                offered = [p.strip() for p in headers.get("sec-websocket-protocol", "").split(",") if p.strip()]
+                outer.handshakes.append({"path": path, "origin": headers.get("origin", ""), "cookie": headers.get("cookie", ""), "protocols": offered})
+                accept = base64.b64encode(hashlib.sha1((headers.get("sec-websocket-key", "") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+                reply = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept + "\r\n"
+                if "echo" in offered:
+                    reply += "Sec-WebSocket-Protocol: echo\r\n"
+                conn.sendall((reply + "\r\n").encode())
+                send(conn, 1, b"hello")
+                while True:
+                    b0, b1 = exactly(conn, 2)
+                    opcode, n = b0 & 0x0F, b1 & 0x7F
+                    if n == 126:
+                        n = struct.unpack(">H", exactly(conn, 2))[0]
+                    elif n == 127:
+                        n = struct.unpack(">Q", exactly(conn, 8))[0]
+                    mask = exactly(conn, 4) if b1 & 0x80 else b"\0\0\0\0"
+                    payload = bytes(c ^ mask[i % 4] for i, c in enumerate(exactly(conn, n)))
+                    if opcode == 1:
+                        send(conn, 1, b"echo:" + payload)
+                    elif opcode == 2:
+                        send(conn, 2, payload[::-1])
+                    elif opcode == 9:
+                        send(conn, 10, payload)
+                    elif opcode == 8:
+                        code = struct.unpack(">H", payload[:2])[0] if len(payload) >= 2 else None
+                        outer.closes.append((code, payload[2:].decode("utf-8", "replace")))
+                        send(conn, 8, payload[:2])
+                        return
+            except (ConnectionError, OSError, ValueError):
+                pass
+            finally:
+                conn.close()
+
+        def accept_loop():
+            while True:
+                try:
+                    conn, _ = listener.accept()
+                except OSError:
+                    return
+                threading.Thread(target=serve, args=(conn,), daemon=True).start()
+
+        threading.Thread(target=accept_loop, daemon=True).start()
+
+    def close(self):
+        self.listener.close()
+
+
 class FakeMailServer:
     """Enough IMAP and SMTP for Mail: folders that keep what is done to them, one thread
     per connection, and a record of what it was told. With `tls`, wrapped in that

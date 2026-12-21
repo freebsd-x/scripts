@@ -93,6 +93,7 @@ SCENARIOS = {
     "webpaint": s_webpaint,
     "webform": s_webform,
     "webcookies": s_webcookies,
+    "websocket": s_websocket,
     "webscript": s_webscript,
     "replies": s_replies,
     "window-chrome": s_window_chrome,
