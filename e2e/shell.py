@@ -889,9 +889,9 @@ def s_own_desktop(work):
         # (From outside it, as from a console: found by XDG_RUNTIME_DIR alone.)
         outside = {k: v for k, v in os.environ.items() if k != "XBUS_SOCKET"}
         outside["XDG_RUNTIME_DIR"] = os.path.dirname(desk_sock)
-        out = subprocess.run([os.path.join(base.OUT, "fbx-session"), "sign-out"], env=outside,
+        out = subprocess.run([os.path.join(base.OUT, "xsession"), "sign-out"], env=outside,
                              capture_output=True, text=True, timeout=10)
-        check(out.returncode == 0, f"fbx-session sign-out: {out.stdout} {out.stderr}")
+        check(out.returncode == 0, f"xsession sign-out: {out.stdout} {out.stderr}")
         wait_for(lambda: "sam's desktop ended" in xs(), 15, "sam's desktop to end")
         wait_for(lambda: xs().count("the sign-in screen started") == 2, 15, "the sign-in screen again")
         check("not starting it again" not in xs(), "xsessiond gave up")
