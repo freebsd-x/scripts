@@ -107,9 +107,15 @@ def s_capture(work):
         send(35)
         bar.press("Video")
         shows("Start Recording")
+        # With the microphone (the desktop's): its switch, left of its name.
+        mx, my = [(x, y) for x, y, t in bar.screen() if t.strip() == "Microphone"][0]
+        bar.ptr.click(bar.ox + mx - 30, bar.oy + my + 8)
+        time.sleep(0.4 * base.TIME_SCALE)
         bar.press("Start Recording")
         stop = lambda t: t.startswith("●") and t.endswith("Stop")
         wait_for(lambda: any(stop(t) for t in bar.texts()), 10, "the mark of a recording")
+        check("[mic] Screen recording records from" in s.read_log("compositor"),
+              "the recording didn't take the desktop's microphone")
         for x in range(8):
             bar.ptr.to(600 + x * 40, 500)
             time.sleep(0.5 * base.TIME_SCALE)
