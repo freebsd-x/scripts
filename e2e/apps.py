@@ -3308,3 +3308,172 @@ def s_assistant_speak(work):
         finally:
             ai.close()
             voice.close()
+
+
+def s_assistant_followup(work):
+    """Hands-free follow-ups, heard through the test microphone (recordings Piper made,
+    played as the desktop's microphone: never the real one) and turned into text by
+    the speech model: a spoken question is answered aloud, then, after a short sound,
+    it listens for more without being asked; the next question is asked the same way,
+    and "thank you" ends it: nothing more is asked and it stops listening. Needs Piper
+    and a speech model on this computer (otherwise only noted)."""
+    import http.server
+    import json
+    import shutil
+    import wave
+
+    models = sorted(glob.glob(os.path.expanduser("~/.freebsdx-assistant/ggml-*.bin")))
+    voice_model = os.path.expanduser("~/.freebsdx-assistant/voices/en_US-ljspeech-medium.onnx")
+    piper = shutil.which("piper")
+    if not models or not piper or not os.path.exists(voice_model):
+        print("  (no speech model or Piper here: follow-ups aren't heard, only noted)")
+        return
+
+    # What's "said" into the microphone: 16 kHz mono 16-bit, a moment of quiet first.
+    said_dir = os.path.join(work, "assistant-followup-speech")
+    os.makedirs(said_dir, exist_ok=True)
+
+    def recording(name, text):
+        wav = os.path.join(said_dir, name + ".wav")
+        subprocess.run([piper, "--model", voice_model, "--output_file", wav], input=text.encode(),
+                       capture_output=True, check=True, timeout=120)
+        data = open(wav, "rb").read()
+        i, fmt, pcm = 12, None, b""
+        while i + 8 <= len(data):
+            cid, n = data[i:i + 4], struct.unpack("<I", data[i + 4:i + 8])[0]
+            body = data[i + 8:i + 8 + n]
+            if cid == b"fmt ":
+                fmt = struct.unpack("<HHIIHH", body[:16])
+            elif cid == b"data":
+                pcm = body
+            i += 8 + n + (n & 1)
+        tag, channels, rate = fmt[0], fmt[1], fmt[2]
+        if tag == 3:
+            x = [v for (v,) in struct.iter_unpack("<f", pcm)][::channels]
+        else:
+            x = [v / 32768 for (v,) in struct.iter_unpack("<h", pcm)][::channels]
+        out = [0] * 4800                                       # 0.3 s of quiet
+        step = rate / 16000
+        for k in range(int(len(x) / step)):
+            out.append(max(-32768, min(32767, int(x[int(k * step)] * 32767))))
+        raw = os.path.join(said_dir, name + ".raw")
+        with open(raw, "wb") as f:
+            f.write(struct.pack(f"<{len(out)}h", *out))
+        return raw
+
+    mic = [recording("1", "What is the capital of France?"),
+           recording("2", "And what about Germany?"),
+           recording("3", "Thank you.")]
+
+    questions = []
+
+    class Fake:
+        def __init__(self, answer):
+            self.requests = []
+            outer = self
+
+            class Handler(http.server.BaseHTTPRequestHandler):
+                def do_POST(self):
+                    body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+                    outer.requests.append(body)
+                    kind, data = answer(body)
+                    self.send_response(200)
+                    self.send_header("Content-Type", kind)
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+
+                def log_message(self, *a):
+                    pass
+
+            self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            self.port = self.httpd.server_address[1]
+            threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+        def close(self):
+            self.httpd.shutdown()
+            self.httpd.server_close()
+
+    def chat(body):
+        q = as_typed([m["content"] for m in body["messages"] if m["role"] == "user"][-1])
+        questions.append(q)
+        a = ("Paris is the capital of France." if "france" in q.lower() else
+             "Berlin is the capital of Germany." if "germany" in q.lower() else "I'm not sure.")
+        return "application/json", json.dumps({"choices": [{"finish_reason": "stop",
+                                                            "message": {"role": "assistant", "content": a}}]}).encode()
+
+    def speech(body):
+        n = int(len(body["text"]) * 0.04 * 44100)               # silence, as long as it would be said
+        return "audio/L16; rate=44100; channels=2", bytes(4 * n)
+
+    def key_h(c):
+        for state in (1, 0):
+            c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 35, state, 8, 0)))
+            time.sleep(0.05)
+
+    with Session(work, "assistant-followup", strict=True, test_mic=mic) as s:
+        ai, voice = Fake(chat), Fake(speech)
+        stop = threading.Event()
+        try:
+            store = os.path.join(s.home, ".freebsdx-assistant")
+            os.makedirs(store, mode=0o700, exist_ok=True)
+            # (Not a symbolic link: the Assistant's folder is opened so nothing outside it can be.)
+            model = os.path.join(store, os.path.basename(models[0]))
+            try:
+                os.link(models[0], model)
+            except OSError:
+                shutil.copyfile(models[0], model)
+            with open(os.path.join(store, "settings.json"), "w") as f:
+                json.dump({"server": "custom-openai", "speak": "voice",
+                           "voice_server": f"http://127.0.0.1:{voice.port}/v1",
+                           "servers": {"custom-openai": {"url": f"http://127.0.0.1:{ai.port}/v1", "model": "fake-model"}}}, f)
+            s.shell()
+            app = MouseDriver(s, "assistant")
+            log = lambda: s.read_log("compositor")
+            listens = lambda: s.read_log("assistant").count("[ui-call] com.freebsdx.Audio 0x0c")
+
+            # Every prompt (the microphone, the AI server, the voice helper) is allowed.
+            def allow_all():
+                seen = 0
+                while not stop.is_set():
+                    if log().count("Consent: asking") > seen:
+                        seen += 1
+                        cards = re.findall(r"460x(\d+)@(\d+),(\d+)", log())
+                        if cards:
+                            h, x, y = map(int, cards[-1])
+                            time.sleep(0.5)
+                            ptr = Pointer()
+                            ptr.click(x + 425, y + h - 61)
+                            ptr.close()
+                    time.sleep(0.2)
+            threading.Thread(target=allow_all, daemon=True).start()
+
+            # Asked by voice (Super+H): heard from the test microphone, answered aloud.
+            c = connect()
+            key_h(c)
+            wait_for(lambda: any("Test Microphone" in t for t in app.texts()), 20,
+                     f"it to listen on the test microphone ({app.texts()[-4:]})")
+            wait_for(lambda: len(questions) >= 1, 150, f"the spoken question to be asked ({app.texts()[-4:]})")
+            check("france" in questions[0].lower(), f"heard as {questions[0]!r}")
+            wait_for(lambda: voice.requests, 30, "the answer to be read aloud")
+
+            # Then it listens for more by itself, and hears the next question.
+            wait_for(lambda: listens() >= 2, 30, f"it to listen for more after the answer ({app.texts()[-4:]})")
+            wait_for(lambda: len(questions) >= 2, 150, f"the follow-up question ({app.texts()[-4:]})")
+            check("germany" in questions[1].lower(), f"the follow-up heard as {questions[1]!r}")
+            check("(Now: " in [m["content"] for m in ai.requests[-1]["messages"] if m["role"] == "user"][-1],
+                  "the follow-up wasn't sent as a question")
+
+            # "Thank you" ends it: nothing more asked, and no more listening.
+            wait_for(lambda: listens() >= 3, 60, f"it to listen for more again ({app.texts()[-4:]})")
+            wait_for(lambda: any(t.strip() == "OK." for t in app.texts()), 150, f"the end ({app.texts()[-4:]})")
+            time.sleep(8 * base.TIME_SCALE)
+            check(len(questions) == 2, f"asked after \"thank you\": {questions}")
+            check(listens() == 3, f"listened {listens()} times, not 3")
+            check(s.read_log("assistant").count("[ui-call] com.freebsdx.Audio 0x0e") >= 3,
+                  "a listen's end wasn't told to the desktop")
+            c.close()
+        finally:
+            stop.set()
+            ai.close()
+            voice.close()

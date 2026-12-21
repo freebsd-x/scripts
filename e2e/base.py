@@ -273,7 +273,9 @@ class Session:
     """A headless compositor with a throwaway $HOME, plus whatever a scenario
     starts in it. Everything is torn down on exit."""
 
-    def __init__(self, workdir, name, strict=False, config=None, browser_engine="/nonexistent", with_shell=False):
+    def __init__(self, workdir, name, strict=False, config=None, browser_engine="/nonexistent", with_shell=False,
+                 test_mic=None):
+        self.test_mic = test_mic or []   # raw 16 kHz recordings the test microphone plays (FBX_TEST_MIC)
         self.with_shell = with_shell   # the compositor starts the shell, as after logging in
         self.browser_engine = browser_engine
         self.home = os.path.join(workdir, name, "home")
@@ -323,7 +325,8 @@ class Session:
         if self.with_shell:
             argv.append("--with-shell")
         self.start("compositor", argv, FBX_SHELL_LOG=self.log("xshell"),
-                   **({"FBX_UI_DUMP": "1"} if self.with_shell else {}))
+                   **({"FBX_UI_DUMP": "1"} if self.with_shell else {}),
+                   **({"FBX_TEST_MIC": ":".join(self.test_mic)} if self.test_mic else {}))
         try:
             wait_for(lambda: os.path.exists(SOCK), 15, "the compositor socket")
         except BaseException:

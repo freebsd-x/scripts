@@ -188,6 +188,7 @@ SCENARIOS = {
     "assistant-clock": s_assistant_clock,
     "assistant-name": s_assistant_name,
     "assistant-speak": s_assistant_speak,
+    "assistant-followup": s_assistant_followup,
 }
 
 
