@@ -319,6 +319,22 @@ def s_volume(work):
         LEAVE_SHELL, LEAVE_SETTINGS = 0xFF, 0xFFFFFFFF
         set_volume(40, 0)
         expect((40, 0), "set to 40")
+        # The output can only be one there is: not a file, which the desktop's mixer
+        # would have written the sound into.
+        def sink():
+            r = call(A, GET)
+            payload = struct.unpack(XBUS_FMT, r[:struct.calcsize(XBUS_FMT)])[4]
+            return payload[8:24].split(b"\0")[0].decode()
+        before = sink()
+        fd, target = tempfile.mkstemp(prefix="fs", dir="/tmp")   # (15 characters: it fits)
+        os.close(fd)
+        check(len(target) <= 15, f"{target} doesn't fit")
+        check(call(A, 0x05, target.encode().ljust(256, b"\0")) is not None, "SetDefaultSink wasn't answered")
+        time.sleep(0.5 * base.TIME_SCALE)
+        check(sink() == before, f"the output became {sink()!r}")
+        written = os.path.getsize(target)
+        os.unlink(target)
+        check(written == 0, "sound was written into a file")
         set_volume(65, LEAVE_SHELL)                          # the shell's slider
         expect((65, 0), "the shell's slider")
         set_volume(30, LEAVE_SETTINGS)                       # Settings' slider
