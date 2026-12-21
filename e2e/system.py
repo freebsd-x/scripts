@@ -294,6 +294,47 @@ def s_microphone(work):
         check(call(A, 0x0E) is not None, "VoiceRecognitionOff wasn't answered")
 
 
+def s_sound_outputs(work):
+    """Quick Settings' sound outputs are Audio's (as Settings shows them): every one, and
+    one pressed becomes the output."""
+    A = "com.freebsdx.Audio"
+    LIST, GET = 0x03, 0x06
+
+    def outputs():
+        found, page = [], 0
+        while page < 16:
+            r = call(A, LIST, struct.pack("<I", page))
+            check(r is not None, "ListSinks wasn't answered")
+            payload = struct.unpack(XBUS_FMT, r[:struct.calcsize(XBUS_FMT)])[4]
+            _, total, more, valid = struct.unpack_from("<IIII", payload)
+            if not valid:
+                break
+            name = payload[16:56].split(b"\0")[0].decode()
+            path = payload[56:72].split(b"\0")[0].decode()
+            found.append((name, path))
+            if not more:
+                break
+            page += 1
+        return found
+
+    def sink():
+        r = call(A, GET)
+        payload = struct.unpack(XBUS_FMT, r[:struct.calcsize(XBUS_FMT)])[4]
+        return payload[8:24].split(b"\0")[0].decode()
+
+    with Session(work, "sound-outputs") as s:
+        d = MouseDriver(s, "xshell")
+        outs = outputs()
+        check(outs, "Audio lists no outputs")
+        d.press("\U0001F50A")                             # the sound icon: the outputs
+        for name, _ in outs:
+            wait_for(lambda: name in d.texts(), 5, f"{name!r} in Quick Settings: {d.texts()[:40]}")
+        if len(outs) > 1:
+            name, path = outs[-1]
+            d.press(name)
+            wait_for(lambda: sink() == path, 3, f"{name} pressed: the output is {sink()!r}, not {path}")
+
+
 def s_volume(work):
     """The volume follows the sliders: the shell's (it sends 0xFF for "leave mute as
     it is") and Settings' (0xFFFFFFFF) both change the level, neither mutes or

@@ -76,6 +76,7 @@ SCENARIOS = {
     "mail": s_mail,
     "notices": s_notices,
     "microphone": s_microphone,
+    "sound-outputs": s_sound_outputs,
     "volume": s_volume,
     "chime": s_chime,
     "update-notice": s_update_notice,
