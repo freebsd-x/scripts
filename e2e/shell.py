@@ -886,7 +886,10 @@ def s_own_desktop(work):
         check(os.path.exists(os.path.join(home, ".local", "state", "freebsdx", "freebsdx.log")), "sam's log isn't in sam's home")
 
         # Signing out: the desktop ends, the sign-in screen comes back.
-        out = subprocess.run([os.path.join(base.OUT, "fbx-session"), "sign-out"], env=dict(os.environ, XBUS_SOCKET=desk_sock),
+        # (From outside it, as from a console: found by XDG_RUNTIME_DIR alone.)
+        outside = {k: v for k, v in os.environ.items() if k != "XBUS_SOCKET"}
+        outside["XDG_RUNTIME_DIR"] = os.path.dirname(desk_sock)
+        out = subprocess.run([os.path.join(base.OUT, "fbx-session"), "sign-out"], env=outside,
                              capture_output=True, text=True, timeout=10)
         check(out.returncode == 0, f"fbx-session sign-out: {out.stdout} {out.stderr}")
         wait_for(lambda: "sam's desktop ended" in xs(), 15, "sam's desktop to end")
