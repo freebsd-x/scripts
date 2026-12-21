@@ -1049,6 +1049,48 @@ def s_webbusy(work):
         ptr.close()
 
 
+def s_webhistory(work):
+    """A single-page site's own moves (history.pushState / replaceState, as YouTube's next
+    video): the address field and the title follow, Back goes to the address before, and a
+    page can't make the field show another site's address."""
+    GREEN, BLUE = (40, 180, 60), (40, 40, 220)
+    rgb = lambda c: "rgb(%d,%d,%d)" % c
+    page = (f"<!doctype html><title>Video One</title><body style='margin:0;height:100vh;background:{rgb(GREEN)}'><script>"
+            "let n = 0;"
+            "addEventListener('mousedown', () => {"
+            "  if (n++) return;"
+            "  try { history.pushState({}, '', 'http://elsewhere.example/phish'); } catch (e) {}"
+            "  history.pushState({v: 2}, '', '/spa/two');"
+            "  history.replaceState({v: 2}, '', '/spa/two?t=5');"
+            "  document.title = 'Video Two';"
+            f"  document.body.style.background = '{rgb(BLUE)}';"
+            "});</script>").encode()
+    site = FakeWebServer(extra={"/spa": ("text/html", page)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "webhistory") as s:
+            s.shell()
+            first = f"http://127.0.0.1:{site.port}/spa"
+            b = MouseDriver(s, "browser", first)
+            wait_for(lambda: on_screen(s, GREEN, "spa0") > 20000, 20, "the page")
+            texts = lambda: [t.strip() for t in b.texts()]
+            wait_for(lambda: first in texts(), 10, f"its address: {texts()[:12]}")
+            b.ptr.click(960, 600)
+            wait_for(lambda: on_screen(s, BLUE, "spa1") > 20000, 10, "the page's own move")
+            wait_for(lambda: first + "/two?t=5" in texts(), 10, f"the field to follow pushState/replaceState: {texts()[:12]}")
+            wait_for(lambda: "Video Two" in texts(), 10, f"the tab's title to follow: {texts()[:12]}")
+            check(not any("elsewhere.example" in t for t in texts()), f"another site's address shown: {texts()[:12]}")
+            check(site.requests.count("/spa") == 1, f"the moves loaded something: {site.requests}")
+            b.press("Back")                                    # (one entry: the replace didn't add)
+            wait_for(lambda: site.requests.count("/spa") == 2, 15, f"Back to the address before: {site.requests}")
+            wait_for(lambda: on_screen(s, GREEN, "spa2") > 20000, 20, "the first page again")
+            wait_for(lambda: first in texts() and "Video One" in texts(), 10, f"its address and title: {texts()[:12]}")
+            b.close()
+    finally:
+        site.close()
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+
+
 def s_tabs(work):
     """The Browser's tabs, a process each, are one window: a Ctrl+click opens a link in a tab
     behind this one, the taskbar has one button for them all (one window: "Web Browser,

@@ -167,6 +167,7 @@ SCENARIOS = {
     "assistant-chat": s_assistant_chat,
     "update-badge": s_update_badge,
     "tabs": s_tabs,
+    "webhistory": s_webhistory,
     "find": s_find,
     "zoom": s_zoom,
     "contextmenu": s_contextmenu,
