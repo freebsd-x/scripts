@@ -290,6 +290,8 @@ def s_microphone(work):
         check(status == DENIED, f"OpenInput from an unknown app: status {status}, not Denied")
         r = call(A, SET_DEFAULT_SOURCE, b"bt:000000000000".ljust(256, b"\0"))
         check(r is not None, "SetDefaultSource wasn't answered")
+        # The Assistant's listen ended (no headset began it here): answered, nothing else.
+        check(call(A, 0x0E) is not None, "VoiceRecognitionOff wasn't answered")
 
 
 def s_volume(work):
