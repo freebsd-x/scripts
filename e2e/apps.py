@@ -2965,6 +2965,171 @@ def s_assistant_reminders(work):
         wait_for(lambda: "You don't have any reminders." in said(), 10, f"the list ({app.texts()[-6:]})")
 
 
+def s_assistant_files(work):
+    """Asking about a file, which the Assistant (sandboxed) can only have through the
+    desktop's file chooser: Add file, a file chosen, and its text goes with the next
+    question (a fake OpenAI-style AI sums it up); a follow-up still has it; chats.json
+    keeps only its first line. Asked about a file not added, the AI has the chooser
+    opened ("Choose a file for …"); nothing is sent before one is chosen, and closing
+    the chooser sends nothing. A file dragged from Files is added too; Remove takes
+    it away."""
+    import http.server
+    import json
+
+    class Server:
+        def __init__(self):
+            self.tool_results = []   # what each tool said, in order
+            self.questions = []      # each question as sent
+            outer = self
+
+            class Handler(http.server.BaseHTTPRequestHandler):
+                def do_POST(self):
+                    body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+                    messages = body.get("messages") or [{}]
+                    last = messages[-1]
+                    def call_(name, args):
+                        c = {"id": f"call_{len(outer.tool_results)}", "type": "function",
+                             "function": {"name": name, "arguments": json.dumps(args)}}
+                        return {"finish_reason": "tool_calls",
+                                "message": {"role": "assistant", "content": None, "tool_calls": [c]}}
+                    def say(text):
+                        return {"finish_reason": "stop", "message": {"role": "assistant", "content": text}}
+                    first_line = lambda t: t.split("<<<\n", 1)[-1].split("\n")[0]
+                    if last.get("role") == "tool":
+                        got = last.get("content", "")
+                        outer.tool_results.append(got)
+                        choice = say("SUMMARY: " + first_line(got) if got.startswith("Text of the file ") else "DONE: " + got[:60])
+                    else:
+                        q = as_typed(last.get("content", ""))
+                        outer.questions.append(q)
+                        if q.startswith("sum it up\n\nText of the file ~/notes.txt (all of it, 48 bytes).\n"):
+                            choice = say("SUMMARY: " + first_line(q))
+                        elif q == "what was on the second line":       # the text, still in this conversation
+                            choice = say("FOLLOWUP: " + ("Buy milk" if "Buy milk" in json.dumps(messages) else "not sent"))
+                        elif q == "what does my plan say":
+                            choice = call_("choose_file", {"about": "your plan"})
+                        else:
+                            choice = say("UNKNOWN")
+                    data = json.dumps({"choices": [choice]}).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+
+                def log_message(self, *a):
+                    pass
+
+            self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            self.port = self.httpd.server_address[1]
+            threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+        def close(self):
+            self.httpd.shutdown()
+            self.httpd.server_close()
+
+    with Session(work, "assistant-files", strict=True) as s:
+        server = Server()
+        try:
+            with open(os.path.join(s.home, "notes.txt"), "w") as f:   # the picker lists folders, then files
+                f.write("Day 1: Kyoto temples\nBuy milk\nBring an umbrella\n")
+            with open(os.path.join(s.home, "plan.txt"), "w") as f:
+                f.write("Secret plan\n")
+            store = os.path.join(s.home, ".freebsdx-assistant")
+            os.makedirs(store, mode=0o700, exist_ok=True)
+            with open(os.path.join(store, "settings.json"), "w") as f:
+                json.dump({"server": "custom-openai", "servers": {"custom-openai": {
+                    "url": f"http://127.0.0.1:{server.port}/v1", "model": "fake-model"}}}, f)
+            s.shell()
+            app = MouseDriver(s, "assistant")
+            said = lambda: " ".join(app.texts())
+            def ask(question):
+                app.ptr.click(app.ox + 300, app.where("Send")[1])   # its text box
+                time.sleep(0.3 * base.TIME_SCALE)
+                app.type(question)
+                app.enter()
+            def choose(index):
+                """In the chooser (focused on Back): Tab * (index + 1) past the folders reaches a
+                file, Enter selects it, Enter opens it."""
+                time.sleep(1.5 * base.TIME_SCALE)
+                for _ in range(index + folders_in(s.home) + 1):
+                    app.tab()
+                app.enter()
+                app.enter()
+
+            # Add file: chosen, shown, and sent with the question.
+            chooser = s.read_log("compositor").count(" queued (save=")
+            app.press("Add file")
+            wait_for(lambda: s.read_log("compositor").count(" queued (save=") > chooser, 10, "the file chooser")
+            choose(0)                                                      # notes.txt
+            wait_for(lambda: "Added to your next question: ~/notes.txt (48 bytes)" in said(), 10,
+                     f"the added file ({app.texts()[-6:]})")
+            consents = s.read_log("compositor").count("Consent: asking")
+            ask("sum it up")
+            wait_for(lambda: s.read_log("compositor").count("Consent: asking") > consents, 20, "the network consent prompt")
+            h, x, y = map(int, wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")),
+                                        10, "the consent card")[-1])
+            ptr = Pointer()
+            ptr.click(x + 425, y + h - 61)                         # Allow (the network)
+            ptr.close()
+            wait_for(lambda: "SUMMARY: Day 1: Kyoto temples" in said(), 20, f"the answer ({app.texts()[-6:]}, {server.questions})")
+            check("(Added: ~/notes.txt)" in said(), f"the question doesn't say what was added: {app.texts()[-6:]}")
+            check("Added to your next question" not in said(), "the file is still added after it was sent")
+
+            # A follow-up: the text is still in the conversation.
+            ask("what was on the second line")
+            wait_for(lambda: "FOLLOWUP: Buy milk" in said(), 10, f"the follow-up ({app.texts()[-6:]})")
+            check(server.questions[-1] == "what was on the second line", f"the file was sent again: {server.questions[-1]!r}")
+
+            # Kept on disk: the line, not the file's text.
+            kept = os.path.join(store, "chats.json")
+            wait_for(lambda: os.path.exists(kept) and "FOLLOWUP" in open(kept).read(), 10, "chats.json to be saved")
+            text = open(kept).read()
+            check("umbrella" not in text, "chats.json keeps the file's text")   # (in no answer)
+            check("Text of the file ~/notes.txt (all of it, 48 bytes). (Its text isn't kept" in text,
+                  f"chats.json: {text[-400:]!r}")
+
+            # Not added: the AI has the chooser opened; nothing goes until a file is chosen.
+            chooser = s.read_log("compositor").count(" queued (save=")
+            ask("what does my plan say")
+            wait_for(lambda: s.read_log("compositor").count(" queued (save=") > chooser, 15, f"the chooser ({app.texts()[-6:]})")
+            wait_for(lambda: "waiting for you to choose a file" in said(), 5, f"the status ({app.texts()[-6:]})")
+            time.sleep(1.0 * base.TIME_SCALE)
+            check(not server.tool_results, f"something was sent before a file was chosen: {server.tool_results}")
+            choose(1)                                                      # plan.txt
+            wait_for(lambda: "SUMMARY: Secret plan" in said(), 15, f"the answer ({app.texts()[-6:]})")
+            check(server.tool_results[0].startswith("Text of the file ~/plan.txt (all of it, 12 bytes)."),
+                  f"choose_file said {server.tool_results[0]!r}")
+
+            # The chooser closed: nothing is sent, and the AI is told.
+            chooser = s.read_log("compositor").count(" queued (save=")
+            ask("what does my plan say")
+            wait_for(lambda: s.read_log("compositor").count(" queued (save=") > chooser, 15, "the chooser again")
+            time.sleep(1.5 * base.TIME_SCALE)
+            app.key(1)                                                     # Esc
+            wait_for(lambda: len(server.tool_results) >= 2, 15, f"the tool's answer ({app.texts()[-6:]})")
+            check(server.tool_results[1].startswith("The person closed the file chooser"), f"said {server.tool_results[1]!r}")
+            check("Secret plan" not in server.tool_results[1], "a file was sent after the chooser was closed")
+            wait_for(lambda: "DONE: The person closed" in said(), 10, f"the answer ({app.texts()[-6:]})")
+
+            # Dragged from Files onto the window: added, without the chooser.
+            chooser = s.read_log("compositor").count(" queued (save=")
+            files = MouseDriver(s, "files")
+            files.move_by(-600)
+            x, y = files.where("plan.txt")
+            tx, ty = app.ox + 1100, app.oy + 300                          # (the Assistant, right of Files)
+            steps = 20
+            files.ptr.drag(x, y, (tx - x) // steps * steps, (ty - y) // steps * steps, steps=steps)
+            wait_for(lambda: "Added to your next question: ~/plan.txt (12 bytes)" in said(), 10,
+                     f"the dropped file ({app.texts()[-6:]})")
+            check(s.read_log("compositor").count(" queued (save=") == chooser, "the chooser was opened for a drop")
+            app.press("Remove")
+            wait_for(lambda: "Added to your next question" not in said(), 5, "Remove to take the file away")
+            files.close()
+        finally:
+            server.close()
+
+
 def s_assistant_settings(work):
     """The Assistant changing a setting goes through Settings, which asks the
     person in its own window: nothing changes until Allow there. With Settings
