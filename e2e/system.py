@@ -311,7 +311,8 @@ def s_sound_outputs(work):
                 break
             name = payload[16:56].split(b"\0")[0].decode()
             path = payload[56:72].split(b"\0")[0].decode()
-            found.append((name, path))
+            kind = struct.unpack_from("<I", payload, 80)[0]
+            found.append((name, path, kind))
             if not more:
                 break
             page += 1
@@ -322,16 +323,25 @@ def s_sound_outputs(work):
         payload = struct.unpack(XBUS_FMT, r[:struct.calcsize(XBUS_FMT)])[4]
         return payload[8:24].split(b"\0")[0].decode()
 
+    # Each by what it is: its icon (audio_device_icon.h, by AudioDeviceKind), then a
+    # name a person would use ("Speakers", "Headphones"), not the driver's words. (The
+    # screen's text gives an icon as its emoji, icons.h.)
+    VOLUME, HEADPHONES, PLUG, MONITOR, LINK = "\U0001F50A", "\U0001F3A7", "\U0001F50C", "\U0001F5A5", "\U0001F517"
+    ICONS = {0: VOLUME, 1: VOLUME, 2: HEADPHONES, 3: PLUG, 4: MONITOR, 5: LINK, 6: HEADPHONES}
+
     with Session(work, "sound-outputs") as s:
         d = MouseDriver(s, "xshell")
         outs = outputs()
         check(outs, "Audio lists no outputs")
+        for name, _, _ in outs:
+            check("Analog" not in name, f"{name!r}: the driver's words, not what it is")
+        labels = [f"{ICONS.get(kind, VOLUME)}  {name}" for name, _, kind in outs]
         d.press("\U0001F50A")                             # the sound icon: the outputs
-        for name, _ in outs:
-            wait_for(lambda: name in d.texts(), 5, f"{name!r} in Quick Settings: {d.texts()[:40]}")
+        for label in labels:
+            wait_for(lambda: label in d.texts(), 5, f"{label!r} in Quick Settings: {d.texts()[:40]}")
         if len(outs) > 1:
-            name, path = outs[-1]
-            d.press(name)
+            (name, path, _), label = outs[-1], labels[-1]
+            d.press(label)
             wait_for(lambda: sink() == path, 3, f"{name} pressed: the output is {sink()!r}, not {path}")
 
 
