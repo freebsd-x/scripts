@@ -3843,3 +3843,160 @@ def s_assistant_followup(work):
             stop.set()
             ai.close()
             voice.close()
+
+
+def s_app_system(work):
+    """Settings > Apps > Installed Apps: every app, with what it keeps; one that can't be
+    used says why and can be removed; an app is reset (its data, cache and settings
+    deleted) and uninstalled with its data kept; a built-in app has no Uninstall. Start's
+    right-click menu uninstalls the person's own app, its data too, and only theirs."""
+    home = os.path.join(work, "app-system", "home")
+    apps_dir = data_of(home, "apps")
+
+    def bundle(folder, manifest):
+        b = os.path.join(apps_dir, folder)
+        os.makedirs(b, exist_ok=True)
+        with open(os.path.join(b, "manifest.json"), "w") as f:
+            f.write(manifest)
+        prog = os.path.join(b, "run")
+        with open(prog, "w") as f:
+            f.write("#!/bin/sh\nexec sleep 600\n")
+        os.chmod(prog, 0o755)
+        return b
+
+    def put(path, n):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(b"x" * n)
+
+    pebble = bundle("Pebble.xapp", '{"name": "Pebble", "identifier": "org.example.pebble", "version": "1.0", "executable": "run"}')
+    acorn = bundle("Acorn.xapp", '{"name": "Acorn", "identifier": "org.example.acorn", "version": "2.1", "executable": "run"}')
+    cracked = bundle("Cracked.xapp", '{"name": "Cracked", "version": "0.1", "executable": "run"}')
+    put(data_of(home, "org.example.pebble", "notes.txt"), 5000)
+    put(data_of(home, "org.example.pebble", "thumbs", cache=True), 2000)
+    put(data_of(home, "org.example.acorn", "nuts.txt"), 100)
+
+    with Session(work, "app-system") as s:
+        st = MouseDriver(s, "settings_app", "--open", "installed")
+
+        def shows(what, secs=8):
+            is_it = what if callable(what) else (lambda t: t.strip() == what)
+            wait_for(lambda: any(is_it(t) for t in st.texts()), secs, f"{what!r} in {st.texts()[:60]}")
+
+        def press_by(name, button):
+            """`button` in the row of `name` (several rows have a Manage)."""
+            st.reveal(name)
+            scr = st.screen()
+            y = [y for _, y, t in scr if t.strip() == name][0]
+            hits = [(x, by) for x, by, t in scr if t.strip() == button and abs(by - y) < 30]
+            check(hits, f"no {button} beside {name}: {[t for _, _, t in scr][:60]}")
+            st.ptr.click(st.ox + hits[0][0] + 5, st.oy + hits[0][1] + 6)
+            time.sleep(0.8 * base.TIME_SCALE)
+
+        def press_last(what):
+            """The dialog's, over the page (the page has one of the same name)."""
+            hits = [(x, y) for x, y, t in st.screen() if t.strip() == what]
+            check(hits, f"no {what}: {st.texts()[:60]}")
+            st.ptr.click(st.ox + hits[-1][0] + 5, st.oy + hits[-1][1] + 6)
+            time.sleep(0.8 * base.TIME_SCALE)
+
+        shows("Pebble")
+        shows("Installed by you · 7 KB")                 # its data and its cache
+        shows("Can't be used: Its manifest gives it no identifier")
+
+        # The one that can't be used: removed.
+        press_by("Cracked", "Remove")
+        shows("Remove Cracked?")
+        press_last("Remove")
+        wait_for(lambda: not os.path.exists(cracked), 8, "Cracked removed")
+
+        # A built-in app: reset, its folder, its permissions, but no Uninstall.
+        press_by("Notes", "Manage")
+        st.reveal("Open data folder")
+        check("Uninstall" not in [t.strip() for t in st.texts()], "a built-in app could be uninstalled")
+        press_by("Notes", "Close")
+
+        # Reset: what it keeps is deleted, the app stays.
+        press_by("Pebble", "Manage")
+        shows("Data 5 KB · Cache 2 KB · Settings 0 B")
+        st.reveal("Reset")
+        st.press("Reset")
+        shows("Reset Pebble?")
+        press_last("Reset")
+        wait_for(lambda: not os.path.exists(data_of(home, "org.example.pebble")), 8, "Pebble's data deleted")
+        check(not os.path.exists(data_of(home, "org.example.pebble", cache=True)), "Pebble's cache was kept")
+        check(os.path.isdir(pebble), "Reset uninstalled Pebble")
+        shows("Installed by you · 0 B")
+
+        # Uninstalled, its data kept.
+        put(data_of(home, "org.example.pebble", "again.txt"), 10)
+        press_by("Pebble", "Close")                      # (still open after the reset)
+        press_by("Pebble", "Manage")
+        st.reveal("Uninstall")
+        named = [t.strip() for t in st.texts()].count("Pebble")    # (Startup Apps, below, has it too)
+        st.press("Uninstall")
+        shows("Uninstall Pebble?")
+        st.press("Uninstall, keep its data")
+        wait_for(lambda: not os.path.exists(pebble), 8, "Pebble uninstalled")
+        check(os.path.exists(data_of(home, "org.example.pebble", "again.txt")), "Pebble's data was deleted, not kept")
+        wait_for(lambda: [t.strip() for t in st.texts()].count("Pebble") < named, 8, "Pebble gone from the list")
+
+        check(os.path.isdir(os.path.join(base.ROOT, "apps", "Notes.xapp")), "a system app's folder was touched")
+        st.close()
+
+        # Start: the person's app has Uninstall… on its right-click menu, a built-in doesn't.
+        d = MouseDriver(s, "xshell")
+
+        def controls():
+            d.screen()
+            block = s.read_log("xshell").rsplit("[ui-dump] begin", 1)[1]
+            return [(int(x) + int(w) // 2, int(y) + int(h) // 2, label.split("|")[-1])
+                    for x, y, w, h, label in re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in [^|\n]*\|([^\n]*)", block)]
+
+        def tap(label):
+            hits = [(x, y) for x, y, l in controls() if l == label or l.startswith(label + ",")]
+            check(hits, f"no control {label}: {[l for _, _, l in controls()][:60]}")
+            d.ptr.click(d.ox + hits[0][0], d.oy + hits[0][1])
+            time.sleep(0.8 * base.TIME_SCALE)
+
+        def right(what):
+            x, y = d.where(what)
+            d.ptr.to(x, y)
+            d.ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT + 1, 1)
+            d.ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT + 1, 0)
+            time.sleep(0.8 * base.TIME_SCALE)
+
+        def all_apps():
+            shown = lambda: any(t.startswith("All apps") for t in d.texts())
+            for _ in range(3):                           # (the first click, just after it starts, can be lost)
+                tap("Start")
+                try:
+                    wait_for(shown, 4, "Start")
+                    break
+                except Failed:
+                    pass
+            wait_for(shown, 4, f"All apps in {d.texts()[:40]}")
+            d.press(next(t for t in d.texts() if t.startswith("All apps")))
+            wait_for(lambda: "Acorn" in [t.strip() for t in d.texts()], 8, f"Acorn in All apps: {d.texts()[:60]}")
+
+        all_apps()
+        right("Calculator")
+        wait_for(lambda: "Pin to Taskbar" in d.texts() or "Unpin from Taskbar" in d.texts(), 5, "the menu")
+        check("Uninstall…" not in d.texts(), "a built-in app has Uninstall in Start")
+        d.key(1)
+        time.sleep(0.5 * base.TIME_SCALE)
+        if not any(t.strip() == "Acorn" for t in d.texts()):
+            all_apps()
+        right("Acorn")
+        wait_for(lambda: "Uninstall…" in d.texts(), 5, f"Uninstall… in the menu: {d.texts()[:40]}")
+        d.press("Uninstall…")
+        wait_for(lambda: "Uninstall Acorn?" in d.texts(), 5, f"the question: {d.texts()[:40]}")
+        d.press("Uninstall, delete its data")
+        wait_for(lambda: not os.path.exists(acorn), 8, "Acorn uninstalled")
+        wait_for(lambda: not os.path.exists(data_of(home, "org.example.acorn")), 8, "Acorn's data deleted")
+        tap("Start")
+        time.sleep(0.8 * base.TIME_SCALE)
+        check("Acorn" not in [t.strip() for t in d.texts()], "Acorn is still in Start")
+        d.close()
+        log = s.read_log("compositor")
+        check("Uninstalled Acorn, its data too" in log and "Uninstalled Pebble, its data kept" in log, "the uninstalls aren't in the log")

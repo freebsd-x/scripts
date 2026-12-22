@@ -1466,6 +1466,7 @@ def s_settings(work):
         # Startup, default apps.
         page("Apps")
         shows(st, "Web Browser")
+        st.reveal("Start With the Desktop")              # (past Installed Apps, which has a Calculator too)
         st.reveal("Calculator")
         press_control("Calculator")
 

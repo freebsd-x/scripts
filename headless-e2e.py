@@ -154,6 +154,7 @@ SCENARIOS = {
     "dnd-stays": s_dnd_stays,
     "editor-tabs": s_editor_tabs,
     "app-settings": s_app_settings,
+    "app-system": s_app_system,
     "own-data": s_own_data,
     "players": s_players,
     "viewers": s_viewers,
