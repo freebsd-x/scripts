@@ -270,6 +270,22 @@ def s_taskbar_apps(work):
         bar.close()
 
 
+def s_startup_time(work):
+    """A start, as after logging in (the compositor starts the shell), reaches a drawn
+    taskbar in under a second: the compositor's "Taskbar drawn N ms after the desktop
+    started" line, the middle of three starts. FBX_START_LIMIT_MS sets another limit
+    (a slower machine's)."""
+    limit = int(os.environ.get("FBX_START_LIMIT_MS", "1000"))
+    took = []
+    for i in range(3):
+        with Session(work, f"startup-time-{i}", with_shell=True) as s:
+            wait_for(lambda: "Taskbar drawn" in s.read_log("compositor"), 30, "the taskbar's first frame")
+            took.append(int(re.search(r"Taskbar drawn (\d+) ms", s.read_log("compositor")).group(1)))
+    middle = sorted(took)[1]
+    print(f"    start to a drawn taskbar: {middle} ms (each: {', '.join(map(str, took))}; limit {limit} ms)")
+    check(middle <= limit, f"start to a drawn taskbar took {middle} ms, over {limit} ms ({took})")
+
+
 def s_desktop(work):
     """The desktop's icons (#39): what's in ~/Desktop shows on the wallpaper under the
     windows, a photo as a small picture of it; a right-click on the bare desktop makes a

@@ -101,6 +101,7 @@ SCENARIOS = {
     "taskbar-clicks": s_taskbar_clicks,
     "taskbar-apps": s_taskbar_apps,
     "snap": s_snap,
+    "startup-time": s_startup_time,
     "desktop": s_desktop,
     "settings": s_settings,
     "capture": s_capture,
