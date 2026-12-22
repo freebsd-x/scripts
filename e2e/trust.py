@@ -190,7 +190,7 @@ def s_consent(work):
         os.killpg(p.pid, signal.SIGTERM)
         p.wait()
 
-    perms = lambda s: open(os.path.join(s.home, ".freebsdx", "app-permissions")).read()
+    perms = lambda s: open(data_of(s.home, "desktop", "app-permissions")).read()
     with Session(work, "consent-allow", strict=True) as s:
         s.shell()
         run_camera(s, "allow")

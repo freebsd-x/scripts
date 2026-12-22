@@ -230,7 +230,7 @@ def s_screen_reader(work):
         check("Dark Mode, switch, on" in said, f"the switch wasn't spoken by name: {said}")
         check("Dark Mode, switch, off" in said, f"Enter didn't toggle it (or it wasn't re-read): {said}")
         check(not any(set(l.strip()) <= set("▾▸✕ ") for l in said), f"a symbol was spoken as a name: {said}")
-        theme = os.path.join(sess.home, ".freebsdx-theme")
+        theme = data_of(sess.home, "desktop", "theme")
         check(os.path.exists(theme) and open(theme).read().startswith("0"),
               "Settings couldn't save the theme (a sandbox gate refused it)")
     finally:

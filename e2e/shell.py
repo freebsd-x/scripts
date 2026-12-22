@@ -343,13 +343,13 @@ def s_korean(work):
         req = b"en_US.UTF-8".ljust(256, b"\0")
         call("com.freebsdx.Locale", 0x02, req)
         time.sleep(1.0)
-        check("ko_KR" in open(os.path.join(home, ".freebsdx-locale")).read(), "a stranger changed the desktop's language")
+        check("ko_KR" in open(data_of(home, "desktop", "locale")).read(), "a stranger changed the desktop's language")
 
         # Settings: English. The shell starts again in it.
         st = MouseDriver(s, "settings_app", "--open", "keyboard")
         wait_for(lambda: "English" in st.texts(), 10, f"the Language choice in {st.texts()[:40]}")
         st.press("English")
-        wait_for(lambda: "en_US" in open(os.path.join(home, ".freebsdx-locale")).read(), 5, "the language to be kept")
+        wait_for(lambda: "en_US" in open(data_of(home, "desktop", "locale")).read(), 5, "the language to be kept")
         wait_for(lambda: shell_pid() not in (None, first), 10, "another shell")
         check("crashed" not in s.read_log("compositor") and "ended with status" not in s.read_log("compositor"),
               "the shell's new start was taken for a crash")
@@ -595,7 +595,7 @@ def s_notices(work):
     today = time.localtime()
     with open(os.path.join(home, ".freebsdx-calendar"), "w") as f:
         f.write(f"# FreeBSD-X Calendar\n5|{today.tm_year}|{today.tm_mon}|{today.tm_mday}|23|58|0|0|0|0|Night walk|bring a lamp|Park\n")
-    kept = os.path.join(home, ".freebsdx", "notifications")
+    kept = data_of(home, "desktop", "notifications")
     saved = lambda: open(kept).read() if os.path.exists(kept) else ""
     long = "This one says rather more than fits on a line, so it goes on over the next ones until the very last word"
 

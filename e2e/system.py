@@ -106,7 +106,7 @@ def s_battery(work):
     it stays awake. Each step is an [event] line."""
     asked = "[Sleep] suspend (headless: not done)"
     batt = os.path.join(work, "battery.txt")
-    kept = os.path.join(work, "battery", "home", ".freebsdx", "notifications")
+    kept = data_of(os.path.join(work, "battery", "home"), "desktop", "notifications")
     def battery(on_ac, percent, bits, rate, remaining, full=33000):
         with open(batt + ".new", "w") as f:
             f.write(f"{on_ac} {percent} {bits} {rate} {remaining} {full}\n")
@@ -438,7 +438,7 @@ def s_update_notice(work):
     A newer version is news; so is whatever comes after being up to date.
     (--headless reads what pkg would say from FBX_PKG_VERSION_OUTPUT.)"""
     line = "tailscale-1.106.4_1                <   needs updating (remote has {})\n"
-    kept = os.path.join(work, "update-notice", "home", ".freebsdx", "notifications")
+    kept = data_of(os.path.join(work, "update-notice", "home"), "desktop", "notifications")
     messages = lambda: re.findall(r"^message=(.*)$", open(kept).read(), re.M) if os.path.exists(kept) else []
     saved = {k: os.environ.get(k) for k in ("FBX_PKG_VERSION_OUTPUT", "FBX_PKG_UPDATES")}
 

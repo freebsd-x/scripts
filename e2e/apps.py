@@ -236,7 +236,7 @@ def s_weather(work):
     """Weather shows the last report of a place it can't ask about now, hours, days and either
     unit. (From a made-up report on the disk: nothing is asked of the weather service.)"""
     home = os.path.join(work, "weather", "home")
-    kept, settings = os.path.join(home, ".freebsdx", "weather"), os.path.join(home, ".config", "freebsd-x", "app-settings")
+    kept, settings = data_of(home, "com.freebsdx.weather", "reports", cache=True), os.path.join(home, ".config", "freebsd-x", "app-settings")
     for d in (kept, settings):
         os.makedirs(d, exist_ok=True)
     maker = os.path.join(ROOT, "apps", "Weather.xapp", "tests", "make_report.py")
@@ -278,8 +278,8 @@ def s_clock(work):
     """Clock: a timer rings over the desktop with the app closed and is stopped there; an alarm
     is made, kept and missed while the desktop was off; one rings on the lock screen."""
     home = os.path.join(work, "clock", "home")
-    os.makedirs(os.path.join(home, ".freebsdx"), exist_ok=True)
-    data = os.path.join(home, ".freebsdx", "clock")
+    data = data_of(home, "com.freebsdx.clock", "clock")
+    os.makedirs(os.path.dirname(data), exist_ok=True)
 
     def saved():
         try:
@@ -628,7 +628,7 @@ def s_camera(work):
     and shown small; switched off in Privacy, all of it ends."""
     os.environ["FBX_TEST_CAMERA"] = "1"
     try:
-        granted = os.path.join(work, "camera", "home", ".freebsdx", "app-permissions")   # (asking is s_consent's)
+        granted = data_of(os.path.join(work, "camera", "home"), "desktop", "app-permissions")   # (asking is s_consent's)
         os.makedirs(os.path.dirname(granted), exist_ok=True)
         with open(granted, "w") as f:
             f.write("com.freebsdx.camera - 1 - - - -\n")
@@ -1188,10 +1188,10 @@ def s_players(work):
         m.type("Mine")
         m.enter()
         shows(m, "Mine", "the playlist")
-        wait_for(lambda: "P Mine" in open(os.path.join(home, ".freebsdx-music", "playlists")).read(), 5, "the playlist saved")
+        wait_for(lambda: "P Mine" in open(data_of(home, "com.freebsdx.musicplayer", "library", "playlists")).read(), 5, "the playlist saved")
         time.sleep(11 * base.TIME_SCALE)                               # (where it is, is kept every ten seconds)
         m.close()
-        left = open(os.path.join(home, ".freebsdx-music", "queue")).readline().split()
+        left = open(data_of(home, "com.freebsdx.musicplayer", "library", "queue")).readline().split()
         check(left[0] == "2" and int(left[1]) > 5000, f"the place it was at was kept: {left}")
         m = MouseDriver(s, "musicplayer")
         shows(m, "Third Tide", "the song it was at")
@@ -1359,23 +1359,29 @@ def s_own_data(work):
     for name, text in old.items():
         with open(os.path.join(home, name), "w") as f:
             f.write(text)
-    data = os.path.join(home, ".freebsdx")
-
     def saved(name):
         try:
-            return open(os.path.join(data, name)).read()
+            return open(data_of(home, "com.freebsdx." + name.split("/")[0], name)).read()
         except OSError:
             return ""
 
     def all_notes():
-        d = os.path.join(data, "notes")
+        d = data_of(home, "com.freebsdx.notes", "notes")
         return [saved("notes/" + n) for n in os.listdir(d)] if os.path.isdir(d) else []
 
     def shows(d, part, what):
         wait_for(lambda: any(part in t for t in d.texts()), 6, f"{what} ({part!r} in {d.texts()[:30]})")
 
+    os.makedirs(os.path.join(home, ".freebsdx", "clock"), exist_ok=True)     # (a folder from before 2026-12: moved)
+    with open(os.path.join(home, ".freebsdx-bookmarks"), "w") as f:
+        f.write("old bookmarks\n")
     body = "a longer line than the old notes could take, and then some more. " * 4
     with Session(work, "own-data") as s:
+        # Each app's data in its own folder (include/shared/app_data.h): the old ones moved.
+        check(not os.path.exists(os.path.join(home, ".freebsdx")), "the old ~/.freebsdx is still there")
+        check(os.path.isdir(data_of(home, "com.freebsdx.clock", "clock")), "the Clock's old folder wasn't moved")
+        check(open(data_of(home, "com.freebsdx.browser", "bookmarks")).read() == "old bookmarks\n", "the bookmarks weren't moved")
+        check(all(os.path.exists(os.path.join(home, n)) for n in old), "the files of earlier versions weren't left alone")
         s.shell()
         n = MouseDriver(s, "notes")
         shows(n, "Old note", "the note of an earlier version")
@@ -2002,7 +2008,7 @@ def s_mail(work):
                    check=True, capture_output=True)
 
     def seed(s, imap_port, ssl_on=False):
-        store = os.path.join(s.home, ".freebsdx-mail")
+        store = data_of(s.home, "com.freebsdx.mail", "mail")
         os.makedirs(store, exist_ok=True)
         with open(os.path.join(store, "accounts"), "w") as f:
             f.write("\t".join(["me", "Me", "me@example.com", "localhost", str(imap_port), "1" if ssl_on else "0",
@@ -2243,7 +2249,7 @@ def s_assistant_chat(work):
             self.httpd.server_close()
 
     def set_up(s, server):
-        store = os.path.join(s.home, ".freebsdx-assistant")
+        store = data_of(s.home, "com.freebsdx.assistant", "assistant")
         os.makedirs(store, mode=0o700, exist_ok=True)
         settings = {"server": "custom-openai", "servers": {"custom-openai": {
             "url": f"http://127.0.0.1:{server.port}/v1", "model": "fake-model", "key": "test-key"}}}
@@ -2271,7 +2277,7 @@ def s_assistant_chat(work):
 
     # app-permissions: "app net cam mic fs gpu"; the servers agreed to are in the config.
     net = lambda s: re.search(r"^com\.freebsdx\.assistant (\S)",
-                              open(os.path.join(s.home, ".freebsdx", "app-permissions")).read(), re.M)
+                              open(data_of(s.home, "desktop", "app-permissions")).read(), re.M)
     def config(s):
         path = os.path.join(s.home, ".config", "freebsd-x", "config")
         return open(path).read() if os.path.exists(path) else ""   # nothing saved yet
@@ -2404,7 +2410,7 @@ def s_assistant_stream(work):
     with Session(work, "assistant-stream", strict=True) as s:
         server = StreamingServer()
         try:
-            store = os.path.join(s.home, ".freebsdx-assistant")
+            store = data_of(s.home, "com.freebsdx.assistant", "assistant")
             os.makedirs(store, mode=0o700, exist_ok=True)
             with open(os.path.join(store, "settings.json"), "w") as f:
                 json.dump({"server": "custom-openai", "servers": {"custom-openai": {
@@ -2505,7 +2511,7 @@ def s_assistant_keep(work):
     with Session(work, "assistant-keep", strict=True) as s:
         server = Server()
         try:
-            store = os.path.join(s.home, ".freebsdx-assistant")
+            store = data_of(s.home, "com.freebsdx.assistant", "assistant")
             os.makedirs(store, mode=0o700, exist_ok=True)
             with open(os.path.join(store, "settings.json"), "w") as f:
                 json.dump({"server": "custom-openai", "servers": {"custom-openai": {
@@ -2590,7 +2596,7 @@ def s_assistant_listen(work):
     # Built with whisper.cpp it has no speech model here; built without, it says so.
     no_model = ("Voice needs a speech model", "Voice isn't in this build")
     with Session(work, "assistant-listen") as s:
-        check(not glob.glob(os.path.join(s.home, ".freebsdx-assistant", "ggml-*")),
+        check(not glob.glob(data_of(s.home, "com.freebsdx.assistant", "assistant", "ggml-*")),
               "a speech model in the test's home: the microphone could be opened")
         s.shell()
         c = connect()
@@ -2689,7 +2695,7 @@ def s_assistant_actions(work):
     with Session(work, "assistant-actions", strict=True) as s:
         server = Server()
         try:
-            store = os.path.join(s.home, ".freebsdx-assistant")
+            store = data_of(s.home, "com.freebsdx.assistant", "assistant")
             os.makedirs(store, mode=0o700, exist_ok=True)
             with open(os.path.join(store, "settings.json"), "w") as f:
                 json.dump({"server": "custom-openai", "servers": {"custom-openai": {
@@ -2825,7 +2831,7 @@ def s_assistant_memory(work):
     with Session(work, "assistant-memory", strict=True) as s:
         server = Server()
         try:
-            store = os.path.join(s.home, ".freebsdx-assistant")
+            store = data_of(s.home, "com.freebsdx.assistant", "assistant")
             os.makedirs(store, mode=0o700, exist_ok=True)
             with open(os.path.join(store, "settings.json"), "w") as f:
                 json.dump({"server": "custom-openai", "servers": {"custom-openai": {
@@ -2913,18 +2919,18 @@ def s_assistant_reminders(work):
     import json
     home = os.path.join(work, "assistant-reminders", "home")     # (the calendar is read as the desktop starts)
     today = time.localtime()
-    cal = os.path.join(home, ".freebsdx", "calendar")
+    cal = data_of(home, "com.freebsdx.calendar", "calendar")
     os.makedirs(os.path.dirname(cal), mode=0o700, exist_ok=True)
     with open(os.open(cal, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:       # the person's own, with "milk" in it
         f.write(f"+\nid=7\nday={today.tm_year + 1}-01-05\nstart=540\nend=600\ntitle=Milk delivery\nuid=e2e-milk\nremind-at-start=1\n")
     with Session(work, "assistant-reminders", strict=True) as s:
         check(s.home == home, f"the session's home is {s.home}")
-        store = os.path.join(s.home, ".freebsdx-assistant")
+        store = data_of(s.home, "com.freebsdx.assistant", "assistant")
         os.makedirs(store, mode=0o700, exist_ok=True)
         with open(os.path.join(store, "settings.json"), "w") as f:      # (an AI nobody answers: none is asked)
             json.dump({"server": "custom-openai", "servers": {"custom-openai": {"url": "http://127.0.0.1:1029/v1", "model": "fake-model"}}}, f)
         calendar = lambda: open(cal).read() if os.path.exists(cal) else ""
-        notices = os.path.join(s.home, ".freebsdx", "notifications")
+        notices = data_of(s.home, "desktop", "notifications")
         noticed = lambda: open(notices).read() if os.path.exists(notices) else ""
         s.shell()
         app = MouseDriver(s, "assistant")
@@ -3035,7 +3041,7 @@ def s_assistant_files(work):
                 f.write("Day 1: Kyoto temples\nBuy milk\nBring an umbrella\n")
             with open(os.path.join(s.home, "plan.txt"), "w") as f:
                 f.write("Secret plan\n")
-            store = os.path.join(s.home, ".freebsdx-assistant")
+            store = data_of(s.home, "com.freebsdx.assistant", "assistant")
             os.makedirs(store, mode=0o700, exist_ok=True)
             with open(os.path.join(store, "settings.json"), "w") as f:
                 json.dump({"server": "custom-openai", "servers": {"custom-openai": {
@@ -3190,7 +3196,7 @@ def s_assistant_settings(work):
     with Session(work, "assistant-settings", strict=True) as s:
         server = Server()
         try:
-            store = os.path.join(s.home, ".freebsdx-assistant")
+            store = data_of(s.home, "com.freebsdx.assistant", "assistant")
             os.makedirs(store, mode=0o700, exist_ok=True)
             with open(os.path.join(store, "settings.json"), "w") as f:
                 json.dump({"server": "custom-openai", "servers": {"custom-openai": {
@@ -3327,7 +3333,7 @@ def s_assistant_clock(work):
     with Session(work, "assistant-clock", strict=True) as s:
         server = Server()
         try:
-            store = os.path.join(s.home, ".freebsdx-assistant")
+            store = data_of(s.home, "com.freebsdx.assistant", "assistant")
             os.makedirs(store, mode=0o700, exist_ok=True)
             with open(os.path.join(store, "settings.json"), "w") as f:
                 json.dump({"server": "custom-openai", "servers": {"custom-openai": {
@@ -3445,7 +3451,7 @@ def s_assistant_name(work):
     with Session(work, "assistant-name", strict=True) as s:
         server = Server()
         try:
-            store = os.path.join(s.home, ".freebsdx-assistant")
+            store = data_of(s.home, "com.freebsdx.assistant", "assistant")
             os.makedirs(store, mode=0o700, exist_ok=True)
             kept = os.path.join(store, "settings.json")
             with open(kept, "w") as f:
@@ -3585,7 +3591,7 @@ def s_assistant_speak(work):
     with Session(work, "assistant-speak", strict=True) as s:
         ai, voice = Fake(chat), Fake(speech)
         try:
-            store = os.path.join(s.home, ".freebsdx-assistant")
+            store = data_of(s.home, "com.freebsdx.assistant", "assistant")
             os.makedirs(store, mode=0o700, exist_ok=True)
             kept = os.path.join(store, "settings.json")
             with open(kept, "w") as f:
@@ -3680,8 +3686,10 @@ def s_assistant_followup(work):
     import shutil
     import wave
 
-    models = sorted(glob.glob(os.path.expanduser("~/.freebsdx-assistant/ggml-*.bin")))
-    voice_model = os.path.expanduser("~/.freebsdx-assistant/voices/en_US-ljspeech-medium.onnx")
+    mine = next((d for d in (data_of(os.path.expanduser("~"), "com.freebsdx.assistant", "assistant"),
+                             os.path.expanduser("~/.freebsdx-assistant")) if os.path.isdir(d)), "")   # (where it was, until moved)
+    models = sorted(glob.glob(os.path.join(mine, "ggml-*.bin"))) if mine else []
+    voice_model = os.path.join(mine, "voices", "en_US-ljspeech-medium.onnx")
     piper = shutil.which("piper")
     if not models or not piper or not os.path.exists(voice_model):
         print("  (no speech model or Piper here: follow-ups aren't heard, only noted)")
@@ -3773,7 +3781,7 @@ def s_assistant_followup(work):
         ai, voice = Fake(chat), Fake(speech)
         stop = threading.Event()
         try:
-            store = os.path.join(s.home, ".freebsdx-assistant")
+            store = data_of(s.home, "com.freebsdx.assistant", "assistant")
             os.makedirs(store, mode=0o700, exist_ok=True)
             # (Not a symbolic link: the Assistant's folder is opened so nothing outside it can be.)
             model = os.path.join(store, os.path.basename(models[0]))

@@ -360,7 +360,7 @@ def s_webcookies(work):
             wait_for(lambda: p.poll() is not None, 30, "the first process to hand the link on and end")
             wait_for(lambda: on_screen(s, BLUE, "other-site") > 1000, 30, "the other site's page in its own process")
             # Kept on disk, for the user alone.
-            jar = os.path.join(s.home, ".local", "share", "freebsdx", "cookies.txt")
+            jar = data_of(s.home, "desktop", "cookies.txt")
             wait_for(lambda: os.path.exists(jar) and "abc123" in open(jar).read(), 15, "the cookie to be written down")
             check(oct(os.stat(jar).st_mode & 0o777) == "0o600", f"the cookie file is {oct(os.stat(jar).st_mode & 0o777)}")
     finally:
@@ -1348,7 +1348,7 @@ def s_bookmarks(work):
     and the star fills; pages shown go into History; what's typed in the address field is
     suggested from both, picked with the arrows; Ctrl+H and Ctrl+Shift+O list them, a row
     goes there and its ✕ takes it away; Clear all empties History. The compositor keeps
-    them (~/.freebsdx/browser), for the next start too, and for the Browser alone."""
+    them (the Browser's data folder), for the next start too, and for the Browser alone."""
     RED, BLUE = (200, 40, 40), (40, 70, 200)
     page = lambda title, c: (f"<!doctype html><title>{title}</title><body style='margin:0;background:rgb({c})'>"
                              "<div style='height:2000px'></div>").encode()
@@ -1360,8 +1360,8 @@ def s_bookmarks(work):
             s.start("xshell", [os.path.join(base.OUT, "xshell")])
             wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
             time.sleep(2.0 * base.TIME_SCALE)
-            kept = lambda name: (open(os.path.join(s.home, ".freebsdx", "browser", name)).read()
-                                 if os.path.exists(os.path.join(s.home, ".freebsdx", "browser", name)) else "")
+            kept = lambda name: (open(data_of(s.home, "com.freebsdx.browser", "browser", name)).read()
+                                 if os.path.exists(data_of(s.home, "com.freebsdx.browser", "browser", name)) else "")
             apple, banana = f"http://127.0.0.1:{site.port}/apple", f"http://127.0.0.1:{site.port}/banana"
             # (A list's rows show the address without http://: the tab's title is a page's too.)
             bare, bare_b = apple.split("://", 1)[1], banana.split("://", 1)[1]
@@ -1459,15 +1459,15 @@ def s_tab_session(work):
             wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
             time.sleep(2.0 * base.TIME_SCALE)
             u = lambda p: f"http://127.0.0.1:{site.port}{p}"
-            session = lambda: (open(os.path.join(s.home, ".freebsdx", "browser", "session"), "rb").read()
-                               if os.path.exists(os.path.join(s.home, ".freebsdx", "browser", "session")) else b"")
+            session = lambda: (open(data_of(s.home, "com.freebsdx.browser", "browser", "session"), "rb").read()
+                               if os.path.exists(data_of(s.home, "com.freebsdx.browser", "browser", "session")) else b"")
             # Started on its own with no session yet: a New tab (not an empty window).
             b = AppDriver(s, "browser")
             wait_for(lambda: "New tab" in [t.strip() for t in b.texts()], 15, f"a New tab: {b.texts()[:12]}")
             check(kill_session(os.path.join(base.OUT, "browser")) >= 1, "the Browser's process")
             wait_for(lambda: not session_pids(os.path.join(base.OUT, "browser")), 15, "the Browser's process to end")
             b.c.close()
-            os.remove(os.path.join(s.home, ".freebsdx", "browser", "session"))   # (that New tab not part of what follows)
+            os.remove(data_of(s.home, "com.freebsdx.browser", "browser", "session"))   # (that New tab not part of what follows)
 
             b = AppDriver(s, "browser", u("/apple"))
             shown = lambda: [t.strip() for t in b.texts()]
@@ -1947,7 +1947,7 @@ def s_websettings(work):
             time.sleep(2.0 * base.TIME_SCALE)
             u = lambda p: f"http://127.0.0.1:{site.port}{p}"
             folder = os.path.join(s.home, "Downloads")
-            jar = os.path.join(s.home, ".local", "share", "freebsdx", "cookies.txt")
+            jar = data_of(s.home, "desktop", "cookies.txt")
             b = MouseDriver(s, "browser", u("/page"))
             shown = lambda: [t.strip() for t in b.texts()]
             says = lambda what, t=8: wait_for(lambda: any(what in x for x in shown()), t, f"{what!r} shown: {shown()[-24:]}")

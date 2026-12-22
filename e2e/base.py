@@ -80,6 +80,12 @@ def check(cond, msg):
 TIME_SCALE = 1        # --asan: sanitized binaries start and run several times slower
 
 
+def data_of(home, app, *name, cache=False):
+    """Where an app keeps its data, or its cache, now (include/shared/app_data.h): one
+    folder each, "desktop" for the desktop's own."""
+    return os.path.join(home, ".cache" if cache else os.path.join(".local", "share"), "freebsdx", app, *name)
+
+
 def wait_for(pred, timeout, what):
     deadline = time.time() + timeout * TIME_SCALE
     while time.time() < deadline:

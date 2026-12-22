@@ -458,7 +458,7 @@ def main():
             if base(name) in SKIP or (a.apps and base(name) not in a.apps and name not in a.apps and name.split("@")[0] not in a.apps):
                 continue
             t0 = time.time()
-            granted = os.path.join(work, name, "home", ".freebsdx", "app-permissions")
+            granted = e2e.data_of(os.path.join(work, name, "home"), "desktop", "app-permissions")
             os.makedirs(os.path.dirname(granted), exist_ok=True)
             with open(granted, "w") as f:
                 f.write("com.freebsdx.camera - 1 - - - -\n")   # (there's no shell here to ask; read as it starts)
