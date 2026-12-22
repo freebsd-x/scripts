@@ -2905,6 +2905,66 @@ def s_assistant_memory(work):
             server.close()
 
 
+def s_assistant_reminders(work):
+    """Reminders, all without the AI: "Remind me in 2 minutes to check the oven" asks first,
+    goes in the calendar marked as the Assistant's, and its notice comes at that minute
+    ("Now: Check the oven"); "What are my reminders?" lists them; "Cancel the milk
+    reminder" removes that one only, and never an event of the person's own."""
+    import json
+    home = os.path.join(work, "assistant-reminders", "home")     # (the calendar is read as the desktop starts)
+    today = time.localtime()
+    cal = os.path.join(home, ".freebsdx", "calendar")
+    os.makedirs(os.path.dirname(cal), mode=0o700, exist_ok=True)
+    with open(os.open(cal, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:       # the person's own, with "milk" in it
+        f.write(f"+\nid=7\nday={today.tm_year + 1}-01-05\nstart=540\nend=600\ntitle=Milk delivery\nuid=e2e-milk\nremind-at-start=1\n")
+    with Session(work, "assistant-reminders", strict=True) as s:
+        check(s.home == home, f"the session's home is {s.home}")
+        store = os.path.join(s.home, ".freebsdx-assistant")
+        os.makedirs(store, mode=0o700, exist_ok=True)
+        with open(os.path.join(store, "settings.json"), "w") as f:      # (an AI nobody answers: none is asked)
+            json.dump({"server": "custom-openai", "servers": {"custom-openai": {"url": "http://127.0.0.1:1029/v1", "model": "fake-model"}}}, f)
+        calendar = lambda: open(cal).read() if os.path.exists(cal) else ""
+        notices = os.path.join(s.home, ".freebsdx", "notifications")
+        noticed = lambda: open(notices).read() if os.path.exists(notices) else ""
+        s.shell()
+        app = MouseDriver(s, "assistant")
+        said = lambda: " ".join(app.texts())
+        def ask(question):
+            app.type(question)
+            app.enter()
+        def allow(what):
+            wait_for(lambda: what in said(), 10, f"the question ({app.texts()[-6:]})")
+            app.press("Allow")
+            wait_for(lambda: what not in said(), 6, "the question to go")
+
+        ask("Remind me in 2 minutes to check the oven")
+        allow("remind you \u201cCheck the oven\u201d on ")
+        wait_for(lambda: "OK, I'll remind you in 2 minutes (at " in said() and "): Check the oven." in said(), 10,
+                 f"the answer ({app.texts()[-6:]})")
+        check("Check the oven" in calendar(), f"not in the calendar: {calendar()!r}")
+        ask("Remind me to buy milk tomorrow")
+        allow("remind you \u201cBuy milk\u201d on ")
+        wait_for(lambda: "OK, I'll remind you tomorrow at 9 AM: Buy milk." in said(), 10, f"the answer ({app.texts()[-6:]})")
+
+        ask("What are my reminders?")
+        wait_for(lambda: "You have 2 reminders: today at " in said(), 10, f"the list ({app.texts()[-6:]})")
+        check("Check the oven; tomorrow at 9 AM, Buy milk." in said(), f"the list: {app.texts()[-6:]}")
+        check("Milk delivery" not in said(), "the person's own event was listed as a reminder")
+
+        ask("Cancel the milk reminder")
+        wait_for(lambda: "Canceled the reminder: Buy milk (tomorrow at 9 AM)." in said(), 10, f"the answer ({app.texts()[-6:]})")
+        check("Buy milk" not in calendar(), f"still in the calendar: {calendar()!r}")
+        check("Milk delivery" in calendar(), "the person's own event was removed")
+        ask("cancel the milk delivery reminder")
+        wait_for(lambda: "I couldn't find a reminder like that." in said(), 10, f"the answer ({app.texts()[-6:]})")
+        check("Milk delivery" in calendar(), "the person's own event was removed")
+
+        # At its minute: "Now: Check the oven" (with no window of the Calendar's open).
+        wait_for(lambda: "Now: Check the oven" in noticed(), 200, f"the notice (kept: {noticed()[-300:]!r})")
+        ask("What are my reminders?")
+        wait_for(lambda: "You don't have any reminders." in said(), 10, f"the list ({app.texts()[-6:]})")
+
+
 def s_assistant_settings(work):
     """The Assistant changing a setting goes through Settings, which asks the
     person in its own window: nothing changes until Allow there. With Settings
