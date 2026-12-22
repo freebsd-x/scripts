@@ -187,6 +187,7 @@ SCENARIOS = {
     "assistant-keep": s_assistant_keep,
     "assistant-listen": s_assistant_listen,
     "assistant-actions": s_assistant_actions,
+    "assistant-memory": s_assistant_memory,
     "assistant-settings": s_assistant_settings,
     "assistant-clock": s_assistant_clock,
     "assistant-name": s_assistant_name,

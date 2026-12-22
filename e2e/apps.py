@@ -2786,6 +2786,125 @@ def s_assistant_actions(work):
             server.close()
 
 
+def s_assistant_memory(work):
+    """What the person asks the Assistant to remember: kept in its private folder
+    without the AI ("Remember my locker is 42"), sent with a question only when it
+    shares words with it (the other note isn't), listed ("What do you remember?"),
+    shown in Chats with a Forget for each, and all forgotten only after Allow."""
+    import http.server
+    import json
+
+    class Server:
+        def __init__(self):
+            self.asked = []              # each question's message, as sent
+            outer = self
+
+            class Handler(http.server.BaseHTTPRequestHandler):
+                def do_POST(self):
+                    body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+                    outer.asked.append((body.get("messages") or [{}])[-1].get("content", ""))
+                    msg = {"role": "assistant", "content": "Your locker is 42."}
+                    data = json.dumps({"choices": [{"finish_reason": "stop", "message": msg}]}).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+
+                def log_message(self, *a):
+                    pass
+
+            self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            self.port = self.httpd.server_address[1]
+            threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+        def close(self):
+            self.httpd.shutdown()
+            self.httpd.server_close()
+
+    with Session(work, "assistant-memory", strict=True) as s:
+        server = Server()
+        try:
+            store = os.path.join(s.home, ".freebsdx-assistant")
+            os.makedirs(store, mode=0o700, exist_ok=True)
+            with open(os.path.join(store, "settings.json"), "w") as f:
+                json.dump({"server": "custom-openai", "servers": {"custom-openai": {
+                    "url": f"http://127.0.0.1:{server.port}/v1", "model": "fake-model"}}}, f)
+            kept = lambda: [m["text"] for m in json.load(open(os.path.join(store, "memories.json")))["memories"]] \
+                if os.path.exists(os.path.join(store, "memories.json")) else []
+            s.shell()
+            app = MouseDriver(s, "assistant")
+            said = lambda: " ".join(app.texts())
+            def ask(question):
+                app.type(question)
+                app.enter()
+
+            # Kept here, without the AI.
+            ask("Remember my locker is 42")
+            wait_for(lambda: "OK, I'll remember that: My locker is 42." in said(), 10, f"the answer ({app.texts()[-6:]})")
+            ask("내 차는 B2에 있어 기억해 줘")
+            wait_for(lambda: "기억할게요: 내 차는 B2에 있어." in said(), 10, f"the Korean answer ({app.texts()[-6:]})")
+            check(kept() == ["My locker is 42", "내 차는 B2에 있어"], f"kept: {kept()}")
+            check(oct(os.stat(os.path.join(store, "memories.json")).st_mode & 0o777) == "0o600", "memories.json isn't private")
+            check(not server.asked, f"remembering went to the AI: {server.asked}")
+
+            # A question sharing words with one: that one goes with it, the other doesn't.
+            consents = s.read_log("compositor").count("Consent: asking")
+            ask("What's my locker number?")
+            wait_for(lambda: s.read_log("compositor").count("Consent: asking") > consents, 20, "the network consent prompt")
+            h, x, y = map(int, wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")),
+                                        10, "the consent card")[-1])
+            ptr = Pointer()
+            ptr.click(x + 425, y + h - 61)                         # Allow (the network)
+            ptr.close()
+            wait_for(lambda: server.asked, 20, "the question to reach the AI")
+            wait_for(lambda: "Your locker is 42." in said(), 10, "the AI's answer")
+            sent = server.asked[0]
+            check(as_typed(sent).startswith("What's my locker number?"), f"sent: {sent!r}")
+            check("- My locker is 42 (" in sent, f"the locker note didn't go with it: {sent!r}")
+            check("B2" not in sent, f"an unrelated note went with it: {sent!r}")
+            time.sleep(0.5 * base.TIME_SCALE)
+            app.ptr.click(app.ox + 300, app.where("Send")[1])       # (the text box again)
+            time.sleep(0.3 * base.TIME_SCALE)
+
+            ask("What do you remember?")
+            wait_for(lambda: "Here's what I remember: My locker is 42; 내 차는 B2에 있어." in said(), 10,
+                     f"the list ({app.texts()[-6:]})")
+            check(len(server.asked) == 1, "the list question went to the AI")
+
+            # Chats: each with its own Forget.
+            app.press("Chats")
+            wait_for(lambda: "Remembered" in app.texts(), 8, f"the Remembered list ({app.texts()[:20]})")
+            row = [y for x, y, t in app.screen() if t == "내 차는 B2에 있어"]
+            forgets = [(x, y) for x, y, t in app.screen() if t == "Forget"]
+            check(row and forgets, f"no note with Forget: {app.texts()[:20]}")
+            x, y = min(forgets, key=lambda p: abs(p[1] - row[0]))
+            check(abs(y - row[0]) < 20, f"the Forget isn't on the note's line: {forgets} {row}")
+            app.ptr.click(app.ox + x + 10, app.oy + y + 8)
+            wait_for(lambda: kept() == ["My locker is 42"], 6, f"the note forgotten (kept: {kept()})")
+            wait_for(lambda: "내 차는 B2에 있어" not in app.texts(), 6, "the note gone from the list")
+            app.press("Chats")
+            time.sleep(0.5 * base.TIME_SCALE)
+            app.ptr.click(app.ox + 300, app.where("Send")[1])
+            time.sleep(0.3 * base.TIME_SCALE)
+
+            # Everything: asked first; Don't Allow keeps it, Allow forgets.
+            ask("forget everything")
+            wait_for(lambda: "forget everything you asked it to remember (1 thing)" in said(), 10, f"the question ({app.texts()[-6:]})")
+            app.press("Don't Allow")
+            wait_for(lambda: "OK, nothing was changed." in said(), 10, "the answer to Don't Allow")
+            check(kept() == ["My locker is 42"], f"forgotten after Don't Allow: {kept()}")
+            wait_for(lambda: "forget everything you asked it to remember" not in said(), 6, "the question to go")
+            ask("다 잊어버려")
+            wait_for(lambda: "forget everything you asked it to remember (1 thing)" in said(), 10, "the question again")
+            app.press("Allow")
+            wait_for(lambda: "기억해 둔 것을 모두 잊었어요." in said(), 10, f"the answer ({app.texts()[-6:]})")
+            check(kept() == [], f"still kept: {kept()}")
+            check(len(server.asked) == 1, f"the AI was asked {len(server.asked)} times")
+        finally:
+            server.close()
+
+
 def s_assistant_settings(work):
     """The Assistant changing a setting goes through Settings, which asks the
     person in its own window: nothing changes until Allow there. With Settings
