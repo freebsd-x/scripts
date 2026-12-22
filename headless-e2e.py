@@ -160,6 +160,7 @@ SCENARIOS = {
     "clock": s_clock,
     "welcome": s_welcome,
     "own-desktop": s_own_desktop,
+    "switch-user": s_switch_user,
     "calculator": s_calculator,
     "maps": s_maps,
     "printing": s_printing,

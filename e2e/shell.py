@@ -905,6 +905,164 @@ def s_own_desktop(work):
              "the sign-in screen to end with xsessiond")
 
 
+def s_switch_user(work):
+    """Switching user without signing out (design §17 step 5), headless with made-up people
+    and xsessiond's test seat: `xsession switch-user` sends Sam's desktop behind, still running,
+    and the sign-in screen comes, marking Sam "Signed in"; Alex signs in to a desktop of their
+    own. A wrong password for Sam brings nothing back; past the limit (two here) Kim is told
+    so; Sam's right one ends the sign-in screen and brings Sam's desktop back, unlocked.
+    Signing out ends only that one desktop; the other stays."""
+    accts = os.path.join(work, "sw-accts")
+    run = os.path.join(work, "sw-run")
+    etc = os.path.join(accts, "etc")
+    greeter_home = os.path.join(accts, "greeter")
+    people = {"sam": ("Sam Lee", "sampass"), "alex": ("Alex Kim", "alexpass"), "kim": ("Kim Park", "kimpass")}
+    homes = {u: os.path.join(accts, "home", u) for u in people}
+    for d in (etc, os.path.join(accts, "dev"), greeter_home, run, *[os.path.join(h, ".config", "freebsd-x") for h in homes.values()]):
+        os.makedirs(d, exist_ok=True)
+    for h in homes.values():
+        with open(os.path.join(h, ".config", "freebsd-x", "config"), "w") as f:
+            f.write("welcome.done=1\n")
+    seat_dev = os.path.join(accts, "dev", "seat")
+    open(seat_dev, "w").close()
+    uid = os.getuid()
+    lines = ["root:*:0:0::0:0:Charlie &:/root:/bin/sh\n"]
+    for u, (name, pw) in people.items():
+        h = subprocess.run(["openssl", "passwd", "-6", "-salt", "fbxe2e00", pw], capture_output=True, text=True, check=True).stdout.strip()
+        lines.append(f"{u}:{h}:{uid}:{uid}::0:0:{name}:{homes[u]}:/bin/sh\n")
+    lines.append(f"xgreeter:*:{uid}:{uid}::0:0:FreeBSD-X sign-in screen:{greeter_home}:/usr/sbin/nologin\n")
+    with open(os.path.join(etc, "master.passwd"), "w") as f:
+        f.writelines(lines)
+    os.chmod(os.path.join(etc, "master.passwd"), 0o600)
+    with open(os.path.join(etc, "group"), "w") as f:
+        f.write(f"video:*:44:\nsam:*:{uid}:\n")
+    subprocess.run(["/usr/sbin/pwd_mkdb", "-d", etc, "-p", os.path.join(etc, "master.passwd")], check=True)
+    greeter_sock = os.path.join(run, "xdg", "xgreeter", "freebsdx.sock")
+    sock_of = lambda u: os.path.join(run, "xdg", u, "freebsdx.sock")
+    s = Session(work, "switch-user")
+    xs = lambda: s.read_log("xsessiond")
+    greeters = lambda: xs().count("the sign-in screen started")
+    desk_log = lambda u: open(os.path.join(homes[u], ".local", "state", "freebsdx", "freebsdx.log"), errors="replace").read()
+    leader = lambda u: int(re.findall(rf"{u}'s desktop started \(pid (\d+)\)", xs())[-1])
+    alive = lambda u: subprocess.run(["pgrep", "-s", str(leader(u))], capture_output=True).returncode == 0
+    saved_sock = base.SOCK
+
+    def at_sign_in(n):
+        """The n-th sign-in screen, up: a driver on it."""
+        wait_for(lambda: greeters() >= n, 15, f"sign-in screen #{n}")
+        wait_for(lambda: os.path.exists(greeter_sock), 20, f"sign-in screen #{n}'s socket")
+        time.sleep(1.0 * base.TIME_SCALE)
+        base.SOCK = greeter_sock
+        return MouseDriver(s, "xlogin", env={"XBUS_SOCKET": greeter_sock})
+
+    def choose(d, u):
+        name = people[u][0]
+        wait_for(lambda: any(t.strip() == name for t in d.texts()), 10, f"{name} on the sign-in screen")
+        d.screen()
+        block = s.read_log("xlogin").rsplit("[ui-dump] begin", 1)[1]
+        for x, y, w, h, rest in re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in [^|\n]*\|([^\n]*)", block):
+            label = rest.split("|")[-1]
+            if label == name or label.startswith(name + ","):
+                d.ptr.click(d.ox + int(x) + int(w) // 2, d.oy + int(y) + int(h) // 2)
+                time.sleep(0.6 * base.TIME_SCALE)
+                return
+        check(False, f"no {name} to choose in {block[-1500:]}")
+
+    def enter(d, pw):
+        d.type(pw)
+        try:
+            d.enter()
+        except OSError:
+            pass                                          # (it ends at the key press)
+
+    def done(d):
+        try:
+            d.close()
+        except Exception:
+            pass
+
+    def switch_user(u):
+        outside = {k: v for k, v in os.environ.items() if k != "XBUS_SOCKET"}
+        outside["XDG_RUNTIME_DIR"] = os.path.dirname(sock_of(u))
+        out = subprocess.run([os.path.join(base.OUT, "xsession"), "switch-user"], env=outside,
+                             capture_output=True, text=True, timeout=10)
+        check(out.returncode == 0, f"xsession switch-user ({u}): {out.stdout} {out.stderr}")
+        wait_for(lambda: f"{u}'s desktop went behind" in xs(), 15, f"{u}'s desktop to go behind")
+
+    try:
+        s.start("xsessiond", [os.path.join(base.OUT, "xsessiond")],
+                XSESSIOND_COMPOSITOR=os.path.realpath(os.path.join(base.OUT, "freebsdx")),
+                XSESSIOND_ACCOUNTS=accts, XSESSIOND_FAKE_VT=os.path.join(accts, "vt.log"),
+                XSESSIOND_DEV_PREFIX=accts + "/dev/", XSESSIOND_DESKTOP_TEST=run, XSESSIOND_DESKTOPS="2",
+                XSESSIOND_SESSION_SCRIPT=os.path.join(ROOT, "core", "xserver", "session", "freebsdx-session"),
+                FBX_TEST_PASSWD=os.path.join(etc, "passwd"), FBX_TEST_SEAT=seat_dev)
+
+        # Sam signs in, then switches user: still running, behind.
+        d = at_sign_in(1)
+        choose(d, "sam")
+        enter(d, "sampass")
+        wait_for(lambda: "sam's desktop started" in xs(), 15, "sam's desktop")
+        done(d)
+        wait_for(lambda: os.path.exists(sock_of("sam")), 20, "sam's desktop's socket")
+        wait_for(lambda: "a test seat from xsessiond" in desk_log("sam"), 15, "sam's desktop to take the test seat")
+        time.sleep(2.0 * base.TIME_SCALE)
+        switch_user("sam")
+        check(alive("sam"), "sam's desktop ended when it went behind")
+        wait_for(lambda: "Switched user: this desktop is open behind" in desk_log("sam"), 10, "sam's desktop to say it's behind")
+
+        # The sign-in screen marks Sam; Alex signs in to their own.
+        d = at_sign_in(2)
+        wait_for(lambda: "Signed in" in [t.strip() for t in d.texts()], 10, f"Sam marked signed in: {d.texts()[:30]}")
+        choose(d, "alex")
+        enter(d, "alexpass")
+        wait_for(lambda: "alex's desktop started" in xs(), 15, "alex's desktop")
+        done(d)
+        check(alive("sam"), "sam's desktop ended when alex signed in")
+        wait_for(lambda: os.path.exists(sock_of("alex")), 20, "alex's desktop's socket")
+        wait_for(lambda: "a test seat from xsessiond" in desk_log("alex"), 15, "alex's desktop to take the test seat")
+        time.sleep(2.0 * base.TIME_SCALE)
+        switch_user("alex")
+
+        # Wrong for Sam: nothing comes back. Kim: past the limit. Sam, right: Sam's back.
+        d = at_sign_in(3)
+        choose(d, "sam")
+        enter(d, "nope")
+        wait_for(lambda: any("That password isn't right" in t for t in d.texts()), 10, "the wrong password refused")
+        check("switching to sam's desktop" not in xs(), "a wrong password brought sam's desktop back")
+        time.sleep(3.0 * base.TIME_SCALE)                 # (the wait after a wrong one)
+        choose(d, "kim")
+        enter(d, "kimpass")
+        wait_for(lambda: any("As many people are signed in" in t for t in d.texts()), 10, "kim told there are too many")
+        check("kim's desktop started" not in xs(), "a third desktop started past the limit")
+        choose(d, "sam")
+        enter(d, "sampass")
+        wait_for(lambda: "switching to sam's desktop" in xs(), 15, "xsessiond to switch to sam's")
+        wait_for(lambda: "sam's desktop came back in front" in xs(), 15, "sam's desktop in front again")
+        done(d)
+        wait_for(lambda: "Back in front: signed in again" in desk_log("sam"), 10, "sam's desktop to unlock")
+        check(greeters() == 3, f"a sign-in screen started after switching back ({greeters()})")
+        check("sam's desktop started" in xs() and xs().count("sam's desktop started") == 1, "a second desktop for sam")
+        check(alive("alex"), "alex's desktop ended when sam came back")
+
+        # Sam signs out: only Sam's ends; Alex's comes back from the sign-in screen.
+        outside = {k: v for k, v in os.environ.items() if k != "XBUS_SOCKET"}
+        outside["XDG_RUNTIME_DIR"] = os.path.dirname(sock_of("sam"))
+        out = subprocess.run([os.path.join(base.OUT, "xsession"), "sign-out"], env=outside, capture_output=True, text=True, timeout=10)
+        check(out.returncode == 0, f"xsession sign-out: {out.stdout} {out.stderr}")
+        wait_for(lambda: "sam's desktop ended" in xs(), 15, "sam's desktop to end")
+        check(alive("alex"), "alex's desktop ended when sam signed out")
+        d = at_sign_in(4)
+        check("Signed in" in [t.strip() for t in d.texts()], "alex isn't marked signed in")
+        choose(d, "alex")
+        enter(d, "alexpass")
+        wait_for(lambda: "alex's desktop came back in front" in xs(), 15, "alex's desktop in front again")
+        done(d)
+        check("not starting it again" not in xs(), "xsessiond gave up")
+    finally:
+        base.SOCK = saved_sock
+        s.__exit__(None, None, None)
+
+
 def s_welcome(work):
     """The welcome (#41). A new person's first sign-in opens it, once: it's marked seen, and
     the next sign-in doesn't. Run again (as from Settings) its pages set the name (through
