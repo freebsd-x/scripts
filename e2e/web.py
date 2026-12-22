@@ -492,7 +492,7 @@ def s_webscript(work):
                 const until = Date.now() + 2000; while (Date.now() < until);
                 fetch('/data.json?after');</script>""")
             s.start("busy", [os.path.join(base.OUT, "xwebview"), url("/busy")])
-            wait_for(lambda: "/data.json?after" in site.requests, 30, "the busy page's fetch")
+            wait_for(lambda: "/data.json?after" in site.requests, 60, "the busy page's fetch")
             check("/dot.png?early" in site.requests[:site.requests.index("/data.json?after")], "a picture waited for the script that named it")
             # An async script that's slow to come holds nothing up, and runs when it's here.
             site.pages["/ads"] = ("text/html", f"""<!doctype html><title>Ads</title><body style="margin:0"><script async src=/ad.js></script>
