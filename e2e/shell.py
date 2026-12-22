@@ -908,8 +908,8 @@ def s_own_desktop(work):
 def s_switch_user(work):
     """Switching user without signing out (design §17 step 5), headless with made-up people
     and xsessiond's test seat: `xsession switch-user` sends Sam's desktop behind, still running,
-    and the sign-in screen comes, marking Sam "Signed in"; Alex signs in to a desktop of their
-    own. A wrong password for Sam brings nothing back; past the limit (two here) Kim is told
+    and the sign-in screen comes, marking Sam "Signed in" (behind, Sam's goes quiet); Alex signs
+    in to a desktop of their own, and `xsession who` counts the others signed in. A wrong password for Sam brings nothing back; past the limit (two here) Kim is told
     so; Sam's right one ends the sign-in screen and brings Sam's desktop back, unlocked.
     Signing out ends only that one desktop; the other stays."""
     accts = os.path.join(work, "sw-accts")
@@ -981,6 +981,16 @@ def s_switch_user(work):
         except Exception:
             pass
 
+    def who(u):
+        """`xsession who` on u's desktop: (can switch, others signed in)."""
+        outside = {k: v for k, v in os.environ.items() if k != "XBUS_SOCKET"}
+        outside["XDG_RUNTIME_DIR"] = os.path.dirname(sock_of(u))
+        out = subprocess.run([os.path.join(base.OUT, "xsession"), "who"], env=outside, capture_output=True, text=True, timeout=10)
+        check(out.returncode == 0, f"xsession who ({u}): {out.stdout} {out.stderr}")
+        m = re.search(r"Switch user: (yes|no)\nOthers signed in: (\d+)", out.stdout)
+        check(m is not None, f"xsession who ({u}) said {out.stdout!r}")
+        return m.group(1) == "yes", int(m.group(2))
+
     def switch_user(u):
         outside = {k: v for k, v in os.environ.items() if k != "XBUS_SOCKET"}
         outside["XDG_RUNTIME_DIR"] = os.path.dirname(sock_of(u))
@@ -1006,9 +1016,11 @@ def s_switch_user(work):
         wait_for(lambda: os.path.exists(sock_of("sam")), 20, "sam's desktop's socket")
         wait_for(lambda: "a test seat from xsessiond" in desk_log("sam"), 15, "sam's desktop to take the test seat")
         time.sleep(2.0 * base.TIME_SCALE)
+        check(who("sam") == (True, 0), f"sam alone: {who('sam')}")
         switch_user("sam")
         check(alive("sam"), "sam's desktop ended when it went behind")
         wait_for(lambda: "Switched user: this desktop is open behind" in desk_log("sam"), 10, "sam's desktop to say it's behind")
+        wait_for(lambda: "Behind: sound off, players paused" in desk_log("sam"), 10, "sam's desktop to go quiet behind")
 
         # The sign-in screen marks Sam; Alex signs in to their own.
         d = at_sign_in(2)
@@ -1021,6 +1033,7 @@ def s_switch_user(work):
         wait_for(lambda: os.path.exists(sock_of("alex")), 20, "alex's desktop's socket")
         wait_for(lambda: "a test seat from xsessiond" in desk_log("alex"), 15, "alex's desktop to take the test seat")
         time.sleep(2.0 * base.TIME_SCALE)
+        check(who("alex") == (True, 1), f"alex with sam behind: {who('alex')}")
         switch_user("alex")
 
         # Wrong for Sam: nothing comes back. Kim: past the limit. Sam, right: Sam's back.
@@ -1040,6 +1053,7 @@ def s_switch_user(work):
         wait_for(lambda: "sam's desktop came back in front" in xs(), 15, "sam's desktop in front again")
         done(d)
         wait_for(lambda: "Back in front: signed in again" in desk_log("sam"), 10, "sam's desktop to unlock")
+        check(who("sam") == (True, 1), f"sam back, alex behind: {who('sam')}")
         check(greeters() == 3, f"a sign-in screen started after switching back ({greeters()})")
         check("sam's desktop started" in xs() and xs().count("sam's desktop started") == 1, "a second desktop for sam")
         check(alive("alex"), "alex's desktop ended when sam came back")
