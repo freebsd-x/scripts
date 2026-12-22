@@ -455,6 +455,15 @@ def s_app_paths(work):
         # Imports the compositor reads for the caller
         refused("Calendar.ImportIcs", "com.freebsdx.Calendar", 0x06, Q(ics, 252))
         refused("Contacts.ImportVCard", "com.freebsdx.Contacts", 0x07, Q(vcf, 256))
+        # The user's events and contacts: Calendar's and Contacts' (the Assistant and
+        # Mail use a part each), not any app's that asks.
+        refused("Calendar.ListEvents", "com.freebsdx.Calendar", 0x04, b"\0" * 64)
+        refused("Calendar.AddEvent", "com.freebsdx.Calendar", 0x01, b"\0" * 64)
+        refused("Calendar.DeleteEvent", "com.freebsdx.Calendar", 0x03, b"\0" * 64)
+        refused("Contacts.List", "com.freebsdx.Contacts", 0x05, b"\0" * 64)
+        refused("Contacts.Search", "com.freebsdx.Contacts", 0x06, b"\0" * 64)
+        refused("Contacts.Get", "com.freebsdx.Contacts", 0x04, b"\0" * 64)
+        refused("Contacts.Delete", "com.freebsdx.Contacts", 0x03, b"\0" * 64)
         # Wallpaper: the compositor decodes whatever file it's given
         got = lambda: Q(png, 252) in (call("com.freebsdx.Wallpaper", 0x02) or b"")
         refused("Wallpaper.Set", "com.freebsdx.Wallpaper", 0x01, Q(png, 252) + b"\0" * 4, got)
