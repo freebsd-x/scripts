@@ -286,6 +286,61 @@ def s_startup_time(work):
     check(middle <= limit, f"start to a drawn taskbar took {middle} ms, over {limit} ms ({took})")
 
 
+def s_korean(work):
+    """The desktop's words in Korean: a desktop started in Korean has its taskbar, clock and
+    Start in Korean; Settings' Language puts it back in English, and the shell starts again
+    at once in it (not as a crash), with the apps left open. Another app can't change it."""
+    home = os.path.join(work, "korean", "home")
+    os.makedirs(home, exist_ok=True)
+    with open(os.path.join(home, ".freebsdx-locale"), "w") as f:
+        f.write("ko_KR.UTF-8\n")
+
+    with Session(work, "korean", with_shell=True) as s:
+        compositor = s.procs[0].pid
+        wait_for(lambda: "Taskbar drawn" in s.read_log("compositor"), 30, "the taskbar")
+
+        def shell_pid():
+            out = subprocess.run(["pgrep", "-P", str(compositor), "xshell"], capture_output=True, text=True).stdout.split()
+            return int(out[-1]) if out else None
+
+        def dump(pid):
+            log = lambda: s.read_log("xshell")
+            before = log().count("[ui-dump] end")
+            os.kill(pid, signal.SIGUSR1)
+            wait_for(lambda: log().count("[ui-dump] end") > before, 5, "the shell's screen")
+            block = log().rsplit("[ui-dump] begin", 1)[1].split("[ui-dump] end")[0]
+            texts = [m.group(1) for m in re.finditer(r"\[ui-dump\] -?\d+,-?\d+ (.*)", block)]
+            labels = [l.split("|")[-1] for l in re.findall(r"control -?\d+,-?\d+,\d+x\d+ in [^|\n]*\|([^\n]*)", block)]
+            return texts, labels
+
+        first = shell_pid()
+        check(first, "the compositor started no shell")
+        texts, labels = dump(first)
+        check("시작" in labels and "Start" not in labels, f"the taskbar isn't in Korean: {labels[:30]}")
+        clock = [t for t in texts if re.fullmatch(r"(오전|오후) \d{1,2}:\d\d|\d\d:\d\d", t.strip())]
+        check(clock, f"no clock in Korean's way among {texts[:30]}")
+
+        # Another app can't change it (only Settings).
+        req = b"en_US.UTF-8".ljust(256, b"\0")
+        call("com.freebsdx.Locale", 0x02, req)
+        time.sleep(1.0)
+        check("ko_KR" in open(os.path.join(home, ".freebsdx-locale")).read(), "a stranger changed the desktop's language")
+
+        # Settings: English. The shell starts again in it.
+        st = MouseDriver(s, "settings_app", "--open", "keyboard")
+        wait_for(lambda: "English" in st.texts(), 10, f"the Language choice in {st.texts()[:40]}")
+        st.press("English")
+        wait_for(lambda: "en_US" in open(os.path.join(home, ".freebsdx-locale")).read(), 5, "the language to be kept")
+        wait_for(lambda: shell_pid() not in (None, first), 10, "another shell")
+        check("crashed" not in s.read_log("compositor") and "ended with status" not in s.read_log("compositor"),
+              "the shell's new start was taken for a crash")
+        wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor").rsplit("SPAWNING xshell", 1)[1], 20, "the new shell's taskbar")
+        time.sleep(2.0)
+        texts, labels = dump(shell_pid())
+        check("Start" in labels and "시작" not in labels, f"the taskbar isn't in English again: {labels[:30]}")
+        check(st.p.poll() is None, "Settings was closed with the shell")
+
+
 def s_desktop(work):
     """The desktop's icons (#39): what's in ~/Desktop shows on the wallpaper under the
     windows, a photo as a small picture of it; a right-click on the bare desktop makes a
