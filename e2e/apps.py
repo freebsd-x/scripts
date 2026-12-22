@@ -2645,7 +2645,7 @@ def s_assistant_actions(work):
                                                     "end_time": "13:30", "location": "Park", "reminder_minutes": 0}),
         "dinner tomorrow":  ("add_calendar_event", {"title": "Dinner never", "date": day, "start_time": "19:00",
                                                     "end_time": "", "location": "", "reminder_minutes": 0}),
-        "what's tomorrow":  ("list_calendar_events", {"from_date": day, "to_date": day}),
+        "list tomorrow's events": ("list_calendar_events", {"from_date": day, "to_date": day}),   # (not built in)
     }
 
     class Server:
@@ -2761,13 +2761,27 @@ def s_assistant_actions(work):
             wait_for(lambda: not shows("Let the Assistant"), 8, "Stop to take the question away")
             wait_for(lambda: shows("Send"), 8, "Send to come back")
 
-            ask("what's tomorrow")
+            ask("list tomorrow's events")
             listing = lambda: [r for r in server.tool_results if r.startswith(day) or r.startswith("No events")]
             wait_for(listing, 20, f"list_calendar_events: the tool's answer ({server.tool_results[-3:]})")
             listed = listing()[0]
             check(f"{day} 12:30-13:30 Lunch with Sam (Park)" in listed, f"the calendar said {listed!r}")
             check("Dinner never" not in listed, f"Stop didn't stop the event: {listed!r}")
             check(sum("Event added" in r for r in server.tool_results) == 1, f"events added: {server.tool_results}")
+
+            # Built in: the day and the hour worked out here, without the AI; still asked first.
+            questions = server.questions
+            said = lambda: " ".join(app.texts())
+            ask("Add dentist tomorrow at 3pm")
+            wait_for(lambda: shows(f"add “Dentist” to the calendar on {day} at 15:00?"), 15,
+                     f"the built-in event question ({app.texts()[-6:]})")
+            app.press("Allow")
+            wait_for(lambda: "Added “Dentist” on " in said(), 10, f"the built-in's answer ({app.texts()[-6:]})")
+            ask("What's on my calendar tomorrow?")
+            wait_for(lambda: "3 PM Dentist" in said(), 10, f"tomorrow read out ({app.texts()[-6:]})")
+            check("12:30 PM Lunch with Sam (Park)" in said(), f"the lunch isn't read out: {app.texts()[-6:]}")
+            check("Dinner never" not in said().split("Tomorrow (")[-1], "Stop didn't stop the event")
+            check(server.questions == questions, "a built-in calendar question was sent to the AI")
         finally:
             server.close()
 
