@@ -1375,6 +1375,16 @@ def s_own_data(work):
     os.makedirs(os.path.join(home, ".freebsdx", "clock"), exist_ok=True)     # (a folder from before 2026-12: moved)
     with open(os.path.join(home, ".freebsdx-bookmarks"), "w") as f:
         f.write("old bookmarks\n")
+    # Both there: the Browser's tabs written to the old place after the move (by a program
+    # from before it), newer than those in the new place: used, the other kept as .bak.
+    tabs = data_of(home, "com.freebsdx.browser", "browser", "session")
+    os.makedirs(os.path.dirname(tabs), exist_ok=True)
+    with open(tabs, "w") as f:
+        f.write("older tabs\n")
+    os.utime(tabs, (time.time() - 3600, time.time() - 3600))
+    os.makedirs(os.path.join(home, ".freebsdx", "browser"), exist_ok=True)
+    with open(os.path.join(home, ".freebsdx", "browser", "session"), "w") as f:
+        f.write("newer tabs\n")
     body = "a longer line than the old notes could take, and then some more. " * 4
     with Session(work, "own-data") as s:
         # Each app's data in its own folder (include/shared/app_data.h): the old ones moved.
@@ -1382,6 +1392,9 @@ def s_own_data(work):
         check(os.path.isdir(data_of(home, "com.freebsdx.clock", "clock")), "the Clock's old folder wasn't moved")
         check(open(data_of(home, "com.freebsdx.browser", "bookmarks")).read() == "old bookmarks\n", "the bookmarks weren't moved")
         check(all(os.path.exists(os.path.join(home, n)) for n in old), "the files of earlier versions weren't left alone")
+        check(open(tabs).read() == "newer tabs\n" and open(tabs + ".bak").read() == "older tabs\n",
+              "the newer tabs left in the old place weren't used, with the others kept")
+        check("App data: " in s.read_log("compositor") and "session.bak" in s.read_log("compositor"), "what was kept isn't in the log")
         s.shell()
         n = MouseDriver(s, "notes")
         shows(n, "Old note", "the note of an earlier version")
