@@ -320,6 +320,25 @@ def s_korean(work):
         clock = [t for t in texts if re.fullmatch(r"(오전|오후) \d{1,2}:\d\d|\d\d:\d\d", t.strip())]
         check(clock, f"no clock in Korean's way among {texts[:30]}")
 
+        # Search: an app by its English name ("term" → 터미널), a setting by its Korean one.
+        keys = connect()
+        def inject(*fields):
+            keys.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, *fields)))
+            time.sleep(0.06 * base.TIME_SCALE)
+        def search(text, opening=True):
+            if opening:
+                inject(6, 0, 0, 0, 0)                               # the search window (again: it closes)
+                time.sleep(1.0 * base.TIME_SCALE)
+            for _ in range(10): inject(2, 14, 1, 0, 0); inject(2, 14, 0, 0, 0)
+            for ch in text: inject(2, 57, 1, 0, ord(ch)); inject(2, 57, 0, 0, ord(ch))
+            time.sleep(1.0 * base.TIME_SCALE)
+        search("term")
+        wait_for(lambda: "터미널" in dump(first)[0], 5, f"터미널 for \"term\" in {dump(first)[0][:30]}")
+        search("소리", opening=False)
+        wait_for(lambda: "소리" in dump(first)[0] and "설정" in dump(first)[0], 5, f"the Sound setting for 소리 in {dump(first)[0][:30]}")
+        inject(2, 1, 1, 0, 0); inject(2, 1, 0, 0, 0)                 # Esc
+        keys.close()
+
         # Another app can't change it (only Settings).
         req = b"en_US.UTF-8".ljust(256, b"\0")
         call("com.freebsdx.Locale", 0x02, req)
