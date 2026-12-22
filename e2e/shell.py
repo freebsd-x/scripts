@@ -797,6 +797,66 @@ def s_emoji(work):
         check(open(kept, encoding="utf-8").read().split() == was, "one that wasn't typed is remembered")
 
 
+def s_secure_keys(work):
+    """Ctrl+Alt+Del and Ctrl+Alt+Esc (as the compositor gives them, SecureMenu): over the whole
+    screen, Lock / Sign Out / Task Manager (Switch user only where there's desktop mode);
+    Esc puts it away; Task Manager opens it; Sign Out asks first. Ctrl+Alt+Esc asks whether
+    to force quit: Cancel keeps the desktop, Force quit ends it."""
+    with Session(work, "secure-keys") as s:
+        sh = MouseDriver(s, "xshell")
+
+        def menu(what):
+            sh.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 53, what, 0, 0, 0)))
+            time.sleep(0.8 * base.TIME_SCALE)
+        def shows(what, secs=8):
+            wait_for(lambda: any(t.strip() == what for t in sh.texts()), secs, f"{what!r} in {sh.texts()[-40:]}")
+        def gone(what):
+            wait_for(lambda: not any(t.strip() == what for t in sh.texts()), 8, f"{what!r} still there")
+        def press(label):
+            sh.screen()
+            block = s.read_log("xshell").rsplit("[ui-dump] begin", 1)[1]
+            hits = [(int(x) + int(w) // 2, int(y) + int(h) // 2) for x, y, w, h, l in
+                    re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in [^|\n]*\|([^\n]*)", block) if l.split("|")[-1] == label]
+            check(hits, f"no control {label!r}")
+            sh.ptr.click(sh.ox + hits[-1][0], sh.oy + hits[-1][1])
+            time.sleep(0.8 * base.TIME_SCALE)
+
+        menu(0)
+        for w in ("Lock", "Sign Out", "Task Manager", "Cancel"):
+            shows(w)
+        check(not any(t.strip() == "Switch user" for t in sh.texts()), "Switch user without desktop mode")
+        sh.key(1)                                          # Esc
+        gone("Task Manager")
+
+        menu(0)
+        press("Sign Out")
+        shows("Sign out?")
+        press("Cancel")
+        gone("Sign out?")
+        check(s.procs[0].poll() is None, "Cancel signed out")
+
+        menu(0)
+        press("Task Manager")
+        gone("Sign Out")
+        wait_for(lambda: session_pids("taskmanager"), 15, "Task Manager to start")
+
+        menu(1)
+        shows("Force quit your desktop?")
+        press("Cancel")
+        gone("Force quit your desktop?")
+        time.sleep(1.0 * base.TIME_SCALE)
+        check(s.procs[0].poll() is None, "Cancel ended the desktop")
+
+        menu(1)
+        shows("Force quit your desktop?")
+        try:
+            press("Force quit")
+        except (BrokenPipeError, ConnectionResetError):
+            pass                                           # (it ended as the button was let go)
+        wait_for(lambda: s.procs[0].poll() is not None, 15, "the desktop to end after Force quit")
+        check("Desktop stop asked for" in s.read_log("compositor"), "ended some other way")
+
+
 def s_widgets(work):
     """Super+W, or the taskbar's button: the widgets board, each widget showing what its app
     has; Esc puts it away; from the keyboard a widget's menu removes it, and that's kept;
