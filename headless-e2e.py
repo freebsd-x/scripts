@@ -193,6 +193,7 @@ SCENARIOS = {
     "assistant-memory": s_assistant_memory,
     "assistant-reminders": s_assistant_reminders,
     "assistant-files": s_assistant_files,
+    "assistant-copied": s_assistant_copied,
     "assistant-settings": s_assistant_settings,
     "assistant-clock": s_assistant_clock,
     "assistant-name": s_assistant_name,
