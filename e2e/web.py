@@ -2084,11 +2084,18 @@ def s_webswap(work):
                 blue = centre_of(s, BLUE, "sw1")
                 frames, stop = [], [False]
                 def grab():
+                    # (Only frames whole on the disk: under load a capture can fail or not end,
+                    # and one being written is read half; each is renamed once it's there.)
                     for i in range(150):
                         if stop[0]: break
                         p = os.path.join(s.logs, f"swap{i:03d}.ppm")
-                        subprocess.run([cap, p], env=s.env(), capture_output=True, timeout=15 * base.TIME_SCALE)
-                        frames.append(p)
+                        try:
+                            r = subprocess.run([cap, p + ".part"], env=s.env(), capture_output=True, timeout=15 * base.TIME_SCALE)
+                        except subprocess.TimeoutExpired:
+                            continue
+                        if r.returncode == 0 and os.path.isfile(p + ".part"):
+                            os.rename(p + ".part", p)
+                            frames.append(p)
                 t = threading.Thread(target=grab)
                 t.start()
                 time.sleep(0.3)
@@ -2103,7 +2110,8 @@ def s_webswap(work):
                 full = lambda c: c["red"] > 12000 or c["green"] > 12000
                 gaps = [i for i, c in enumerate(seen) if not full(c)]
                 check(not gaps, f"{path}: {len(gaps)} frame(s) with neither page whole: {[seen[i] for i in gaps[:6]]}")
-                for p in frames:
+                check(frames, f"{path}: no frame could be captured")
+                for p in glob.glob(os.path.join(s.logs, "swap*.ppm*")):
                     os.remove(p)
     finally:
         site.close()
