@@ -3263,17 +3263,36 @@ def s_assistant_copied(work):
 
 
 def s_assistant_korean(work):
-    """The Assistant on a Korean desktop: its window, its buttons and Settings in Korean."""
+    """The Assistant on a Korean desktop: its window, its buttons and Settings in
+    Korean, and a server's refusal said in Korean too."""
+    import http.server
     import json
+
+    class Refuses(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            data = b'{"error":{"message":"invalid key"}}'
+            self.send_response(401)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *a):
+            pass
+
     home = os.path.join(work, "assistant-korean", "home")      # (the desktop's language, as it starts)
     os.makedirs(home, exist_ok=True)
     with open(os.path.join(home, ".freebsdx-locale"), "w") as f:
         f.write("ko_KR.UTF-8\n")
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Refuses)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
     with Session(work, "assistant-korean", strict=True) as s:
         store = data_of(s.home, "com.freebsdx.assistant", "assistant")
         os.makedirs(store, mode=0o700, exist_ok=True)
         with open(os.path.join(store, "settings.json"), "w") as f:
-            json.dump({"server": "llamacpp", "servers": {"llamacpp": {"model": "local"}}}, f)
+            json.dump({"server": "llamacpp", "servers": {"llamacpp": {
+                "model": "local", "url": f"http://127.0.0.1:{httpd.server_address[1]}/v1"}}}, f)
         s.shell()
         app = MouseDriver(s, "assistant", env={"FBX_LOCALE": "ko_KR.UTF-8"})   # (as the shell starts apps)
         said = lambda: app.texts()
@@ -3281,12 +3300,26 @@ def s_assistant_korean(work):
             wait_for(lambda: any(word in t for t in said()), 10, f"{word!r} in the window ({said()[:30]})")
         for english in ("Send", "Add file", "Chats", "New chat", "Settings"):
             check(english not in said(), f"{english!r} is still in English: {said()[:30]}")
+        consents = s.read_log("compositor").count("Consent: asking")
+        app.type("hello")
+        app.enter()
+        wait_for(lambda: s.read_log("compositor").count("Consent: asking") > consents, 20, "the network consent prompt")
+        h, x, y = map(int, wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")),
+                                    10, "the consent card")[-1])
+        ptr = Pointer()
+        ptr.click(x + 425, y + h - 61)
+        ptr.close()
+        refused = "어시스턴트에서 키를 받아들이지 않았어요. 설정에서 확인해 주세요."
+        wait_for(lambda: any(refused in t for t in said()), 30, f"the refusal in Korean ({said()[-8:]})")
+        check(not any("refused" in t for t in said()), f"the refusal is still in English: {said()[-8:]}")
         app.press("설정")
         for word in ("이름", "소리 내어 읽기", "이어서 묻기", "서버", "주소", "모델", "키", "저장", "취소"):
             wait_for(lambda: word in said(), 10, f"{word!r} in Settings ({said()[:40]})")
         app.press("취소")
         app.press("대화")
-        wait_for(lambda: any("아직 대화가 없어요" in t for t in said()), 10, f"the empty list ({said()[:30]})")
+        for word in ("hello", "삭제", "모든 대화 삭제"):   # (the question asked above is kept)
+            wait_for(lambda: word in said(), 10, f"{word!r} in the list ({said()[:30]})")
+        check("Delete" not in said(), f"the list is still in English: {said()[:30]}")
 
 
 def s_assistant_settings(work):
