@@ -140,6 +140,7 @@ SCENARIOS = {
     "fetch": s_fetch,
     "apps-start": s_apps_start,
     "layout-audit": s_layout_audit,
+    "layout-audit-200": s_layout_audit_200,
     "contrast": s_contrast,
     "app-tasks": s_app_tasks,
     "terminal-exit": s_terminal_exit,
