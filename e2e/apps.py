@@ -2927,8 +2927,10 @@ def s_assistant_memory(work):
 def s_assistant_reminders(work):
     """Reminders, all without the AI: "Remind me in 2 minutes to check the oven" asks first,
     goes in the calendar marked as the Assistant's, and its notice comes at that minute
-    ("Now: Check the oven"); "What are my reminders?" lists them; "Cancel the milk
-    reminder" removes that one only, and never an event of the person's own."""
+    ("Now: Check the oven"); "What are my reminders?" lists them; "Move the milk
+    reminder to 5 pm" asks first and moves only its time; "Snooze that for 1 minute",
+    once it's gone off, brings its notice again; "Cancel the milk reminder" removes that
+    one only, and never an event of the person's own."""
     import json
     home = os.path.join(work, "assistant-reminders", "home")     # (the calendar is read as the desktop starts)
     today = time.localtime()
@@ -2970,8 +2972,19 @@ def s_assistant_reminders(work):
         check("Check the oven; tomorrow at 9 AM, Buy milk." in said(), f"the list: {app.texts()[-6:]}")
         check("Milk delivery" not in said(), "the person's own event was listed as a reminder")
 
+        ask("Move the milk reminder to 5 pm")
+        wait_for(lambda: "move the reminder \u201cBuy milk\u201d to " in said(), 10, f"the question ({app.texts()[-6:]})")
+        app.press("Don't Allow")
+        wait_for(lambda: "OK, nothing was changed." in said(), 10, f"the answer ({app.texts()[-6:]})")
+        check("start=540\nend=555\ntitle=Buy milk" in calendar(), f"moved without a yes: {calendar()!r}")
+        ask("Move the milk reminder to 5 pm")
+        allow("move the reminder \u201cBuy milk\u201d to ")
+        wait_for(lambda: "OK, I'll remind you tomorrow at 5 PM instead: Buy milk." in said(), 10, f"the answer ({app.texts()[-6:]})")
+        check("start=1020\nend=1035\ntitle=Buy milk" in calendar(), f"not moved: {calendar()!r}")
+        check("start=540\nend=600\ntitle=Milk delivery" in calendar(), f"the person's own event changed: {calendar()!r}")
+
         ask("Cancel the milk reminder")
-        wait_for(lambda: "Canceled the reminder: Buy milk (tomorrow at 9 AM)." in said(), 10, f"the answer ({app.texts()[-6:]})")
+        wait_for(lambda: "Canceled the reminder: Buy milk (tomorrow at 5 PM)." in said(), 10, f"the answer ({app.texts()[-6:]})")
         check("Buy milk" not in calendar(), f"still in the calendar: {calendar()!r}")
         check("Milk delivery" in calendar(), "the person's own event was removed")
         ask("cancel the milk delivery reminder")
@@ -2980,6 +2993,12 @@ def s_assistant_reminders(work):
 
         # At its minute: "Now: Check the oven" (with no window of the Calendar's open).
         wait_for(lambda: "Now: Check the oven" in noticed(), 200, f"the notice (kept: {noticed()[-300:]!r})")
+        # Snoozed: the one that just went off, again in a minute.
+        rang = noticed().count("Now: Check the oven")
+        ask("snooze that for 1 minute")
+        allow("remind you \u201cCheck the oven\u201d again at ")
+        wait_for(lambda: "instead: Check the oven." in said(), 10, f"the answer ({app.texts()[-6:]})")
+        wait_for(lambda: noticed().count("Now: Check the oven") > rang, 150, f"the notice again (kept: {noticed()[-300:]!r})")
         ask("What are my reminders?")
         wait_for(lambda: "You don't have any reminders." in said(), 10, f"the list ({app.texts()[-6:]})")
 
