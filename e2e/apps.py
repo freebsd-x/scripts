@@ -3262,6 +3262,33 @@ def s_assistant_copied(work):
             server.close()
 
 
+def s_assistant_korean(work):
+    """The Assistant on a Korean desktop: its window, its buttons and Settings in Korean."""
+    import json
+    home = os.path.join(work, "assistant-korean", "home")      # (the desktop's language, as it starts)
+    os.makedirs(home, exist_ok=True)
+    with open(os.path.join(home, ".freebsdx-locale"), "w") as f:
+        f.write("ko_KR.UTF-8\n")
+    with Session(work, "assistant-korean", strict=True) as s:
+        store = data_of(s.home, "com.freebsdx.assistant", "assistant")
+        os.makedirs(store, mode=0o700, exist_ok=True)
+        with open(os.path.join(store, "settings.json"), "w") as f:
+            json.dump({"server": "llamacpp", "servers": {"llamacpp": {"model": "local"}}}, f)
+        s.shell()
+        app = MouseDriver(s, "assistant", env={"FBX_LOCALE": "ko_KR.UTF-8"})   # (as the shell starts apps)
+        said = lambda: app.texts()
+        for word in ("보내기", "파일 추가", "대화", "설정", "새 대화", "이 PC의 llama.cpp · local"):
+            wait_for(lambda: any(word in t for t in said()), 10, f"{word!r} in the window ({said()[:30]})")
+        for english in ("Send", "Add file", "Chats", "New chat", "Settings"):
+            check(english not in said(), f"{english!r} is still in English: {said()[:30]}")
+        app.press("설정")
+        for word in ("이름", "소리 내어 읽기", "이어서 묻기", "서버", "주소", "모델", "키", "저장", "취소"):
+            wait_for(lambda: word in said(), 10, f"{word!r} in Settings ({said()[:40]})")
+        app.press("취소")
+        app.press("대화")
+        wait_for(lambda: any("아직 대화가 없어요" in t for t in said()), 10, f"the empty list ({said()[:30]})")
+
+
 def s_assistant_settings(work):
     """The Assistant changing a setting goes through Settings, which asks the
     person in its own window: nothing changes until Allow there. With Settings
