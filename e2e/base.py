@@ -621,8 +621,19 @@ class MouseDriver(AppDriver):
             raise Failed(f"{self.name}: {what} isn't in view: {self.texts()[:30]}")
         return self.ox + hits[0][0] + 5, self.oy + hits[0][1] + 6
 
-    def press(self, what):
-        self.ptr.click(*self.where(what))
+    def press(self, what, wait=3):
+        """Clicks `what`, once it's shown: what a click before opened (a menu, a page)
+        may not be drawn yet on a busy machine (websearch's Favourites > Settings)."""
+        deadline = time.time() + wait * TIME_SCALE
+        while True:
+            try:
+                at = self.where(what)
+                break
+            except Failed:
+                if time.time() >= deadline:
+                    raise
+                time.sleep(0.2)
+        self.ptr.click(*at)
 
     def move_by(self, dx):
         """Drag the window sideways by its title bar."""
