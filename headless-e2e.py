@@ -104,6 +104,7 @@ SCENARIOS = {
     "startup-time": s_startup_time,
     "desktop": s_desktop,
     "settings": s_settings,
+    "bluetooth": s_bluetooth,
     "capture": s_capture,
     "sticks": s_sticks,
     "phones": s_phones,

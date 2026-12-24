@@ -4298,3 +4298,75 @@ def s_app_system(work):
         d.close()
         log = s.read_log("compositor")
         check("Uninstalled Acorn, its data too" in log and "Uninstalled Pebble, its data kept" in log, "the uninstalls aren't in the log")
+
+
+def s_bluetooth(work):
+    """Settings' Bluetooth list (against a made-up xblued, never the computer's own): each
+    device with what's next for it (Disconnect, Connect, Pair); Scan keeps the list (it once
+    emptied it for good), says "Scanning…" until the scan's over and adds what it found;
+    Pair says so, and why it failed; Disconnect, then Connect, ask for that device."""
+    EARBUDS, KEYBOARD, SPEAKER, RADIO = "84:AC:60:44:10:6D", "00:1F:20:AA:BB:CC", "F4:4E:FD:12:34:56", "5C:F3:70:01:02:03"
+    F = FakeBluetoothDaemon
+    os.makedirs(os.path.join(work, "bluetooth"), exist_ok=True)
+    fake = F(os.path.join(work, "bluetooth", "xblued.sock"), [
+        [EARBUDS, F.PAIRED | F.CONNECTED | F.IN_RANGE, -50, 0x240404, "QCY-T13"],
+        [KEYBOARD, F.PAIRED, 0, 0x002540, "MX Keys"],
+        [SPEAKER, F.IN_RANGE | F.HAS_RSSI, -71, 0x240414, "Living-room speaker"],
+    ], found=[RADIO, F.IN_RANGE | F.HAS_RSSI, -80, 0x240414, "Kitchen radio"], scan_seconds=3 * base.TIME_SCALE,
+       answer_seconds=4 * base.TIME_SCALE)
+    try:
+        with Session(work, "bluetooth", xblued=fake.path) as s:
+            st = MouseDriver(s, "settings_app", "--open", "bluetooth")
+
+            def shows(what, why, secs=8, gone=False):
+                is_it = what if callable(what) else (lambda t: t == what)
+                wait_for(lambda: any(is_it(t) for t in st.texts()) != gone, secs, f"{why}: {st.texts()[:60]}")
+
+            def row(name):
+                """The button on the row of the device named `name`: (what it says, where)."""
+                hits = [(x, y) for x, y, t in st.screen() if t.startswith(name + "  ")]
+                check(hits, f"no row for {name}: {st.texts()[:60]}")
+                y = hits[0][1]
+                buttons = [(t, x, by) for x, by, t in st.screen() if abs(by - y) <= 12 and x > hits[0][0] + 100]
+                check(buttons, f"no button on {name}'s row: {st.texts()[:60]}")
+                t, x, by = buttons[0]
+                return t, (st.ox + x + 5, st.oy + by + 6)
+
+            def says(name, what):
+                wait_for(lambda: row(name)[0] == what, 8, f"{name}'s button to say {what!r}, not {row(name)[0]!r}")
+
+            shows(lambda t: t.startswith("QCY-T13  ") and t.endswith("Connected"), "the earbuds, connected")
+            shows(lambda t: t.startswith("MX Keys  ") and t.endswith("Paired"), "the keyboard, paired")
+            shows(lambda t: t.startswith("Living-room speaker  "), "the speaker, never paired")
+            says("QCY-T13", "Disconnect")
+            says("MX Keys", "Connect")
+            says("Living-room speaker", "Pair")
+
+            # Scan: the list stays while it runs, and what it found is added at the end.
+            st.press("Scan")
+            shows("Scanning…", "Scanning… while the scan runs")
+            check(any(t.startswith("QCY-T13  ") for t in st.texts()), f"the list emptied by Scan: {st.texts()[:60]}")
+            shows(lambda t: t.startswith("Kitchen radio  "), "what the scan found", secs=10)
+            shows("Scanning…", "Scanning… gone once the scan's over", gone=True)
+            for name in ("QCY-T13", "MX Keys", "Living-room speaker"):
+                check(any(t.startswith(name + "  ") for t in st.texts()), f"{name} gone after the scan: {st.texts()[:60]}")
+
+            # Pair a speaker that doesn't answer: Pairing…, then why.
+            st.ptr.click(*row("Living-room speaker")[1])
+            says("Living-room speaker", "Pairing…")
+            shows("It didn't answer. Is it on, near, and ready to pair?", "why pairing failed")
+            says("Living-room speaker", "Pair")
+            check((F.PAIR, SPEAKER) in fake.asked, f"Pair wasn't asked for the speaker: {fake.asked}")
+
+            # Disconnect the earbuds, then connect them again.
+            st.ptr.click(*row("QCY-T13")[1])
+            says("QCY-T13", "Connect")
+            shows(lambda t: t.startswith("QCY-T13  ") and t.endswith("Paired"), "the earbuds, disconnected")
+            st.ptr.click(*row("QCY-T13")[1])
+            says("QCY-T13", "Disconnect")
+            check(fake.asked[-2:] == [(F.DISCONNECT, EARBUDS), (F.CONNECT, EARBUDS)],
+                  f"not Disconnect then Connect for the earbuds: {fake.asked}")
+            check(not any(a == KEYBOARD for _, a in fake.asked), f"the keyboard was touched: {fake.asked}")
+            st.close()
+    finally:
+        fake.close()

@@ -299,7 +299,8 @@ class Session:
     starts in it. Everything is torn down on exit."""
 
     def __init__(self, workdir, name, strict=False, config=None, browser_engine="/nonexistent", with_shell=False,
-                 test_mic=None):
+                 test_mic=None, xblued=None):
+        self.xblued = xblued   # the Bluetooth service's socket (FakeBluetoothDaemon); none by default
         self.test_mic = test_mic or []   # raw 16 kHz recordings the test microphone plays (FBX_TEST_MIC)
         self.with_shell = with_shell   # the compositor starts the shell, as after logging in
         self.browser_engine = browser_engine
@@ -324,7 +325,7 @@ class Session:
                  XSESSIOND_SOCK=os.path.join(self.runtime, "no-xsessiond"),
                  # Nor the real Bluetooth service (a test could turn the adapter off,
                  # or connect and disconnect the person's own devices).
-                 XBLUED_SOCK=os.path.join(self.runtime, "no-xblued"),
+                 XBLUED_SOCK=self.xblued or os.path.join(self.runtime, "no-xblued"),
                  # Starting Chromium costs seconds in every scenario that opens each
                  # app; they get the Browser's own window instead.
                  FBX_BROWSER_ENGINE=self.browser_engine,

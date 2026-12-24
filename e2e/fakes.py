@@ -1,4 +1,4 @@
-"""Made-up servers: a web server and a mail server."""
+"""Made-up servers: a web server, a mail server and the Bluetooth service."""
 
 from .base import *  # the plumbing, and the modules it imports
 
@@ -435,3 +435,117 @@ class FakeMailServer:
             except OSError:
                 pass
             srv.close()
+
+
+class FakeBluetoothDaemon:
+    """xblued's socket (xblued_protocol.h) with made-up devices and no radio: a scan
+    finds one more device; Disconnect and Connect change a paired device at once;
+    a device never paired doesn't answer (PairingDone -EHOSTDOWN). `asked` keeps
+    each Pair, Connect and Disconnect as (opcode, address)."""
+
+    MAGIC, VERSION = 0x58424C31, 1
+    PAIRED, CONNECTED, IN_RANGE, HAS_RSSI = 1, 2, 4, 8
+    PAIR, DISCONNECT, CONNECT = 8, 9, 10
+
+    def __init__(self, path, devices, found=None, scan_seconds=2.0, answer_seconds=3.0):
+        self.path = path
+        self.devices = [list(d) for d in devices]   # [address, flags, rssi, class, name]
+        self.found = list(found) if found else None  # what a scan finds
+        self.scan_seconds = scan_seconds
+        self.answer_seconds = answer_seconds   # how long one never paired takes to fail
+        self.discovering = 0
+        self.asked = []
+        self.clients = []
+        self.lock = threading.Lock()
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        self.sock.bind(path)
+        self.sock.listen(4)
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    @staticmethod
+    def _addr(text):
+        return bytes(int(x, 16) for x in reversed(text.split(":")))
+
+    def _device(self, d):
+        return self._addr(d[0]) + struct.pack("<Bbi", d[1], d[2], d[3]) + d[4].encode().ljust(64, b"\0")
+
+    def _adapter(self):
+        return struct.pack("<BBBB", 1, 1, self.discovering, 0) + bytes(6) + b"ubt0hci".ljust(64, b"\0")
+
+    def _msg(self, kind, serial, result=0, payload=b""):
+        return struct.pack("<IHHIiI", self.MAGIC, self.VERSION, kind, serial, result, len(payload)) + payload
+
+    def _push(self, kind, result=0, payload=b""):
+        with self.lock:
+            for c in list(self.clients):
+                try:
+                    c.sendmsg([self._msg(kind, 0, result, payload)], [], socket.MSG_EOR)
+                except OSError:
+                    self.clients.remove(c)
+
+    def _accept(self):
+        while True:
+            try:
+                c, _ = self.sock.accept()
+            except OSError:
+                return
+            with self.lock:
+                self.clients.append(c)
+            threading.Thread(target=self._serve, args=(c,), daemon=True).start()
+
+    def _scan_done(self):
+        if self.found:
+            self.devices.append(list(self.found))
+            self._push(0x82, 0, self._device(self.found))
+        self.discovering = 0
+        self._push(0x81, 0, self._adapter())
+        self._push(0x83)
+
+    def _serve(self, c):
+        while True:
+            try:
+                data = c.recv(4096)
+            except OSError:
+                return
+            if len(data) < 20:
+                return
+            _, _, kind, serial, _, n = struct.unpack("<IHHIiI", data[:20])
+            body = data[20:20 + n]
+
+            def reply(k, result=0, payload=b""):
+                with self.lock:
+                    c.sendmsg([self._msg(k, serial, result, payload)], [], socket.MSG_EOR)
+
+            if kind == 1:                                     # Hello: it can scan and pair
+                reply(1, 3)
+            elif kind == 2:                                   # GetState
+                reply(2, 0, self._adapter())
+            elif kind == 6:                                   # ListDevices
+                reply(4, len(self.devices), b"".join(self._device(d) for d in self.devices))
+            elif kind == 4:                                   # StartDiscovery
+                self.discovering = 1
+                reply(3)
+                self._push(0x81, 0, self._adapter())
+                threading.Timer(self.scan_seconds, self._scan_done).start()
+            elif kind in (self.PAIR, self.CONNECT, self.DISCONNECT):
+                addr = ":".join(f"{b:02X}" for b in reversed(body[:6]))
+                self.asked.append((kind, addr))
+                reply(3)
+                d = next((d for d in self.devices if d[0] == addr), None)
+                if d and d[1] & self.PAIRED and kind != self.PAIR:
+                    d[1] = d[1] | self.CONNECTED if kind == self.CONNECT else d[1] & ~self.CONNECTED
+                    self._push(0x84, 0, self._device(d))
+                else:                                         # never paired: no answer
+                    threading.Timer(self.answer_seconds, lambda: self._push(0x85, -64, body[:6])).start()
+            else:
+                reply(3)
+
+    def close(self):
+        self.sock.close()
+        with self.lock:
+            for c in self.clients:
+                c.close()
+        try:
+            os.unlink(self.path)
+        except OSError:
+            pass
