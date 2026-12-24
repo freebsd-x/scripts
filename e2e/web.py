@@ -1014,6 +1014,45 @@ def s_webhover(work):
         ptr.close()
 
 
+def s_webvideo_sound(work):
+    """A page's video is heard once the user has clicked in the page: one that starts muted
+    (autoplay) and is unmuted by the page's own button gets its sound (it stayed silent when
+    only a play just after a click counted), and one a script unmutes unasked stays silent."""
+    clip = os.path.join(work, "clip.mp4")
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=25:duration=4",
+                    "-f", "lavfi", "-i", "sine=frequency=440:duration=4", "-c:v", "mpeg4", "-c:a", "aac", "-shortest", clip],
+                   check=True, timeout=60)
+    GREY = (200, 190, 180)
+    page = (f"""<!doctype html><title>Video</title><body style="margin:0">
+            <video id=v src=clip.mp4 muted autoplay loop style="display:block;width:320px;height:240px"></video>
+            <div id=un style="width:300px;height:120px;background:rgb{GREY}" onclick="v.muted = false; console.log('unmuted;')"></div>
+            <script>setTimeout(() => {{ v.volume = 0.9; v.muted = false; v.muted = true; console.log('script turned it up;'); }}, 1500);</script>""")
+    site = FakeWebServer(extra={"/video": ("text/html", page.encode()), "/clip.mp4": ("video/mp4", open(clip, "rb").read())})
+    os.environ["FBX_TEST_WEB_LOCAL"] = "1"   # (a page on this machine may be fetched)
+    try:
+        run_video_sound(work, site, GREY)
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
+def run_video_sound(work, site, GREY):
+    with Session(work, "webvideo-sound") as s:
+        s.shell()
+        opened = lambda: len(re.findall(r"\[AudioService\] Stream \d+ opened by ", s.read_log("compositor")))
+        before = opened()
+        s.start("browser", [os.path.join(base.OUT, "browser"), f"http://127.0.0.1:{site.port}/video"])
+        wait_for(lambda: on_screen(s, GREY, "video0") > 2000, 20, "the page")
+        wait_for(lambda: "script turned it up;" in s.read_log("browser"), 15, "the page's script")
+        time.sleep(1.5)
+        check(opened() == before, "a video was heard before the user clicked in the page")
+        ptr, OX, OY = Pointer(), 360, 186        # where a window's page is (under its tab row and toolbar)
+        ptr.click(OX + 150, OY + 300)            # the page's own unmute button, under the video
+        wait_for(lambda: "unmuted;" in s.read_log("browser"), 10, "the page's unmute button")
+        wait_for(lambda: opened() > before, 15, "the video's sound once unmuted from the page's button")
+        ptr.close()
+
+
 def s_webbusy(work):
     """A page whose script is busy still scrolls, and its clicks wait their turn."""
     GREEN, BLUE = (40, 180, 60), (40, 40, 220)
