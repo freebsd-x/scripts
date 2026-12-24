@@ -48,7 +48,7 @@ PATTERNS = {
 
 
 def areas(root):
-    """(area, folder): each app, the shell, the login and lock screens, the Browser's window."""
+    """(area, folder): each app, the shell, the login and lock screens, the Browser's window, the toolkit."""
     out = []
     apps = os.path.join(root, "apps")
     for name in sorted(os.listdir(apps)) if os.path.isdir(apps) else []:
@@ -57,6 +57,10 @@ def areas(root):
     for name in ("xshell", "xlogin", "lockscreen"):
         out.append((name, os.path.join(root, "core", name)))
     out.append(("browser-window", os.path.join(root, "sdk", "xweb", "tools", "xweb_view.cc")))
+    # The toolkit's own widgets, which every app gets: its sources and headers (not the
+    # palette itself, theme.h, where the colours are named).
+    out.append(("xkit", os.path.join(root, "sdk", "xkit", "src")))
+    out.append(("xkit-headers", os.path.join(root, "sdk", "xkit", "include", "xkit")))
     return [(a, p) for a, p in out if os.path.exists(p)]
 
 
@@ -121,6 +125,9 @@ def found(path):
     return hits
 
 
+NOT_COUNTED = {"theme.h"}   # the palette: where colours, sizes and radii get their names
+
+
 def files(folder):
     if os.path.isfile(folder):
         yield folder
@@ -128,7 +135,7 @@ def files(folder):
     for dirpath, dirnames, names in os.walk(folder):
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.startswith("out"))
         for name in sorted(names):
-            if name.endswith(SOURCES):
+            if name.endswith(SOURCES) and name not in NOT_COUNTED:
                 yield os.path.join(dirpath, name)
 
 
