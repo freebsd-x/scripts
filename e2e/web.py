@@ -1480,6 +1480,90 @@ def s_bookmarks(work):
         site.close()
 
 
+def s_tab_close(work):
+    """A tab's ✕ closes it whatever its page is doing: a tab behind the one shown, the
+    one shown while its script never ends, one middle-clicked; the closed one comes back
+    with Ctrl+Shift+T. A window closed ends all its tabs, the hidden and the stuck too."""
+    GREEN, BLUE, RED = (40, 180, 60), (40, 40, 220), (210, 40, 40)
+    rgb = lambda c: "rgb(%d,%d,%d)" % c
+    links = "".join(f"<a href={to} style='display:block;height:300px;background:{rgb(GREEN)}'>{to}</a>" for to in ("/two", "/stuck"))
+    one = f"<!doctype html><title>Tab One</title><body style='margin:0'>{links}".encode()
+    two = f"<!doctype html><title>Tab Two</title><body style='margin:0;background:{rgb(BLUE)}'>".encode()
+    # (It's stuck once it's been in front a moment: shown and drawn first.)
+    stuck = (f"<!doctype html><title>Stuck</title><body style='margin:0;height:100vh;background:{rgb(RED)}'>"
+             "<script>addEventListener('mousedown', () => { fetch('/is-stuck'); setTimeout(() => { for (;;); }, 1000); })</script>").encode()
+    site = FakeWebServer(extra={"/one": ("text/html", one), "/two": ("text/html", two), "/stuck": ("text/html", stuck),
+                                "/is-stuck": ("text/plain", b"")})
+    browser = os.path.join(base.OUT, "browser")
+    TOP = 186 - 84                                              # the window's top: its tab row and toolbar are 84 tall
+    cross = lambda i: (360 + 6 + 240 * (i + 1) - 19, TOP + 23)   # tab i's close sign
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "tab-close") as s:
+            s.start("xshell", [os.path.join(base.OUT, "xshell")])
+            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            time.sleep(2.0 * base.TIME_SCALE)
+            tabs = lambda: len(session_pids(browser))
+            b = AppDriver(s, "browser", f"http://127.0.0.1:{site.port}/one")
+            wait_for(lambda: on_screen(s, GREEN, "tc0") > 20000, 20, "the first page")
+            ptr = Pointer()
+
+            def press(button, mods=0):
+                for down in (1, 0):
+                    ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, INPUT_MOUSE_BUTTON, button, down, mods, 0)))
+                    time.sleep(0.1)
+
+            def behind(path, y):
+                """The link's page in a tab behind (Ctrl+click)."""
+                asked = site.requests.count(path)
+                ptr.to(660, 186 + y)
+                time.sleep(0.2)
+                press(BTN_LEFT, 2)
+                wait_for(lambda: site.requests.count(path) > asked, 15, f"{path} to be asked for")
+                time.sleep(3.0 * base.TIME_SCALE)
+                check(on_screen(s, GREEN, "tcb") > 20000, "the first tab stays in front")
+
+            def stick():
+                """The second tab in front, its script never ending."""
+                b.key(3, ctrl=True)   # Ctrl+2
+                wait_for(lambda: on_screen(s, RED, "tcs") > 20000, 10, "the page that gets stuck, in front")
+                asked = site.requests.count("/is-stuck")
+                ptr.click(960, 500)
+                wait_for(lambda: site.requests.count("/is-stuck") > asked, 10, "the page to say it's getting stuck")
+                time.sleep(2.0 * base.TIME_SCALE)
+
+            behind("/two", 100)
+            check(tabs() == 2, f"two tabs, a process each: {tabs()}")
+            ptr.click(*cross(1))
+            wait_for(lambda: tabs() == 1, 5, "the tab behind to close by its ✕")
+            check(on_screen(s, GREEN, "tc1") > 20000 and on_screen(s, BLUE, "tc1b") < 1000, "the tab in front stays")
+            b.key(20, ctrl=True, shift=True)                    # Ctrl+Shift+T
+            wait_for(lambda: on_screen(s, BLUE, "tc2") > 20000, 20, "the closed tab back")
+            ptr.to(360 + 6 + 240 + 60, TOP + 23)
+            time.sleep(0.2)
+            press(274)                                          # the middle button, on the tab shown
+            wait_for(lambda: on_screen(s, GREEN, "tc3") > 20000, 5, "the middle-clicked tab to close")
+            wait_for(lambda: tabs() == 1, 5, "its process to end")
+
+            behind("/stuck", 400)
+            stick()
+            ptr.click(*cross(1))
+            wait_for(lambda: on_screen(s, GREEN, "tc4") > 20000, 4, "the stuck tab to close by its ✕")
+            wait_for(lambda: tabs() == 1, 8, "the stuck page's process to end")
+
+            behind("/two", 100)
+            behind("/stuck", 400)                               # (right after the first: second of three)
+            stick()
+            check(tabs() == 3, f"three tabs: {tabs()}")
+            ptr.click(1560 - 23, TOP + 20)                      # the window's ✕
+            wait_for(lambda: on_screen(s, RED, "tc5") < 1000, 5, "the window to go")
+            wait_for(lambda: tabs() == 0, 8, "all its tabs' processes to end")
+            ptr.close()
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_tab_session(work):
     """The Browser's tabs kept for later, as in Edge: a tab closed with Ctrl+W comes back
     with Ctrl+Shift+T, its history too; the tabs open when the Browser ends come back

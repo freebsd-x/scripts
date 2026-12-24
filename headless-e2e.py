@@ -185,6 +185,7 @@ SCENARIOS = {
     "websearch": s_websearch,
     "webframes": s_webframes,
     "bookmarks": s_bookmarks,
+    "tab-close": s_tab_close,
     "tab-session": s_tab_session,
     "select": s_select,
     "webpdf": s_webpdf,
