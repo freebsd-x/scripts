@@ -23,7 +23,7 @@ Maps 13 13 3
 MusicPlayer 11 12 5
 Notes 16 8 0
 PDFViewer 17 8 4
-Settings 5 128 4
+Settings 0 1 0
 TaskManager 11 9 3
 Terminal 23 8 1
 TextEditor 16 13 0
