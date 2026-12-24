@@ -330,6 +330,9 @@ class Session:
                  # app; they get the Browser's own window instead.
                  FBX_BROWSER_ENGINE=self.browser_engine,
                  FBX_BROWSER_ARGS="--disable-background-networking")
+        # Run from a terminal in the desktop, it says "our output is the session's log": then
+        # what the compositor starts (its shell) writes there, not in the test's logs.
+        e.pop("FBX_XLOGD_SESSION", None)
         e.update(extra)
         return e
 

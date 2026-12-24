@@ -1681,7 +1681,9 @@ def s_quick_wifi(work):
     """Quick Settings' Wi-Fi tile: its "›" (a third of the tile now) opens the list
     without turning Wi-Fi off (a thin strip at its edge made that tap turn it off); the
     tile turns it off, and on again goes back to the saved network (it did nothing:
-    a network had to be chosen again). Against a fake wpa_supplicant (FBX_TEST_WPA):
+    a network had to be chosen again). Off is the adapter off too, by the root helper
+    (it only left the network, and the driver could be left jammed), and on starts it
+    before joining. Against a fake wpa_supplicant (FBX_TEST_WPA):
     the computer's own Wi-Fi is never touched, and nothing is tapped until the fake
     is seen to be the one asked."""
     import socket, threading
@@ -1702,11 +1704,28 @@ def s_quick_wifi(work):
             say = (b"wpa_state=COMPLETED\nssid=FakeNet\n" if joined[0] else b"wpa_state=DISCONNECTED\n") if cmd == "STATUS" else b"OK\n"
             try: srv.sendto(say, who)
             except OSError: pass
+    def helper(sock):                        # a fake xsessiond: what root is asked for
+        while not stop.is_set():
+            try: c, _ = sock.accept()
+            except OSError: continue
+            with c:
+                c.settimeout(2)
+                try:
+                    m = c.recv(4096)
+                    magic, ver, _, serial, a, b = struct.unpack("=IHHIII", m[:20])
+                    heard.append("root " + m[20:20 + a].decode() + " " + m[20 + a:20 + a + b].decode())
+                    c.send(struct.pack("=IHHIi", magic, ver, 8, serial, 0))
+                except (OSError, struct.error): pass
     threading.Thread(target=serve, daemon=True).start()
+    root = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    root.settimeout(0.2)
     old = os.environ.get("FBX_TEST_WPA")
     os.environ["FBX_TEST_WPA"] = fake
     try:
         with Session(work, "quick-wifi") as s:
+            root.bind(os.path.join(s.runtime, "no-xsessiond"))
+            root.listen(4)
+            threading.Thread(target=helper, args=(root,), daemon=True).start()
             d = MouseDriver(s, "xshell")
             time.sleep(1.5 * base.TIME_SCALE)
             # The Wi-Fi icon opens Quick Settings on its networks (Look Again is there).
@@ -1739,9 +1758,14 @@ def s_quick_wifi(work):
             wait_for(lambda: control(lambda l: l.startswith("Wi-Fi, "))[4] == "Wi-Fi, off", 5, "the tile to show it off")
             d.ptr.click(d.ox + x + w // 2, d.oy + y + h // 2)        # and on again
             wait_for(lambda: "RECONNECT" in heard, 5, f"on again to reconnect: {heard}")
+            asked = [h for h in heard if h.startswith("root ") or h in ("DISCONNECT", "RECONNECT")]
+            check(asked == ["DISCONNECT", "root net.wlan wlan0:0", "root net.wlan wlan0:1", "RECONNECT"],
+                  f"off and on again asked for {asked}")
+            wait_for(lambda: control(lambda l: l.startswith("Wi-Fi, "))[4] == "Wi-Fi, on", 5, "the tile to show it on")
     finally:
         stop.set()
         srv.close()
+        root.close()
         if old is None: os.environ.pop("FBX_TEST_WPA", None)
         else: os.environ["FBX_TEST_WPA"] = old
         shutil.rmtree(fake, ignore_errors=True)
