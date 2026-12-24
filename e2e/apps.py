@@ -3527,6 +3527,101 @@ def s_assistant_notices(work):
             server.close()
 
 
+def s_assistant_morning(work):
+    """"Good morning": the day at once, said here without the model: the date, today's
+    calendar and the notifications missed, in English and in Korean. Nothing is asked,
+    and reading them marks no notification seen."""
+    import datetime
+    import http.server
+    import json
+    N = "com.freebsdx.Notification"
+
+    def post(app, title, message):
+        r = call(N, 1, struct.pack("<II48s156s44s", 0, 0, title.encode(), message.encode(), app.encode()))
+        check(r is not None, "Post wasn't answered")
+        time.sleep(0.2 * base.TIME_SCALE)
+
+    asked = []
+
+    class Model(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            asked.append(1)
+            data = json.dumps({"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "MODEL"}}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *a):
+            pass
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    with Session(work, "assistant-morning", strict=True) as s:
+        try:
+            store = data_of(s.home, "com.freebsdx.assistant", "assistant")
+            os.makedirs(store, mode=0o700, exist_ok=True)
+            with open(os.path.join(store, "settings.json"), "w") as f:
+                json.dump({"server": "custom-openai", "servers": {"custom-openai": {
+                    "url": f"http://127.0.0.1:{httpd.server_address[1]}/v1", "model": "fake-model"}}}, f)
+            kept = data_of(s.home, "desktop", "notifications")
+            saved = lambda: open(kept).read() if os.path.exists(kept) else ""
+            s.shell()
+            post("Mail", "Lunch?", "Are you free at noon")
+            post("Mail", "Invoice due", "Pay by Friday")
+            wait_for(lambda: saved().count("+\n") >= 2, 10, f"the two in the list ({saved()[-300:]!r})")
+
+            app = MouseDriver(s, "assistant")
+            said = lambda: " ".join(app.texts())
+            def ask(question):
+                app.ptr.click(app.ox + 300, app.where("Send")[1])
+                time.sleep(0.3 * base.TIME_SCALE)
+                app.type(question)
+                app.enter()
+
+            ask("Add dentist today")
+            wait_for(lambda: "Allow" in said() and "Dentist" in said(), 15, f"the event question ({app.texts()[-6:]})")
+            app.press("Allow")
+            wait_for(lambda: "Added \u201cDentist\u201d on " in said(), 10, f"the event's answer ({app.texts()[-6:]})")
+            questions = said().count("Let the Assistant")
+
+            today = datetime.date.today()
+            ask("Good morning!")
+            dated = f"It's {today.strftime('%A')}, {today.strftime('%B')} {today.day}."
+            wait_for(lambda: dated in said(), 15, f"the summary ({app.texts()[-6:]})")
+            text = said().split(dated)[-1]
+            for part in ("Today: all day Dentist.", "You missed 2 notifications.",
+                         "Mail (2): \u201cInvoice due\u201d, \u201cLunch?\u201d."):
+                check(part in text, f"{part!r} isn't in the summary: {text[:400]!r}")
+            check(not asked, "the model was asked")
+            check(said().count("Let the Assistant") == questions, "something was asked")
+            check(saved().count("+\n") == 2 and "seen=1" not in saved(), f"the list changed: {saved()[-400:]!r}")
+
+            ask("오늘 하루 어때?")
+            ko = f"오늘은 {today.month}월 {today.day}일 {'월화수목금토일'[today.weekday()]}요일이에요."
+            wait_for(lambda: ko in said(), 15, f"the Korean summary ({app.texts()[-6:]})")
+            text = said().split(ko)[-1]
+            for part in ("오늘 일정: 종일 Dentist.", "놓친 알림이 2개 있어요."):
+                check(part in text, f"{part!r} isn't in the summary: {text[:400]!r}")
+            check(not asked, "the model was asked")
+
+            # More than a greeting: the model.
+            consents = s.read_log("compositor").count("Consent: asking")
+            ask("Good morning, how do I bake bread?")
+            wait_for(lambda: s.read_log("compositor").count("Consent: asking") > consents, 20, "the network consent prompt")
+            h, x, y = map(int, wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")),
+                                        10, "the consent card")[-1])
+            ptr = Pointer()
+            ptr.click(x + 425, y + h - 61)                         # Allow (the network)
+            ptr.close()
+            wait_for(lambda: "MODEL" in said(), 15, f"the model's answer ({app.texts()[-6:]})")
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+
 def s_assistant_korean(work):
     """The Assistant on a Korean desktop: its window, its buttons and Settings in
     Korean, and a server's refusal said in Korean too."""
