@@ -33,4 +33,4 @@ Welcome 1 17 7
 browser-window 1 19 12
 lockscreen 4 11 0
 xlogin 6 15 4
-xshell 6 197 52
+xshell 6 101 46
