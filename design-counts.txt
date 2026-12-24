@@ -12,12 +12,12 @@ Clock 10 18 5
 ColorPicker 8 8 0
 Contacts 8 6 1
 DemoApp 0 0 0
-DiskManager 39 21 0
+DiskManager 0 0 0
 Files 24 23 9
-FontManager 28 11 0
+FontManager 0 0 0
 GpuDemo 0 0 0
 ImageViewer 22 19 7
-Installer 22 21 0
+Installer 0 5 0
 Mail 0 0 0
 Maps 13 13 3
 MusicPlayer 11 12 5
