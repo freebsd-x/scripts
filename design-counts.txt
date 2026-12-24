@@ -6,7 +6,7 @@ Archive 9 10 2
 Assistant 5 16 0
 Browser 2 2 0
 Calculator 11 16 6
-Calendar 44 19 2
+Calendar 2 0 0
 Camera 8 11 0
 Clock 10 18 5
 ColorPicker 8 8 0
@@ -18,7 +18,7 @@ FontManager 28 11 0
 GpuDemo 0 0 0
 ImageViewer 22 19 7
 Installer 22 21 0
-Mail 42 27 6
+Mail 0 0 0
 Maps 13 13 3
 MusicPlayer 11 12 5
 Notes 16 8 0
