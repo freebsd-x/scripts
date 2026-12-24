@@ -471,7 +471,24 @@ def s_desktop(work):
         shows("Open with…", "the icon's menu")
         check(any("Properties" in t for t in d.texts()) and any("Move to Trash" in t for t in d.texts()), f"the icon's menu: {d.texts()}")
         d.press("Open with…")
-        wait_for(lambda: any("Open “photo.png” with" in t or "No app can open" in t for t in d.texts()), 8, f"Open with: {d.texts()}")
+        try:
+            wait_for(lambda: any("Open “photo.png” with" in t or "No app can open" in t for t in d.texts()), 8, "Open with")
+        except Failed:
+            raise Failed(f"Open with… showed nothing: {d.texts()}") from None
+        d.key(1)
+
+        # The menu is for the file it was opened on, also when one before it goes meanwhile.
+        shows("Properties", "the icon's menu to be gone", gone=True)
+        early = os.path.join(desk, "early.txt")
+        with open(early, "w") as f:
+            f.write("early")
+        shows("early.txt")
+        press(*d.where("photo.png"), RIGHT)
+        shows("Open with…", "the icon's menu, again")
+        os.remove(early)
+        shows("early.txt", "the file removed to go from the desktop", gone=True)
+        d.press("Open with…")
+        shows("Open “photo.png” with", "Open with, after the icons before it changed")
         d.key(1)
 
         # Onto a Files window showing Documents: moved there.
