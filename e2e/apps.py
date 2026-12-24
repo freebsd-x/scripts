@@ -3003,6 +3003,99 @@ def s_assistant_reminders(work):
         wait_for(lambda: "You don't have any reminders." in said(), 10, f"the list ({app.texts()[-6:]})")
 
 
+def s_assistant_repeating(work):
+    """Reminders that repeat, all without the AI: "Remind me every Monday at 9 to take out
+    the trash" asks first and goes in the calendar as a weekly event; "What are my
+    reminders?" says how it repeats and when next; "Skip the trash reminder" leaves out
+    its next day only; "Move the trash reminder to 10 am" (asked first) moves all of
+    them, the skipped day kept; one "every day" at a minute soon gives its notice then;
+    "Stop the … reminder" ends it, and the person's own repeating event stays as it is."""
+    import datetime
+    import json
+    home = os.path.join(work, "assistant-repeating", "home")
+    now = datetime.datetime.now()
+    cal = data_of(home, "com.freebsdx.calendar", "calendar")
+    os.makedirs(os.path.dirname(cal), mode=0o700, exist_ok=True)
+    with open(os.open(cal, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:       # the person's own, with "trash" in it
+        f.write(f"+\nid=7\nday={now.year - 1}-01-04\nstart=420\nend=450\ntitle=Trash day\nuid=e2e-trash\n"
+                "remind-at-start=1\nrepeat=weekly\n")
+    clock = lambda h, m: f"{h % 12 or 12}{f':{m:02d}' if m else ''} {'AM' if h < 12 else 'PM'}"
+    def when(d, h, m):
+        today = now.date()
+        on = "today" if d == today else "tomorrow" if d == today + datetime.timedelta(days=1) else \
+            f"on {d.strftime('%A')}, {d.strftime('%B')} {d.day}"
+        return f"{on} at {clock(h, m)}"
+    monday = now.date() + datetime.timedelta(days=1 if now.hour >= 9 else 0)   # (the parser's: a time gone is tomorrow's)
+    while monday.weekday() != 0:
+        monday += datetime.timedelta(days=1)
+    with Session(work, "assistant-repeating", strict=True) as s:
+        check(s.home == home, f"the session's home is {s.home}")
+        store = data_of(s.home, "com.freebsdx.assistant", "assistant")
+        os.makedirs(store, mode=0o700, exist_ok=True)
+        with open(os.path.join(store, "settings.json"), "w") as f:      # (an AI nobody answers: none is asked)
+            json.dump({"server": "custom-openai", "servers": {"custom-openai": {"url": "http://127.0.0.1:1029/v1", "model": "fake-model"}}}, f)
+        calendar = lambda: open(cal).read() if os.path.exists(cal) else ""
+        notices = data_of(s.home, "desktop", "notifications")
+        noticed = lambda: open(notices).read() if os.path.exists(notices) else ""
+        s.shell()
+        app = MouseDriver(s, "assistant")
+        said = lambda: " ".join(app.texts())
+        def ask(question):
+            app.type(question)
+            app.enter()
+        def allow(what):
+            wait_for(lambda: what in said(), 10, f"the question ({app.texts()[-6:]})")
+            app.press("Allow")
+            wait_for(lambda: what not in said(), 6, "the question to go")
+        own = "start=420\nend=450\ntitle=Trash day\nuid=e2e-trash\nremind-at-start=1\nrepeat=weekly\n"
+
+        ask("Remind me every Monday at 9 to take out the trash")
+        allow(f"remind you \u201cTake out the trash\u201d every Monday at 09:00, from {monday.isoformat()} ")
+        wait_for(lambda: "OK, I'll remind you every Monday at 9 AM: Take out the trash." in said(), 10, f"the answer ({app.texts()[-6:]})")
+        check(f"day={monday.isoformat()}\nstart=540\nend=555\ntitle=Take out the trash" in calendar(), f"not in the calendar: {calendar()!r}")
+        check("repeat=weekly\nweekdays=2" in calendar(), f"not weekly on Mondays: {calendar()!r}")
+
+        ask("What are my reminders?")
+        wait_for(lambda: "You have one reminder: Take out the trash (" in said(), 10, f"the list ({app.texts()[-6:]})")
+        check(f", next {when(monday, 9, 0)})." in said(), f"the list: {app.texts()[-6:]}")
+        check("Trash day" not in said(), "the person's own event was listed as a reminder")
+
+        ask("Skip the trash reminder")
+        wait_for(lambda: f"OK, I'll skip it {when(monday, 9, 0)}: Take out the trash." in said(), 10, f"the answer ({app.texts()[-6:]})")
+        check(f"skip={monday.isoformat()}" in calendar(), f"not skipped: {calendar()!r}")
+        ask("What are my reminders?")
+        nxt = monday + datetime.timedelta(days=7)
+        wait_for(lambda: f", next {when(nxt, 9, 0)})." in said(), 10, f"the list after the skip ({app.texts()[-6:]})")
+
+        ask("Move the trash reminder to 10 am")
+        allow("move the reminder \u201cTake out the trash\u201d (")
+        wait_for(lambda: "OK, from now on I'll remind you at 10 AM: Take out the trash (" in said(), 10, f"the answer ({app.texts()[-6:]})")
+        check("start=600\nend=615\ntitle=Take out the trash" in calendar(), f"not moved: {calendar()!r}")
+        check(f"repeat=weekly\nweekdays=2\nskip={monday.isoformat()}" in calendar(), f"the rule or the skip was lost: {calendar()!r}")
+        check(own in calendar(), f"the person's own event changed: {calendar()!r}")
+
+        # Every day, from a minute or two from now: the notice comes today.
+        due = now + datetime.timedelta(minutes=2 if now.second < 40 else 3)
+        if due.date() == now.date():
+            ask(f"remind me every day at {due.hour % 12 or 12}:{due.minute:02d} {'am' if due.hour < 12 else 'pm'} to stretch")
+            allow("remind you \u201cStretch\u201d every day at ")
+            wait_for(lambda: f"OK, I'll remind you every day at {clock(due.hour, due.minute)}: Stretch." in said(), 10, f"the answer ({app.texts()[-6:]})")
+            check("title=Stretch" in calendar() and "repeat=daily" in calendar(), f"not daily: {calendar()!r}")
+            wait_for(lambda: "Now: Stretch" in noticed(), 240, f"the notice (kept: {noticed()[-300:]!r})")
+            ask("Stop the stretch reminder")
+            wait_for(lambda: "Stopped the reminder: Stretch (" in said(), 10, f"the answer ({app.texts()[-6:]})")
+            check("Stretch" not in calendar(), f"still in the calendar: {calendar()!r}")
+
+        ask("stop reminding me to take out the trash")
+        wait_for(lambda: "Stopped the reminder: Take out the trash (" in said(), 10, f"the answer ({app.texts()[-6:]})")
+        check("Take out the trash" not in calendar(), f"still in the calendar: {calendar()!r}")
+        check(own in calendar(), "the person's own event was changed or removed")
+        ask("skip the trash day reminder")
+        wait_for(lambda: "I couldn't find a reminder like that." in said(), 10, f"the answer ({app.texts()[-6:]})")
+        check(own in calendar(), "the person's own event was changed")
+        ask("What are my reminders?")
+        wait_for(lambda: "You don't have any reminders." in said(), 10, f"the list ({app.texts()[-6:]})")
+
 def s_assistant_files(work):
     """Asking about a file, which the Assistant (sandboxed) can only have through the
     desktop's file chooser: Add file, a file chosen, and its text goes with the next

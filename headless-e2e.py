@@ -193,6 +193,7 @@ SCENARIOS = {
     "assistant-actions": s_assistant_actions,
     "assistant-memory": s_assistant_memory,
     "assistant-reminders": s_assistant_reminders,
+    "assistant-repeating": s_assistant_repeating,
     "assistant-files": s_assistant_files,
     "assistant-copied": s_assistant_copied,
     "assistant-korean": s_assistant_korean,
