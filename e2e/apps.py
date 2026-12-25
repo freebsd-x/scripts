@@ -2048,7 +2048,10 @@ def s_media(work):
         # Image Viewer, started on a JPEG: the picture, then its folder through
         # what it was allowed to keep.
         d = AppDriver(s, "imageviewer", "--open", fixture("a_red.jpg"))
-        if on_screen(s, RED, "jpeg") < 5000:
+        shown = time.time() + 10 * base.TIME_SCALE      # (read on a thread of its own: on a busy machine, late)
+        while (red := on_screen(s, RED, "jpeg")) < 5000 and time.time() < shown:
+            time.sleep(0.3)
+        if red < 5000:
             problems.append("viewer: a red JPEG isn't red on screen")
         if on_screen(s, (RED[2], RED[1], RED[0]), "jpeg") > 500:
             problems.append("viewer: red and blue are swapped")

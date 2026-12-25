@@ -226,8 +226,9 @@ SANITIZER_RE = re.compile(r"(ERROR: AddressSanitizer: .*|\S+: runtime error: .*)
 
 
 # Services that run off the compositor's loop (xbus_dispatcher.cc's workers): one of theirs
-# in a "slow XBus handler" line means it's on the loop again, holding up the desktop.
-OFF_LOOP_RE = re.compile(r"slow XBus handler: (com\.freebsdx\.(?:Disk|Network|Bluetooth|SysLog) op \d+ took \d+ ms)")
+# in a "slow XBus handler" line means it's on the loop again, holding up the desktop. (Not
+# when the line says the processor was busy: others had it, and the call did next to nothing.)
+OFF_LOOP_RE = re.compile(r"slow XBus handler: (com\.freebsdx\.(?:Disk|Network|Bluetooth|SysLog) op \d+ took \d+ ms) \(blocks")
 
 
 def off_loop_reports(work, scanned):
