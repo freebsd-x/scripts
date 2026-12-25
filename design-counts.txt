@@ -2,15 +2,15 @@
 # They may only go down: take the theme's roles and named sizes instead.
 # area colour size radius
 AppManager 0 0 0
-Archive 9 10 2
+Archive 0 0 0
 Assistant 5 16 0
 Browser 2 2 0
 Calculator 0 1 0
 Calendar 2 0 0
-Camera 8 11 0
+Camera 0 0 0
 Clock 0 1 0
-ColorPicker 8 8 0
-Contacts 8 6 1
+ColorPicker 1 0 0
+Contacts 0 0 0
 DemoApp 0 0 0
 DiskManager 0 0 0
 Files 3 0 2
@@ -24,10 +24,10 @@ MusicPlayer 0 2 0
 Notes 0 0 0
 PDFViewer 8 0 0
 Settings 0 1 0
-TaskManager 11 9 3
+TaskManager 4 0 0
 Terminal 23 8 1
 TextEditor 0 0 0
-VideoPlayer 9 8 1
+VideoPlayer 8 0 0
 Weather 6 2 0
 Welcome 1 17 7
 browser-window 1 0 0
