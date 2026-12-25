@@ -21,12 +21,12 @@ Installer 0 5 0
 Mail 0 0 0
 Maps 13 13 3
 MusicPlayer 11 12 5
-Notes 16 8 0
+Notes 0 0 0
 PDFViewer 8 0 0
 Settings 0 1 0
 TaskManager 11 9 3
 Terminal 23 8 1
-TextEditor 16 13 0
+TextEditor 0 0 0
 VideoPlayer 9 8 1
 Weather 13 25 4
 Welcome 1 17 7
