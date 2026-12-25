@@ -194,6 +194,7 @@ SCENARIOS = {
     "webframes": s_webframes,
     "bookmarks": s_bookmarks,
     "web-pointer": s_web_pointer,
+    "web-offscreen": s_web_offscreen,
     "canvas-anim": s_canvas_anim,
     "tab-close": s_tab_close,
     "tab-crash": s_tab_crash,

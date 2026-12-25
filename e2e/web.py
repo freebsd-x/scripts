@@ -1633,6 +1633,49 @@ def s_web_pointer(work):
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
 
 
+def s_web_offscreen(work):
+    """A worker draws on canvases the page gave it: one by WebGL, one in 2D with text (the
+    fonts are the page's), and a picture it makes comes back; the page goes on meanwhile."""
+    worker = b"""onmessage = (e) => {
+        const { gl: g, flat, name } = e.data;
+        const gl = g.getContext('webgl2'), c = flat.getContext('2d');
+        console.log('DREW', gl instanceof WebGL2RenderingContext, name);
+        let n = 0;
+        const frame = () => {
+          gl.clearColor(...(++n < 20 ? [1, 0, 0, 1] : [0, 0.8, 0.4, 1])); gl.clear(gl.COLOR_BUFFER_BIT);
+          c.fillStyle = '#336699'; c.fillRect(0, 0, 300, 200);
+          c.fillStyle = '#ffffff'; c.font = 'bold 60px sans-serif'; c.fillText('Aaa', 20, 120);
+          if (n < 40) requestAnimationFrame(frame);
+          else { const o = new OffscreenCanvas(50, 50), x = o.getContext('2d'); x.fillStyle = '#cc00cc'; x.fillRect(0, 0, 50, 50); const b = o.transferToImageBitmap(); postMessage(b, [b]); }
+        };
+        requestAnimationFrame(frame);
+      };"""
+    page = b"""<!doctype html><title>Offscreen</title><body style="margin:0;background:#fff">
+        <canvas id=a width=300 height=200></canvas><canvas id=b width=300 height=200></canvas><canvas id=c width=300 height=200></canvas><script>
+        const w = new Worker('/draw.js'), gl = a.transferControlToOffscreen(), flat = b.transferControlToOffscreen();
+        w.postMessage({ gl, flat, name: 'worker' }, [gl, flat]);
+        w.onmessage = (e) => { c.getContext('2d').drawImage(e.data, 0, 0, 300, 200); console.log('BACK', e.data.width); };
+        w.onerror = (e) => console.log('FAILED', e.message);
+        </script>"""
+    site = FakeWebServer(extra={"/offscreen": ("text/html", page), "/draw.js": ("text/javascript", worker)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-offscreen") as s:
+            s.shell()
+            s.start("xwebview", [os.path.join(base.OUT, "xwebview"), f"http://127.0.0.1:{site.port}/offscreen"])
+            log = lambda: s.read_log("xwebview")
+            wait_for(lambda: "BACK 50" in log() or "FAILED" in log(), 30, "the worker's picture")
+            check("DREW true worker" in log() and "FAILED" not in log(), log()[-400:])
+            area = 300 * 200 / 4   # (one pixel in four is looked at)
+            wait_for(lambda: on_screen(s, (0, 204, 102), "off") > area * 0.98, 5, "what WebGL drew in the worker")
+            check(on_screen(s, (0xcc, 0, 0xcc), "off") > area * 0.98, "the picture it sent isn't on the page")
+            blue, white = on_screen(s, (0x33, 0x66, 0x99), "off"), on_screen(s, (255, 255, 255), "off")
+            check(area * 0.75 < blue < area * 0.98, f"its 2D canvas, with text: {blue} of {area}")
+            check(s.procs[-1].poll() is None, "the Browser ended")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+
+
 def s_tab_close(work):
     """A tab's ✕ closes it whatever its page is doing: a tab behind the one shown, the
     one shown while its script never ends, one middle-clicked; the closed one comes back
