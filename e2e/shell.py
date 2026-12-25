@@ -302,40 +302,39 @@ def s_startup_time(work):
 
 
 def s_x_hangul(work):
-    """Settings > Appearance's X Hangul switch (shared/desktop_font.h): off at first; on, it's
-    saved in the desktop folder and an app opened after draws Korean text in X Hangul (it
-    says so as it starts); off again, the standard. Another app can't set it."""
+    """Settings > Appearance's X Hangul choice (shared/desktop_font.h): the standard at first;
+    Korean, saved in the desktop folder, and an app opened after draws Korean text in X Hangul
+    (it says so as it starts); Korean and English, the same for all its text; the standard
+    again, and an app opened then doesn't. Another app can't set it."""
     with Session(work, "x-hangul") as s:
         saved = os.path.join(s.home, ".local", "share", "freebsdx", "desktop", "desktop-font")
         read = lambda: open(saved).read().strip() if os.path.exists(saved) else ""
         st = MouseDriver(s, "settings_app", "--open", "appearance")
-        title = "X Hangul for Korean Text"
 
-        def switch():
-            """The switch on the title's row: (x, y, on or off)."""
+        def press(label):
+            """The segment of that name, under X Hangul's title."""
             screen = st.screen()
-            rows = [y for _, y, t in screen if t.strip() == title]
-            check(rows, f"no {title!r} on the Appearance page: {[t for _, _, t in screen][:40]}")
+            check(any(t.strip() == "X Hangul" for _, _, t in screen), f"no X Hangul on the Appearance page: {[t for _, _, t in screen][:40]}")
             block = s.read_log("settings_app").rsplit("[ui-dump] begin", 1)[1]
-            near = [(abs(int(y) + int(h) // 2 - rows[0]), int(x) + int(w) // 2, int(y) + int(h) // 2, name.split("|")[0])
-                    for x, y, w, h, what, name in re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in ([^|\n]*)\|([^\n]*)", block)
-                    if what == "Switch"]
-            check(near, "no switch on the page")
-            d, x, y, state = min(near)
-            check(d < 40, f"no switch on the {title!r} row (nearest {d} px away)")
-            return x, y, state
+            at = [(int(x) + int(w) // 2, int(y) + int(h) // 2)
+                  for x, y, w, h, what, name in re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in ([^|\n]*)\|([^\n]*)", block)
+                  if what == "Button" and name.split("|")[-1].strip() == label]
+            check(at, f"no {label!r} choice on the page")
+            st.ptr.click(st.ox + at[-1][0], st.oy + at[-1][1])
 
-        wait_for(lambda: switch()[2] == "off", 6, "the switch, off at first")
+        wait_for(lambda: any(t.strip() == "Korean and English" for _, _, t in st.screen()), 6, "the choices")
         check(read() == "", f"something chose a font already: {read()!r}")
 
-        x, y, _ = switch()
-        st.ptr.click(st.ox + x, st.oy + y)
-        wait_for(lambda: read() == "x-hangul", 6, "X Hangul saved")
-        wait_for(lambda: switch()[2] == "on", 6, "the switch, on")
-
-        # An app opened now: Korean text in X Hangul (its preload says which).
+        press("Korean")
+        wait_for(lambda: read() == "x-hangul", 6, "X Hangul for Korean saved")
         calc = AppDriver(s, "calculator")
-        wait_for(lambda: "Korean text in X Hangul" in s.read_log("calculator"), 6, "the app to use X Hangul")
+        wait_for(lambda: "] FontManager: Korean text in X Hangul" in s.read_log("calculator"), 6, "the app to use X Hangul")
+        calc.close()
+
+        press("Korean and English")
+        wait_for(lambda: read() == "x-hangul-all", 6, "X Hangul for Korean and English saved")
+        calc = AppDriver(s, "calculator")
+        wait_for(lambda: "Korean and English text in X Hangul" in s.read_log("calculator"), 6, "the app to use X Hangul for all")
         calc.close()
 
         # Another app can't change it.
@@ -343,17 +342,16 @@ def s_x_hangul(work):
         c.send(xbus_msg("com.freebsdx.FontManager", 0x05, struct.pack("<I", 0).ljust(256, b"\0")))
         time.sleep(1.0 * base.TIME_SCALE)
         c.close()
-        check(read() == "x-hangul", f"an app set the desktop's font: {read()!r}")
+        check(read() == "x-hangul-all", f"an app set the desktop's font: {read()!r}")
         check("DENIED: an app attempted to set the desktop's font" in s.read_log("compositor"), "the refusal isn't logged")
 
-        # Off again: the standard, and an app opened then doesn't use it.
-        x, y, _ = switch()
-        st.ptr.click(st.ox + x, st.oy + y)
+        # The standard again: an app opened then doesn't use it.
+        press("Standard")
         wait_for(lambda: read() == "standard", 6, "the standard saved")
-        before = s.read_log("calculator").count("Korean text in X Hangul")
+        before = s.read_log("calculator").count("text in X Hangul")
         calc = AppDriver(s, "calculator")
         time.sleep(1.0 * base.TIME_SCALE)
-        check(s.read_log("calculator").count("Korean text in X Hangul") <= before, "an app opened after still used X Hangul")
+        check(s.read_log("calculator").count("text in X Hangul") <= before, "an app opened after still used X Hangul")
         calc.close()
         st.close()
 

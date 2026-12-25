@@ -314,6 +314,15 @@ class Session:
         if config is not False:
             with open(os.path.join(self.home, ".config", "freebsd-x", "config"), "w") as f:
                 f.write("welcome.done=1\n" + (config or ""))
+        # FBX_E2E_DESKTOP_FONT=x-hangul or x-hangul-all: every session with the desktop's font
+        # chosen (shared/desktop_font.h), so a whole run (layout-audit, contrast) can be done in
+        # it. A scenario that chose its own (x-hangul, korean-x-hangul) keeps it.
+        font = os.environ.get("FBX_E2E_DESKTOP_FONT", "")
+        chosen = os.path.join(self.home, ".local", "share", "freebsdx", "desktop", "desktop-font")
+        if font and name != "x-hangul" and not os.path.exists(chosen):
+            os.makedirs(os.path.dirname(chosen), exist_ok=True)
+            with open(chosen, "w") as f:
+                f.write(font + "\n")
         self.strict = strict
         self.procs = []
 
