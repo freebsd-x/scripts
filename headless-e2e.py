@@ -197,6 +197,7 @@ SCENARIOS = {
     "web-offscreen": s_web_offscreen,
     "web-fullscreen": s_web_fullscreen,
     "web-pointerlock": s_web_pointerlock,
+    "web-cursor": s_web_cursor,
     "canvas-anim": s_canvas_anim,
     "tab-close": s_tab_close,
     "tab-crash": s_tab_crash,

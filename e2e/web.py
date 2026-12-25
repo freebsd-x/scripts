@@ -1730,6 +1730,49 @@ def s_web_fullscreen(work):
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
 
 
+def s_web_cursor(work):
+    """The page says the pointer's shape: over a map's open hand, closed while it drags, none
+    over a game's; a button's and a link's own; in a frame as well."""
+    page = b"""<!doctype html><title>Shapes</title><body style="margin:0;background:#fff">
+        <style>div,a,button{position:absolute;top:0;width:100px;height:100px;border:0}</style>
+        <div style="left:0;cursor:grab" onmousedown="this.style.cursor='grabbing'" onmouseup="this.style.cursor='grab'"></div>
+        <div style="left:100px;cursor:none"></div><div style="left:200px;cursor:ew-resize"></div><div style="left:300px"></div>
+        <a style="left:400px" href="#x">link</a><button style="left:500px;cursor:not-allowed">no</button>
+        <iframe src="/inner" style="position:absolute;top:0;left:600px;width:100px;height:100px;border:0"></iframe>"""
+    site = FakeWebServer(extra={"/shapes": ("text/html", page), "/inner": ("text/html", b"<body style='margin:0;height:100px;cursor:zoom-in;background:#36f'>")})
+    def shape():
+        r = call("com.freebsdx.Headless", 0x05)
+        return struct.unpack("<I", r[44:48])[0] if r else None
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-cursor") as s:
+            s.shell()
+            s.start("xwebview", [os.path.join(base.OUT, "xwebview"), f"http://127.0.0.1:{site.port}/shapes"])
+            wait_for(lambda: on_screen(s, (0x33, 0x66, 0xff), "shown") > 2000, 30, "the page and its frame")
+            ptr = Pointer()
+            x, y = 360, 186   # where the page starts
+            for at, want, what in [(50, 16, "an open hand"), (150, 35, "none"), (250, 26, "a side's arrows"), (350, 1, "the arrow"),
+                                   (450, 4, "a link's hand"), (550, 15, "not allowed"), (650, 33, "a frame's magnifier")]:
+                ptr.to(x + at, y + 50)
+                for _ in range(3):   # (it stays, moving about)
+                    ptr._inject(INPUT_MOUSE_MOVE, 3, 1)
+                wait_for(lambda: shape() == want, 5, f"{what} ({want}; it was {shape()})")
+            ptr.to(x + 50, y + 50)
+            ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 1)
+            for _ in range(3):
+                ptr._inject(INPUT_MOUSE_MOVE, 4, 2)
+            wait_for(lambda: shape() == 17, 5, "a closed hand while it drags")
+            ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 0)
+            ptr._inject(INPUT_MOUSE_MOVE, 2, 2)
+            ptr._inject(INPUT_MOUSE_MOVE, 2, 2)
+            wait_for(lambda: shape() == 16, 5, "the open one again")
+            ptr.to(960, 1052)
+            wait_for(lambda: shape() in (1, 4), 5, "the taskbar's own")
+            check(s.procs[-1].poll() is None, "the Browser ended")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+
+
 def s_web_pointerlock(work):
     """A click, and the page holds the pointer: it stays where it is and the page hears how
     it moves, past the screen's edge too; presses and the wheel are the element's that has
