@@ -1676,6 +1676,60 @@ def s_web_offscreen(work):
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
 
 
+def s_web_fullscreen(work):
+    """A click puts one element on the whole screen, out of a box that's scaled, faded and
+    clipped; without a click it's refused; Esc brings the page back, with its bars. The
+    same asked by a frame the page lets, and refused to one it doesn't."""
+    page = b"""<!doctype html><title>Full</title><body style="margin:0;background:#fff">
+        <div style="transform:scale(.5);opacity:.5;overflow:hidden;position:relative;z-index:1;width:400px;height:200px;filter:grayscale(1)">
+          <div id=box style="background:#00cc66;width:200px;height:100px"></div></div>
+        <div style="position:absolute;z-index:99;left:500px;top:0;width:200px;height:100px;background:#cc00cc"></div>
+        <iframe id=yes src="/inner?yes" allowfullscreen style="position:absolute;left:0;top:300px;width:300px;height:100px;border:0"></iframe>
+        <iframe id=no src="/inner?no" style="position:absolute;left:400px;top:300px;width:300px;height:100px;border:0"></iframe>
+        <script>
+        const say = (...x) => console.log(...x);
+        document.addEventListener('fullscreenchange', (e) => say('CHANGE', e.target.id || e.target.localName, document.fullscreenElement && document.fullscreenElement.id, box.matches(':fullscreen')));
+        addEventListener('resize', () => say('SIZE', innerWidth, innerHeight));
+        box.requestFullscreen().catch((e) => say('REFUSED', e.name, document.fullscreenEnabled));
+        box.onclick = () => box.requestFullscreen().then(() => { const r = box.getBoundingClientRect(), g = getComputedStyle(box), p = getComputedStyle(box.parentNode); say('GRANTED', r.x, r.y, r.width, r.height, g.position, g.zIndex, g.width, g.backgroundColor, 'in', p.transform, p.opacity, p.filter, p.zIndex, p.overflow); });
+        </script>"""
+    inner = b"""<!doctype html><body style="margin:0;background:#3366ff"><script>
+        onclick = () => document.documentElement.requestFullscreen().then(() => console.log('FRAME GRANTED', document.fullscreenElement.localName), (e) => console.log('FRAME REFUSED', e.name));
+        document.onfullscreenchange = () => console.log('FRAME CHANGE', !!document.fullscreenElement);
+        </script>"""
+    site = FakeWebServer(extra={"/full": ("text/html", page), "/inner?yes": ("text/html", inner), "/inner?no": ("text/html", inner)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-fullscreen") as s:
+            s.shell()
+            s.start("xwebview", [os.path.join(base.OUT, "xwebview"), f"http://127.0.0.1:{site.port}/full"])
+            log = lambda: s.read_log("xwebview")
+            wait_for(lambda: "REFUSED TypeError true" in log(), 30, "refused without a click")
+            whole = 1920 * 1080 / 4   # (one pixel in four is looked at)
+            green, blue = (0, 0xcc, 0x66), (0x33, 0x66, 0xff)
+            x, y = 360, 186   # where the page starts
+            ptr, keys = Pointer(), Keys()
+            time.sleep(1)
+            ptr.click(x + 150, y + 75)
+            wait_for(lambda: "GRANTED" in log() and "CHANGE box box true" in log(), 10, "the full screen")
+            wait_for(lambda: "SIZE 1920 1080" in log(), 5, "the page told its size")
+            wait_for(lambda: on_screen(s, green, "full") > whole * 0.9, 5, "the box over the whole screen")
+            wait_for(lambda: on_screen(s, green, "full") > whole * 0.999, 8, "what's said of Esc gone")
+            keys.press(1)
+            wait_for(lambda: "CHANGE box null false" in log(), 5, "the page told it's over")
+            wait_for(lambda: on_screen(s, (0xcc, 0, 0xcc), "back") > 200 * 100 / 4 * 0.98 and on_screen(s, green, "back") < 100, 5, "the page as it was")
+            ptr.click(x + 450, y + 350)
+            wait_for(lambda: "FRAME REFUSED TypeError" in log(), 5, "a frame that may not")
+            ptr.click(x + 150, y + 350)
+            wait_for(lambda: "FRAME GRANTED html" in log() and "CHANGE yes yes" in log(), 8, "a frame's full screen")
+            wait_for(lambda: on_screen(s, blue, "frame") > whole * 0.9, 5, "the frame over the whole screen")
+            keys.press(1)
+            wait_for(lambda: "FRAME CHANGE false" in log() and "CHANGE yes null" in log(), 5, "both told it's over")
+            check(s.procs[-1].poll() is None, "the Browser ended")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+
+
 def s_tab_close(work):
     """A tab's ✕ closes it whatever its page is doing: a tab behind the one shown, the
     one shown while its script never ends, one middle-clicked; the closed one comes back
