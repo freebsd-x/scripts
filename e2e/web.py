@@ -1564,6 +1564,86 @@ def s_tab_close(work):
         site.close()
 
 
+def s_tab_crash(work):
+    """A tab whose process ends by itself (a crash) takes no other tab with it: the one in
+    front gives its place to the next, minimized if it was; one behind just goes. It comes
+    back with Ctrl+Shift+T."""
+    GREEN, BLUE = (40, 180, 60), (40, 40, 220)
+    rgb = lambda c: "rgb(%d,%d,%d)" % c
+    one = f"<!doctype html><title>Tab One</title><body style='margin:0'><a href=/two style='display:block;height:900px;background:{rgb(GREEN)}'>two</a>".encode()
+    two = f"<!doctype html><title>Tab Two</title><body style='margin:0;height:100vh;background:{rgb(BLUE)}'>".encode()
+    site = FakeWebServer(extra={"/one": ("text/html", one), "/two": ("text/html", two)})
+    browser = os.path.join(base.OUT, "browser")
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "tab-crash") as s:
+            s.start("xshell", [os.path.join(base.OUT, "xshell")], FBX_UI_DUMP="1")
+            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            time.sleep(2.0 * base.TIME_SCALE)
+            shell = s.procs[-1]
+            pids = lambda: set(session_pids(browser))
+
+            def button():
+                """The middle of the Browser's button on the taskbar."""
+                before = s.read_log("xshell").count("[ui-dump] end")
+                os.kill(shell.pid, signal.SIGUSR1)
+                wait_for(lambda: s.read_log("xshell").count("[ui-dump] end") > before, 5, "the shell's screen")
+                block = s.read_log("xshell").rsplit("[ui-dump] begin", 1)[1].split("[ui-dump] end")[0]
+                at = [(int(x) + int(w) // 2, int(y) + int(h) // 2) for x, y, w, h in
+                      re.findall(r"\[ui-dump\] control (\d+),(\d+),(\d+)x(\d+) in Button\|[^\n]*Web Browser", block) if int(y) > 1000]
+                return at and at[0]
+
+            b = AppDriver(s, "browser", f"http://127.0.0.1:{site.port}/one")
+            wait_for(lambda: on_screen(s, GREEN, "tx0") > 20000, 20, "the first page")
+            first = pids()
+            check(len(first) == 1, f"one tab, one process: {first}")
+            ptr = Pointer()
+
+            def second():
+                """Its link's page in a second tab, behind (Ctrl+click): its process."""
+                before = pids()
+                ptr.to(660, 286)
+                time.sleep(0.2)
+                for down in (1, 0):
+                    ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, INPUT_MOUSE_BUTTON, BTN_LEFT, down, 2, 0)))
+                    time.sleep(0.1)
+                wait_for(lambda: len(pids()) == len(before) + 1, 15, "the second tab's process")
+                time.sleep(3.0 * base.TIME_SCALE)
+                check(on_screen(s, GREEN, "txb") > 20000, "the first tab stays in front")
+                return pids() - before
+
+            def crash(which):
+                for pid in which:
+                    os.kill(int(pid), signal.SIGKILL)
+
+            crash(second())                                     # the one behind
+            wait_for(lambda: pids() == first, 5, "the tab behind to end")
+            time.sleep(1.0 * base.TIME_SCALE)
+            check(on_screen(s, GREEN, "tx1") > 20000, "the tab in front stays")
+
+            behind = second()
+            crash(first)                                        # the one in front
+            wait_for(lambda: on_screen(s, BLUE, "tx2") > 20000, 5, "the tab behind in the crashed one's place")
+            check(pids() == behind, "its process, the only one")
+            b.key(20, ctrl=True, shift=True)                    # Ctrl+Shift+T (it has the keys): the crashed one back
+            wait_for(lambda: on_screen(s, GREEN, "tx3") > 20000, 20, "the crashed tab back")
+            front = pids() - behind
+            check(len(front) == 1, f"a process of its own: {front}")
+
+            ptr.click(1560 - 23 - 2 * 46, 102 + 20)             # minimized
+            wait_for(lambda: on_screen(s, GREEN, "tx4") < 1000, 5, "the window minimized")
+            crash(front)
+            wait_for(lambda: pids() == behind, 5, "the minimized window's tab to end")
+            time.sleep(1.5 * base.TIME_SCALE)
+            check(on_screen(s, BLUE, "tx5") < 1000, "a minimized window stays so")
+            ptr.click(*wait_for(button, 5, "its button on the taskbar"))
+            wait_for(lambda: on_screen(s, BLUE, "tx6") > 20000, 5, "the window back, its other tab in it")
+            ptr.close()
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_tab_session(work):
     """The Browser's tabs kept for later, as in Edge: a tab closed with Ctrl+W comes back
     with Ctrl+Shift+T, its history too; the tabs open when the Browser ends come back
