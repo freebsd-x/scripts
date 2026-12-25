@@ -1730,6 +1730,73 @@ def s_web_fullscreen(work):
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
 
 
+def s_web_pointerlock(work):
+    """A click, and the page holds the pointer: it stays where it is and the page hears how
+    it moves, past the screen's edge too; presses and the wheel are the element's that has
+    it, not what's under it. Esc lets go, and the page can't take it again by itself;
+    one that lets go itself can. With the full screen, Esc ends both."""
+    page = b"""<!doctype html><title>Hold</title><body style="margin:0;background:#fff">
+        <div id=view style="background:#00cc66;width:400px;height:300px"></div>
+        <a href="/elsewhere" id=link style="position:absolute;left:0;top:100px;width:400px;height:50px;background:#cc00cc">link</a><script>
+        const say = (...x) => console.log(...x);
+        let x = 0, y = 0, n = 0, at = null, both = false, tried = false;
+        const hold = () => view.requestPointerLock().then(() => say('HELD'), (e) => say('REFUSED', e.name));
+        hold();
+        document.onpointerlockchange = () => { say('CHANGE', document.pointerLockElement && document.pointerLockElement.id); x = y = 0; if (!document.pointerLockElement && !tried) { tried = true; setTimeout(hold, 200); } };
+        view.onmousemove = (e) => { if (!document.pointerLockElement) return; x += e.movementX; y += e.movementY; at ??= e.clientX + ',' + e.clientY; if (at !== e.clientX + ',' + e.clientY) say('MOVED'); say('BY', x, y); };
+        view.onclick = () => { if (document.pointerLockElement) return say('CLICKED IN IT'); if (both) view.requestFullscreen(); hold(); };
+        view.onwheel = () => say('WHEEL');
+        onkeydown = (e) => { say('KEY', e.code); if (e.code === 'KeyQ') document.exitPointerLock(); if (e.code === 'KeyR') hold(); if (e.code === 'KeyB') both = true; };
+        </script>"""
+    site = FakeWebServer(extra={"/hold": ("text/html", page), "/elsewhere": ("text/html", b"<title>Elsewhere</title>")})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-pointerlock") as s:
+            s.shell()
+            s.start("xwebview", [os.path.join(base.OUT, "xwebview"), f"http://127.0.0.1:{site.port}/hold"])
+            log = lambda: s.read_log("xwebview")
+            count = lambda what: log().count(what)
+            wait_for(lambda: "REFUSED NotAllowedError" in log(), 30, "refused without a click")
+            ptr, keys = Pointer(), Keys()
+            time.sleep(1)
+            x, y = 360, 186   # where the page starts
+            ptr.click(x + 200, y + 50)
+            wait_for(lambda: "HELD" in log() and "CHANGE view" in log(), 8, "the pointer held")
+            for _ in range(5):
+                ptr._inject(INPUT_MOUSE_MOVE, 900, 30)   # (past the edge of the screen)
+            wait_for(lambda: "BY 4500 150" in log(), 5, "every move told, in full")
+            ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 1)
+            ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 0)
+            ptr._inject(INPUT_MOUSE_WHEEL, 0, 10)
+            wait_for(lambda: "CLICKED IN IT" in log() and "WHEEL" in log(), 5, "a press and the wheel, the element's")
+            keys.press(1)
+            wait_for(lambda: "CHANGE null" in log(), 5, "let go at Esc")
+            wait_for(lambda: count("REFUSED NotAllowedError") == 2, 5, "not held again by the page alone")
+            check("KEY Escape" not in log(), "that Esc was the page's too")
+            # Let go by the page: it may have it again. (Where the pointer was: over the box.)
+            ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 1)
+            ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 0)
+            wait_for(lambda: count("CHANGE view") == 2, 5, "held by another click, where it was left")
+            keys.press(16)   # q
+            wait_for(lambda: count("CHANGE null") == 2, 5, "let go by the page")
+            keys.press(19)
+            wait_for(lambda: count("CHANGE view") == 3, 5, "held again by the page")
+            keys.press(16)
+            wait_for(lambda: count("CHANGE null") == 3, 5, "let go again")
+            # Both at once, as a game does.
+            keys.press(48)   # b
+            ptr.click(x + 200, y + 50)
+            wait_for(lambda: count("CHANGE view") == 4, 5, "held with the full screen")
+            wait_for(lambda: on_screen(s, (0, 0xcc, 0x66), "both") > 1920 * 1080 / 4 * 0.9, 8, "the full screen")
+            keys.press(1)
+            wait_for(lambda: count("CHANGE null") == 4, 5, "let go at Esc, from the full screen")
+            wait_for(lambda: 100 < on_screen(s, (0, 0xcc, 0x66), "after") < 1920 * 1080 / 16, 5, "the page back in its window")
+            check("MOVED" not in log() and "Elsewhere" not in log(), "it moved, or clicked what was under it")
+            check(s.procs[-1].poll() is None, "the Browser ended")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+
+
 def s_tab_close(work):
     """A tab's ✕ closes it whatever its page is doing: a tab behind the one shown, the
     one shown while its script never ends, one middle-clicked; the closed one comes back
