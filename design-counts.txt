@@ -5,10 +5,10 @@ AppManager 8 22 0
 Archive 9 10 2
 Assistant 5 16 0
 Browser 2 2 0
-Calculator 11 16 6
+Calculator 0 1 0
 Calendar 2 0 0
 Camera 8 11 0
-Clock 10 18 5
+Clock 0 1 0
 ColorPicker 8 8 0
 Contacts 8 6 1
 DemoApp 0 0 0
@@ -28,7 +28,7 @@ TaskManager 11 9 3
 Terminal 23 8 1
 TextEditor 0 0 0
 VideoPlayer 9 8 1
-Weather 13 25 4
+Weather 6 2 0
 Welcome 1 17 7
 browser-window 1 19 12
 lockscreen 4 11 0
