@@ -1555,6 +1555,9 @@ def s_web_pointer(work):
         </script>"""
     page = b"""<!doctype html><title>Pointer</title><body style="margin:0;height:3000px">
         <div id=map style="width:600px;height:300px;background:#dec"></div>
+        <a id=under href="#under" style="position:absolute;left:620px;top:0;width:500px;height:60px;background:#eee"></a>
+        <div style="position:absolute;left:620px;top:0;width:100px;height:60px;overflow:hidden">
+        <a href="#card" style="display:block;width:500px;height:60px;background:#ccc"></a></div>
         <iframe src="/frame" style="width:400px;height:200px;border:0;display:block"></iframe>
         <script>
         window.say = (...a) => console.log("SAID", ...a);
@@ -1567,6 +1570,7 @@ def s_web_pointer(work):
         map.addEventListener("pointerup", () => say("map moved", moved));
         map.addEventListener("wheel", e => { say("map wheel", Math.round(e.deltaY), e.ctrlKey); if (take) e.preventDefault(); }, { passive: false });
         addEventListener("scroll", () => say("scrolled"));
+        addEventListener("hashchange", () => say("went to", location.hash));
         for (const t of ["keydown", "keyup"]) addEventListener(t, e => say(t, e.code));
         addEventListener("keydown", e => { if (e.code === "KeyL") take = false; });
         </script>""".replace(b"\n        <iframe", b"<iframe")
@@ -1601,6 +1605,9 @@ def s_web_pointer(work):
             # In the frame, and out of it.
             said = told("frame pointerup 0 0 0", lambda: ptr.drag(x, 550, 400, 0))
             check("frame pointerdown 0 1 0" in said and "frame drag inside" in said and "frame drag outside" in said, f"a drag in a frame: {said}")
+            # A link cut off by what it's in doesn't take the click of the one that's there.
+            told("went to #under", lambda: ptr.click(360 + 620 + 300, y - 90))
+            told("went to #card", lambda: ptr.click(360 + 620 + 50, y - 90))
             # The other buttons.
             def button(code):
                 ptr.to(x, y)
