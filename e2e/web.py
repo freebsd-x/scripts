@@ -962,7 +962,8 @@ addEventListener("mousedown", e => document.body.style.background =
 
 def s_webhover(work):
     """The pointer and the keyboard show on a page: a menu only :hover opens, :active and
-    :focus-within, and the events scripts hear, in order."""
+    :focus-within, and the events scripts hear, in order. A click where there's nothing
+    (this page's body has no height; a frame's under its text) is on the root element."""
     GREEN, BLUE, RED, GREY = (40, 200, 40), (40, 40, 220), (220, 40, 40), (200, 190, 180)
     rgb = lambda c: "rgb(%d,%d,%d)" % c
     path = os.path.join(work, "hover.html")
@@ -977,7 +978,12 @@ def s_webhover(work):
             #form {{ position: absolute; left: 100px; top: 400px; width: 400px; height: 120px; background: {rgb(GREY)} }}
             #form:focus-within {{ background: {rgb(BLUE)} }}
             #q {{ margin: 40px; width: 100px }}
-            </style><div id=menu><div id=sub></div></div><div id=btn></div><div id=form><input id=q></div><script>
+            #frame {{ position: absolute; left: 700px; top: 400px; width: 300px; height: 200px; border: 0 }}
+            </style><div id=menu><div id=sub></div></div><div id=btn></div><div id=form><input id=q></div>
+            <iframe id=frame srcdoc="<!doctype html><body style='margin:0'>text<script>
+                document.addEventListener('click', e => console.log('frame click on ' + e.target.tagName + ';'));
+            </script>"></iframe><script>
+            document.addEventListener('click', e => {{ if (e.target === document.documentElement) console.log('click on nothing: ' + document.elementFromPoint(e.clientX, e.clientY).tagName + ';'); }});
             const log = [];
             for (const [id, types] of [['menu', 'mouseenter mouseleave mouseover'], ['sub', 'mouseenter mouseover'], ['btn', 'pointerdown mousedown mouseup click'], ['q', 'focus blur']])
                 for (const t of types.split(' ')) document.getElementById(id).addEventListener(t, e => {{ log.push(t + '@' + e.target.id); console.log(log.join(' ') + ';'); }});
@@ -1011,6 +1017,10 @@ def s_webhover(work):
         ptr.click(OX + 180, OY + 455)
         wait_for(lambda: on_screen(s, BLUE, "hover7") > 500, 10, ":focus-within")
         check(said("focus@q"), "focus")
+        ptr.click(OX + 60, OY + 650)
+        wait_for(lambda: said("click on nothing: HTML;"), 10, "a click under the page's end, on the root element")
+        ptr.click(OX + 850, OY + 550)
+        wait_for(lambda: said("frame click on HTML;"), 10, "a click under a frame's end, on its root element")
         ptr.close()
 
 
