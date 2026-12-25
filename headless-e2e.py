@@ -132,6 +132,7 @@ SCENARIOS = {
     "files-view": s_files_view,
     "camera": s_camera,
     "root-asks": s_root_asks,
+    "disks": s_disks,
     "auto-sleep": s_auto_sleep,
     "battery": s_battery,
     "power-each": s_power_each,

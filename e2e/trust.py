@@ -167,6 +167,135 @@ def s_root_asks(work):
         f.close()
 
 
+def s_disks(work):
+    """Disk Manager with a made-up stick used whole, and a stand-in for the root daemon: mounted,
+    unmounted and mounted again without a click on its row in between; formatted as XTFS only
+    when it's unmounted; opened by a notice or in Files, or pulled out, it's shown at once."""
+    at = os.path.join(work, "disks-made-up")
+    programs = os.path.join(at, "bin")
+    os.makedirs(programs)
+
+    def says(name, text):                      # what a command prints from now on
+        with open(os.path.join(at, "new"), "w") as f:
+            f.write(text)
+        os.rename(os.path.join(at, "new"), os.path.join(at, name))
+    for name in ("geom", "mount", "gpart", "zpool"):
+        with open(os.path.join(programs, name), "w") as f:
+            f.write(f"#!/bin/sh\ncat '{at}/{name}'\n")
+        os.chmod(os.path.join(programs, name), 0o755)
+        says(name, "")
+    disk = lambda name, size, model: (f"Geom name: {name}\nProviders:\n1. Name: {name}\n   Mediasize: {size} (x)\n"
+                                      f"   Mode: r0w0e0\n   descr: {model}\n   rotationrate: unknown\n\n")
+    own = "0 DISK nda9 256060514304 512 hd 0 sc 0\n1 PART nda9p1 253639000064 512 i 1 o 20480 ty freebsd-zfs xs GPT xt 5\n"
+
+    def plugged(there):
+        says("geom", disk("nda9", 256060514304, "Made Up") + (disk("da9", 15931539456, "Made Up Stick") if there else ""))
+        says("conftxt", own + ("0 DISK da9 15931539456 512 hd 255 sc 63\n" if there else ""))
+
+    def mounted(is_it):
+        says("mount", "/dev/nda9p1 on / (ufs, local)\n" + ("/dev/da9 on /media/da9 (xtfs, local, nosuid)\n" if is_it else ""))
+    plugged(True)
+    mounted(False)
+
+    asked = []
+    old = {k: os.environ.get(k) for k in ("PATH", "FBX_TEST_STICKS")}
+    os.environ["PATH"] = programs + ":" + old["PATH"]
+    os.environ["FBX_TEST_STICKS"] = at
+    s = Session(work, "disks")
+    door = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    door.bind(os.path.join(s.runtime, "no-xsessiond"))
+    door.listen(8)
+
+    def one(c):
+        with c:
+            while True:
+                m = c.recv(4096)
+                if len(m) < 20:
+                    return
+                magic, version, op, serial, n1, n2 = struct.unpack("<IHHIII", m[:20])
+                verb, arg = m[20:20 + n1].decode(), m[20 + n1:20 + n1 + n2].decode()
+                if op != 8:                    # RunPrivilegedOp
+                    c.send(struct.pack("<IHHIi", magic, version, 0xFFFF, serial, -78))
+                    continue
+                if verb.startswith("disk."):
+                    asked.append((verb, arg))
+                    if verb == "disk.mount":
+                        mounted(True)
+                    elif verb == "disk.unmount":
+                        mounted(False)
+                c.send(struct.pack("<IHHIi", magic, version, 8, serial, 0))
+
+    def serve():
+        while True:
+            try:
+                c, _ = door.accept()
+            except OSError:
+                return
+            threading.Thread(target=one, args=(c,), daemon=True).start()
+    threading.Thread(target=serve, daemon=True).start()
+    try:
+        with s:
+            d = MouseDriver(s, "diskmanager")
+            shows = lambda what: wait_for(lambda: any(t == what for t in d.texts()), 8, f"{what!r} in {d.texts()[:40]}")
+            gone = lambda what: wait_for(lambda: not any(t == what for t in d.texts()), 8, f"{what!r} to go")
+            was_asked = lambda *what: wait_for(lambda: asked == list(what), 8, f"{what}, not {asked}")
+            d.press("da9")
+            shows("Partitions — da9")
+            wait_for(lambda: d.texts().count("da9") == 2, 8, "its row")
+            on, off = ("disk.mount", "da9"), ("disk.unmount", "da9")
+            d.press("Mount")
+            was_asked(on)
+            shows("/media/da9")
+            shows("xtfs")
+            d.press("Unmount")
+            was_asked(on, off)
+            gone("/media/da9")
+            d.press("Mount")
+            was_asked(on, off, on)
+            shows("/media/da9")
+            d.press("Format…")
+            shows("Unmount it first.")
+            d.press("Unmount")
+            was_asked(on, off, on, off)
+            gone("/media/da9")
+            d.press("Format…")
+            shows("Erase everything on da9?")
+            d.press("XTFS")
+            d.press("Erase")
+            was_asked(on, off, on, off, ("disk.format", "da9:xtfs:"))
+            shows("Format complete.")
+            asked.clear()
+
+            # Opened elsewhere, which the desktop tells: known without a click.
+            mounted(True)
+            open(os.path.join(at, "open-da9"), "w").close()
+            says("conftxt", own + "0 DISK da9 15931539456 512 hd 255 sc 63\n0 DISK da8 8000000000 512 hd 255 sc 63\n")
+            shows("/media/da9")
+            d.press("Unmount")
+            was_asked(off)
+            gone("/media/da9")
+
+            # Pulled out: neither it nor its row is left, and nothing is asked for it.
+            asked.clear()
+            plugged(False)
+            shows("Select a disk")
+            check(not any(t == "da9" for t in d.texts()), f"it's still shown: {d.texts()[:40]}")
+            d.press("Mount")
+            shows("Select a partition to mount.")
+            check(not asked, f"asked for one that's gone: {asked}")
+            check(d.texts().count("nda9") == 1, f"a disk is listed twice: {d.texts()[:40]}")
+            plugged(True)
+            shows("da9")
+            d.close()
+    finally:
+        door.close()
+        for k, v in old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
 def s_consent(work):
     """An app's first camera request asks the user; the answer is saved and
     replayed, and a decided app isn't asked again."""
