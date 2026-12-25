@@ -32,7 +32,7 @@ Weather 6 2 0
 Welcome 0 1 0
 browser-window 1 0 0
 lockscreen 4 3 0
-xkit 23 1 0
+xkit 16 0 0
 xkit-headers 16 5 0
 xlogin 3 1 0
 xshell 5 2 2
