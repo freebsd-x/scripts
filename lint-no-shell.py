@@ -21,7 +21,7 @@ ALLOWED = {
 }
 
 PATTERNS = [
-    (re.compile(r'"/bin/sh"'), "/bin/sh"),
+    (re.compile(r'(?<!"-s", )"/bin/sh"'), "/bin/sh"),   # (pw's "-s", "/bin/sh": an account's login shell)
     (re.compile(r'\bpopen\s*\('), "popen()"),
     (re.compile(r'(?<![\w.>:])(?:std::|::)?system\s*\('), "system()"),   # not obj.system() / obj->system()
     (re.compile(r'"sh"\s*,\s*"-c"|"-c"\s*,\s*cmd'), 'sh -c'),

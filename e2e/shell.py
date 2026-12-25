@@ -2135,3 +2135,119 @@ def s_sign_in(work):
             check("Screen unlocked" not in log(), "a wrong password unlocked it")
     finally:
         del os.environ["FBX_UI_DUMP"]
+
+
+def s_installer(work):
+    """The live stick's installer, all the way but for the disk: its pages, the desktop, the
+    root service (a test copy of it) and the root helper in a dry run. The answers arrive as
+    they were given, with the password as a hash only and in nothing that's written; how it
+    goes is followed to its end; one can be stopped; and no other program may start one."""
+    accts = os.path.join(work, "inst")
+    etc, said = os.path.join(accts, "etc"), os.path.join(accts, "answers")
+    os.makedirs(etc, exist_ok=True)
+    os.makedirs(os.path.join(accts, "dev"), exist_ok=True)
+    helper = os.path.join(accts, "helper")
+    with open(helper, "w") as f:
+        f.write("#!/bin/sh\n"
+                'if [ "$1" = disks ]; then\n'
+                "    printf 'live\\t1\\nda0\\t32000000000\\tFreeBSD-X is running from this one\\tThe Stick\\n'\n"
+                "    printf 'nda0\\t256060514304\\t\\tMade-up Disk 256\\n'\n"
+                "    exit\n"
+                "fi\n"
+                f"umask 077; cat > {said}\n"
+                f"export FBX_INSTALL_DIR={accts} FBX_INSTALL_PACE=60\n"
+                f"exec {os.path.join(base.OUT, 'xinstalld')} dry-run < {said}\n")
+    os.chmod(helper, 0o755)
+    status = os.path.join(accts, "freebsdx-install")
+    os.environ.update(FBX_ACCOUNTS_ETC=etc, FBX_INSTALL_HELPER=helper, FBX_INSTALL_STATUS=status)
+    try:
+        with Session(work, "installer") as s:
+            uid = os.getuid()
+            with open(os.path.join(etc, "master.passwd"), "w") as f:
+                f.write(f"root:*:0:0::0:0:Charlie &:/root:/bin/sh\nlive:*:{uid}:{uid}::0:0:Live:{s.home}:/bin/sh\n")
+            os.chmod(os.path.join(etc, "master.passwd"), 0o600)
+            with open(os.path.join(etc, "group"), "w") as f:
+                f.write(f"wheel:*:0:root,live\nvideo:*:44:\nlive:*:{uid}:\n")
+            subprocess.run(["/usr/sbin/pwd_mkdb", "-d", etc, "-p", os.path.join(etc, "master.passwd")], check=True)
+            s.start("xsessiond", [os.path.join(base.OUT, "xsessiond")],
+                    XSESSIOND_COMPOSITOR=os.path.realpath(os.path.join(base.OUT, "freebsdx")),
+                    XSESSIOND_ACCOUNTS=accts, XSESSIOND_FAKE_VT=os.path.join(accts, "vt.log"),
+                    XSESSIOND_DEV_PREFIX=accts + "/dev/", XSESSIOND_INSTALL_HELPER=helper, XSESSIOND_INSTALL_STATUS=status)
+            wait_for(lambda: os.path.exists(os.path.join(s.runtime, "no-xsessiond")), 10, "the test root service")
+
+            # Not for any other program: no disks told, nothing started.
+            send("com.freebsdx.Install", 0x03, b"")
+            wait_for(lambda: "DENIED: com.freebsdx.Install" in s.read_log("compositor"), 8, "another program refused")
+
+            a = MouseDriver(s, "installer")
+            denied = lambda: re.findall(r"[^\n]*DENIED[^\n]*", s.read_log("compositor"))
+            before = len(denied())
+
+            def shows(what, secs=10):
+                wait_for(lambda: any(what in t for t in a.texts()), secs, f"{what!r} in {a.texts()[:40]}")
+
+            def tick():
+                a.screen()
+                dump = s.read_log("installer").rsplit("[ui-dump] begin", 1)[1]
+                x, y, w, h = map(int, re.search(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in Checkbox", dump).groups())
+                a.ptr.click(a.ox + x + w // 2, a.oy + y + h // 2)
+
+            shows("Step 1 of 5")
+            wait_for(lambda: "installer" and any("needs no internet" in t for t in a.texts()), 8, "the live stick known")
+            a.press("Next")
+            shows("Made-up Disk 256")
+            shows("FreeBSD-X is running from this one")
+            a.press("Made-up Disk 256")
+            a.press("Next")
+            shows("Step 3 of 5")
+            time.sleep(0.5 * base.TIME_SCALE)
+            for i, t in enumerate(("Sam Lee", None, "correct horse", "correct horse")):
+                if i:
+                    a.key(15, "\t")
+                if t:
+                    a.type(t)
+            a.press("Next")
+            shows("Step 4 of 5")
+            time.sleep(0.5 * base.TIME_SCALE)
+            a.type("seoul")
+            a.key(28, "\r")
+            shows("the time in Seoul")
+            a.press("Next")
+            shows("Ready to install")
+            check(not os.path.exists(said), "something was started before it was said yes to")
+
+            # Stopped, then again to its end.
+            tick()
+            a.press("Erase and install")
+            shows("Preparing the disk")
+            a.press("Stop")
+            shows("Stop now?")
+            a.press("Stop")
+            shows("Stopped")
+            check("state=cancelled" in open(status).read(), open(status).read())
+            a.press("Try again")
+            for _ in range(3):
+                time.sleep(0.4 * base.TIME_SCALE)
+                a.press("Next")
+            shows("Ready to install")
+            tick()
+            a.press("Erase and install")
+            shows("Copying FreeBSD-X", 15)
+            shows("FreeBSD-X is installed", 30)
+            check("state=done" in open(status).read(), open(status).read())
+
+            got = dict(l.split("=", 1) for l in open(said).read().splitlines())
+            want = {"disk": "nda0", "disk_bytes": "256060514304", "login": "sam", "full_name": "Sam Lee", "root_password": "0",
+                    "hostname": "freebsd-x", "keyboard": "us", "locale": "en_US.UTF-8", "timezone": "Asia/Seoul"}
+            check({k: got.get(k) for k in want} == want, f"the answers: {got}")
+            check(got["password_hash"].startswith("$6$") and len(got["password_hash"]) > 90, "the password's hash")
+            os.unlink(said)
+            for name in ("compositor", "xsessiond", "installer"):
+                log = s.read_log(name)
+                check("correct horse" not in log and "$6$" not in log, f"a password in {name}'s log")
+            story = open(os.path.join(accts, "freebsdx-install.log")).read()
+            check("$6$" not in story and "zpool create" in story, "the installer's own log")
+            check(len(denied()) == before, f"something the installer asked was denied: {denied()[before:][:5]}")
+    finally:
+        for k in ("FBX_ACCOUNTS_ETC", "FBX_INSTALL_HELPER", "FBX_INSTALL_STATUS"):
+            os.environ.pop(k, None)

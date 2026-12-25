@@ -169,6 +169,7 @@ SCENARIOS = {
     "welcome": s_welcome,
     "own-desktop": s_own_desktop,
     "autologin": s_autologin,
+    "installer": s_installer,
     "switch-user": s_switch_user,
     "secure-keys": s_secure_keys,
     "calculator": s_calculator,
