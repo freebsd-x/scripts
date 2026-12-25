@@ -2270,3 +2270,120 @@ def s_first_start(work):
                 wait_for(lambda: f"KeymapService: layout '{want[1]}' variant '{want[2]}'" in log(), 8, f"{want[1]}({want[2]}) in {name}")
     finally:
         os.environ.pop("FBX_FIRST_START", None)
+
+
+def s_recovery(work):
+    """Recovery, all the way but for the disk: its pages, the desktop, the root service (a test
+    copy) and the root helper in its dry run. Nothing is done before an administrator's right
+    password; the password is in nothing that's written; each action asks for what was chosen;
+    one can be stopped; and no other program may ask for any."""
+    d = os.path.join(work, "rec")
+    os.makedirs(os.path.join(d, "dev"), exist_ok=True)
+    hashed = subprocess.run(["/usr/bin/openssl", "passwd", "-6", "-salt", "saltsalt", "correct horse"],
+                            capture_output=True, text=True, check=True).stdout.strip()
+    with open(os.path.join(d, "master.passwd"), "w") as f:
+        f.write(f"root:*:0:0::0:0:Charlie &:/root:/bin/sh\nsam:{hashed}:1001:1001::0:0:Sam Lee:/home/sam:/bin/sh\n"
+                f"mina:{hashed}:1002:1002::0:0:Mina Park:/home/mina:/bin/sh\n")
+    with open(os.path.join(d, "group"), "w") as f:
+        f.write("wheel:*:0:root,sam\n")
+    helper, asked = os.path.join(d, "helper"), os.path.join(d, "asked")
+    with open(helper, "w") as f:
+        f.write(f"#!/bin/sh\nexport FBX_RECOVERY_DRY={d}\n"
+                f'if [ "$1" = run ]; then umask 077; cat > {asked}; exec {os.path.join(base.OUT, "xrecoverd")} run < {asked}; fi\n'
+                f'exec {os.path.join(base.OUT, "xrecoverd")} "$1"\n')
+    os.chmod(helper, 0o755)
+    status = os.path.join(d, "freebsdx-recovery")
+    etc = os.path.join(d, "etc")
+    os.makedirs(etc, exist_ok=True)
+    os.environ.update(FBX_ACCOUNTS_ETC=etc, FBX_RECOVERY_DIR=d)
+    try:
+        with Session(work, "recovery-app") as s:
+            uid = os.getuid()
+            with open(os.path.join(etc, "master.passwd"), "w") as f:
+                f.write(f"root:*:0:0::0:0:Charlie &:/root:/bin/sh\nlive:*:{uid}:{uid}::0:0:Live:{s.home}:/bin/sh\n")
+            os.chmod(os.path.join(etc, "master.passwd"), 0o600)
+            with open(os.path.join(etc, "group"), "w") as f:
+                f.write(f"wheel:*:0:root,live\nvideo:*:44:\nlive:*:{uid}:\n")
+            subprocess.run(["/usr/sbin/pwd_mkdb", "-d", etc, "-p", os.path.join(etc, "master.passwd")], check=True)
+            s.start("xsessiond", [os.path.join(base.OUT, "xsessiond")],
+                    XSESSIOND_COMPOSITOR=os.path.realpath(os.path.join(base.OUT, "freebsdx")),
+                    XSESSIOND_ACCOUNTS=d, XSESSIOND_FAKE_VT=os.path.join(d, "vt.log"), XSESSIOND_DEV_PREFIX=d + "/dev/",
+                    XSESSIOND_RECOVERY_HELPER=helper, XSESSIOND_RECOVERY_STATUS=status)
+            wait_for(lambda: os.path.exists(os.path.join(s.runtime, "no-xsessiond")), 10, "the test root service")
+
+            # Not for any other program.
+            for op in (0x01, 0x04):
+                send("com.freebsdx.Recovery", op, struct.pack("<I", 2))
+            wait_for(lambda: s.read_log("compositor").count("DENIED: com.freebsdx.Recovery") >= 2, 8, "another program refused")
+            check(not os.path.exists(status) and not os.path.exists(status + ".list"), "another program got something done")
+            # Nor the helper without a password first, whoever starts it.
+            r = subprocess.run([helper, "run"], input=b"what=check\n", timeout=20)
+            check(r.returncode != 0 and "password comes first" in open(status).read(), "it ran with no password given")
+            os.unlink(status)
+
+            a = MouseDriver(s, "recovery")
+
+            def shows(what, secs=12):
+                wait_for(lambda: any(what in t for t in a.texts()), secs, f"{what!r} in {a.texts()[:40]}")
+
+            def unlock(password):
+                time.sleep(0.5 * base.TIME_SCALE)
+                a.type(password)
+                a.key(28, "\r")
+
+            shows("Administrator")
+            shows("Sam Lee")
+            check(not any("Mina" in t for t in a.texts()), "someone who isn't an administrator is offered")
+            unlock("wrong horse")
+            shows("That password isn't right")
+            check(not os.path.exists(status + ".open"), "a wrong password opened it")
+            unlock("correct horse")
+            shows("What would you like to do?")
+
+            def ended(title, want):
+                """The page says so, and that is what the helper was asked."""
+                shows(title, 30)
+                got = open(asked).read()
+                check(got == want, f"asked for {got!r}, not {want!r}")
+
+            a.press("Check the disk")
+            shows("Checking the disk")
+            ended("The disk is fine", "what=check\n")
+            a.press("Done")
+            a.press("Set a new password")
+            shows("Whose password")
+            time.sleep(0.5 * base.TIME_SCALE)
+            a.type("battery staple")
+            a.key(15, "\t")
+            a.type("battery staple")
+            a.press("Set password")
+            shows("The password is set", 20)
+            got = open(asked).read()
+            check(re.fullmatch(r"what=password\nlogin=sam\npassword_hash=\$6\$[^\n]{60,}\n", got), f"asked for {got!r}")
+            a.press("Done")
+            a.press("Reinstall FreeBSD-X")
+            shows("Programs you added")
+            wait_for(lambda: a.press("Reinstall") or any("Reinstalling" in t for t in a.texts()), 10, "it started")
+            shows("Copying FreeBSD-X")
+            a.press("Stop")
+            ended("Stopped", "what=reinstall\n")
+            log = open(status + ".log").read()
+            check("activate default" in log and "destroy" in log and "activate reinstalled" not in log, "what was half put in stayed")
+            a.press("Done")
+            a.press("Go back to an earlier version")
+            shows("before-try")
+            a.press("The version of 2026-12-24 22:10")
+            a.press("Go back")
+            ended("Ready to go back", "what=goback\nenv=freebsdx-1.0.0.202612242210\n")
+            for name in os.listdir(d):
+                p = os.path.join(d, name)
+                if os.path.isfile(p) and name not in ("helper",):
+                    said = open(p, errors="replace").read()
+                    check("correct horse" not in said and "battery staple" not in said, f"a password is in {name}")
+                    check(name in ("asked", "master.passwd") or "$6$" not in said, f"a password's hash is in {name}")
+            for name in ("compositor", "xsessiond", "recovery"):
+                said = s.read_log(name)
+                check("$6$" not in said and "correct horse" not in said and "battery staple" not in said, f"a password is in {name}'s log")
+    finally:
+        for k in ("FBX_ACCOUNTS_ETC", "FBX_RECOVERY_DIR"):
+            os.environ.pop(k, None)
