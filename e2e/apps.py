@@ -4615,6 +4615,10 @@ def s_bluetooth(work):
             check(fake.asked[-2:] == [(F.DISCONNECT, EARBUDS), (F.CONNECT, EARBUDS)],
                   f"not Disconnect then Connect for the earbuds: {fake.asked}")
             check(not any(a == KEYBOARD for _, a in fake.asked), f"the keyboard was touched: {fake.asked}")
+            # Connected again, the made-up earbuds are never called over the computer's real radio.
+            bt = lambda: [l for l in s.read_log("compositor").splitlines() if "[BluetoothAudio]" in l]
+            wait_for(lambda: any(EARBUDS.lower() + ": not called" in l.lower() for l in bt()), 8, f"the made-up earbuds left alone: {bt()}")
+            check(all("not called" in l for l in bt()), f"the made-up earbuds were called over the radio: {bt()}")
             st.close()
     finally:
         fake.close()
