@@ -1156,6 +1156,66 @@ def s_own_desktop(work):
              "the sign-in screen to end with xsessiond")
 
 
+def s_autologin(work):
+    """A live USB stick (xsessiond_autologin): that person's desktop at once, with no sign-in
+    screen before it, and the sign-in screen once they sign out. Root's desktop is never
+    started that way, nor one of somebody else, nor anybody's on a system that isn't the
+    live stick: the sign-in screen instead.
+    Made-up accounts, headless, as in own-desktop."""
+    accts = os.path.join(work, "au-accts")
+    etc = os.path.join(accts, "etc")
+    home, greeter_home = os.path.join(accts, "home", "live"), os.path.join(accts, "greeter")
+    for d in (etc, os.path.join(accts, "dev"), os.path.join(home, ".config", "freebsd-x"), greeter_home):
+        os.makedirs(d, exist_ok=True)
+    with open(os.path.join(home, ".config", "freebsd-x", "config"), "w") as f:
+        f.write("welcome.done=1\n")
+    uid = os.getuid()
+    with open(os.path.join(etc, "master.passwd"), "w") as f:
+        f.write("root:*:0:0::0:0:Charlie &:/root:/bin/sh\n"
+                f"live:*:{uid}:{uid}::0:0:Live:{home}:/bin/sh\n"
+                f"sam:*:{uid}:{uid}::0:0:Sam:{home}:/bin/sh\n"
+                f"xgreeter:*:{uid}:{uid}::0:0:FreeBSD-X sign-in screen:{greeter_home}:/usr/sbin/nologin\n")
+    os.chmod(os.path.join(etc, "master.passwd"), 0o600)
+    with open(os.path.join(etc, "group"), "w") as f:
+        f.write(f"video:*:44:\nlive:*:{uid}:\n")
+    mark = os.path.join(accts, "freebsdx-live")
+    open(mark, "w").close()
+    subprocess.run(["/usr/sbin/pwd_mkdb", "-d", etc, "-p", os.path.join(etc, "master.passwd")], check=True)
+
+    for who, stick in (("live", True), ("live", False), ("sam", True), ("root", True), ("nobody-here", True)):
+        name = who[:4] + ("" if stick else "2")
+        run = os.path.join(work, "au-" + name)
+        os.makedirs(run, exist_ok=True)
+        s = Session(work, "autologin-" + name)
+        xs = lambda: s.read_log("xsessiond")
+        try:
+            s.start("xsessiond", [os.path.join(base.OUT, "xsessiond")],
+                    XSESSIOND_COMPOSITOR=os.path.realpath(os.path.join(base.OUT, "freebsdx")),
+                    XSESSIOND_ACCOUNTS=accts, XSESSIOND_FAKE_VT=os.path.join(accts, "vt.log"),
+                    XSESSIOND_DEV_PREFIX=accts + "/dev/", XSESSIOND_DESKTOP_TEST=run,
+                    XSESSIOND_SESSION_SCRIPT=os.path.join(ROOT, "core", "xserver", "session", "freebsdx-session"),
+                    XSESSIOND_AUTOLOGIN=who, XSESSIOND_LIVE_MARK=mark if stick else mark + "-no", FBX_TEST_PASSWD=os.path.join(etc, "passwd"))
+            if who != "live" or not stick:
+                wait_for(lambda: "the sign-in screen started" in xs(), 10, f"the sign-in screen, not {who}'s desktop")
+                check((f'no desktop for "{who}"' if stick else "this isn't the live stick") in xs() and "desktop started" not in xs(), f"{who}: {xs()}")
+                continue
+            sock = os.path.join(run, "xdg", "live", "freebsdx.sock")
+            wait_for(lambda: "live's desktop started" in xs(), 10, "live's desktop")
+            wait_for(lambda: os.path.exists(sock), 20, "live's desktop's socket")
+            check("the sign-in screen started" not in xs(), "a sign-in screen came first")
+            time.sleep(1.0 * base.TIME_SCALE)
+            env = {k: v for k, v in os.environ.items() if k != "XBUS_SOCKET"}
+            env["XDG_RUNTIME_DIR"] = os.path.dirname(sock)
+            out = subprocess.run([os.path.join(base.OUT, "xsession"), "sign-out"], env=env,
+                                 capture_output=True, text=True, timeout=10)
+            check(out.returncode == 0, f"xsession sign-out: {out.stdout} {out.stderr}")
+            wait_for(lambda: "live's desktop ended" in xs(), 15, "live's desktop to end")
+            wait_for(lambda: "the sign-in screen started" in xs(), 15, "the sign-in screen after signing out")
+            check(xs().count("live's desktop started") == 1, "signed in again by itself")
+        finally:
+            s.__exit__(None, None, None)
+
+
 def s_switch_user(work):
     """Switching user without signing out (design §17 step 5), headless with made-up people
     and xsessiond's test seat: `xsession switch-user` sends Sam's desktop behind, still running,

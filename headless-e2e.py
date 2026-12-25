@@ -168,6 +168,7 @@ SCENARIOS = {
     "clock": s_clock,
     "welcome": s_welcome,
     "own-desktop": s_own_desktop,
+    "autologin": s_autologin,
     "switch-user": s_switch_user,
     "secure-keys": s_secure_keys,
     "calculator": s_calculator,
