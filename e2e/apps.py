@@ -4613,6 +4613,64 @@ def s_assistant_followup(work):
             voice.close()
 
 
+def s_assistant_close(work):
+    """The Assistant's window closed while it listens (the test microphone, never the real
+    one), and closed while it turns what it heard into text: it ends as any app does, and
+    isn't a crash (the recording thread was still there as the program ended). Needs a
+    speech model on this computer (otherwise only noted)."""
+    import random
+    import shutil
+
+    mine = data_of(os.path.expanduser("~"), "com.freebsdx.assistant", "assistant")
+    models = sorted(glob.glob(os.path.join(mine, "ggml-*.bin")))
+    if not models:
+        print("  (no speech model here: closing while it listens isn't tried, only noted)")
+        return
+    # Something to hear, for longer than either part takes: bursts of noise, no words.
+    os.makedirs(os.path.join(work, "assistant-close"), exist_ok=True)
+    raw = os.path.join(work, "assistant-close", "noise.raw")
+    rnd = random.Random(1)
+    with open(raw, "wb") as f:
+        for i in range(16000 * 25 // 160):
+            loud = 6000 if i % 60 < 45 else 40
+            f.write(struct.pack("<160h", *(rnd.randint(-loud, loud) for _ in range(160))))
+
+    for part in ("listening", "transcribing"):
+        with Session(work, f"assistant-close-{part}", strict=True, test_mic=[raw]) as s:
+            store = data_of(s.home, "com.freebsdx.assistant", "assistant")
+            os.makedirs(store, mode=0o700, exist_ok=True)
+            model = os.path.join(store, os.path.basename(models[0]))
+            try:
+                os.link(models[0], model)
+            except OSError:
+                shutil.copyfile(models[0], model)
+            s.shell()
+            app = MouseDriver(s, "assistant")
+            log = lambda: s.read_log("compositor")
+            c = connect()
+
+            def super_key(code):
+                for state in (1, 0):
+                    c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, code, state, 8, 0)))
+                    time.sleep(0.05)
+            super_key(35)                                           # Super+H
+            wait_for(lambda: "Consent: asking" in log() or any("Test Microphone" in t for t in app.texts()), 20, "the microphone's question")
+            time.sleep(0.5 * base.TIME_SCALE)
+            if cards := re.findall(r"460x(\d+)@(\d+),(\d+)", log()):
+                h, x, y = map(int, cards[-1])
+                app.ptr.click(x + 425, y + h - 61)                  # Allow
+            wait_for(lambda: any("Test Microphone" in t for t in app.texts()), 20, f"it to listen ({app.texts()[-4:]})")
+            time.sleep(2.0 * base.TIME_SCALE)
+            if part == "transcribing":
+                super_key(35)                                       # done talking: into text now
+                time.sleep(0.3 * base.TIME_SCALE)
+            super_key(16)                                           # Super+Q, as the close button
+            wait_for(lambda: app.p.poll() is not None, 15, f"the window to close while {part}")
+            check(app.p.returncode == 0, f"closed while {part}, it ended with {app.p.returncode}: {s.read_log('assistant')[-300:]!r}")
+            check("Window closed" in s.read_log("assistant"), "it wasn't closed by its window")
+            c.close()
+
+
 def s_app_system(work):
     """Settings > Apps > Installed Apps: every app, with what it keeps; one that can't be
     used says why and can be removed; an app is reset (its data, cache and settings

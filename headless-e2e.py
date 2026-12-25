@@ -218,6 +218,7 @@ SCENARIOS = {
     "assistant-name": s_assistant_name,
     "assistant-speak": s_assistant_speak,
     "assistant-followup": s_assistant_followup,
+    "assistant-close": s_assistant_close,
 }
 
 
