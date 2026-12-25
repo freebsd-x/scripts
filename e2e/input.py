@@ -172,10 +172,11 @@ def s_hanja(work):
             ed.key(code, ch)
         time.sleep(0.5)
         ed.key(67)                                     # F9
-        wait_for(lambda: regions() and "@" in regions()[-1], 10, "the list of Hanja")
-        time.sleep(1.0)
         # (The taskbar's band, 1920x56@0,1024, is always there.)
-        check(len([r for r in regions()[-1].split() if not r.endswith("@0,1024")]) == 1, f"more than the list is open: {regions()[-1]}")
+        opened = lambda: [r for r in (regions() or [""])[-1].split() if not r.endswith("@0,1024")]
+        wait_for(opened, 10, "the list of Hanja")
+        time.sleep(1.0)
+        check(len(opened()) == 1, f"more than the list is open: {regions()[-1]}")
         ed.key(2)                                      # 1
         wait_for(lambda: any(re.fullmatch("[\u4e00-\u9fff]{2}", t) for t in ed.texts()), 10, "the Hanja in the text")
         wait_for(lambda: all(r.endswith("@0,1024") for r in regions()[-1].replace("(none)", "").split()), 10, "the list to go away")
