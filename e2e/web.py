@@ -1480,6 +1480,61 @@ def s_bookmarks(work):
         site.close()
 
 
+def s_canvas_anim(work):
+    """A canvas its page draws on frame by frame shows each drawing, without the page laid
+    out for it: on its own, with a hidden element changed at the same time, given another
+    size, and with something else on the page changed as well."""
+    RED, BLUE, GREEN, ORANGE, PINK = (210, 40, 40), (40, 40, 220), (40, 180, 60), (240, 140, 20), (230, 60, 150)
+    rgb = lambda c: "rgb(%d,%d,%d)" % c
+    page = f"""<!doctype html><title>Canvas</title><body style="margin:0"><canvas id=c width=400 height=200 style="display:block"></canvas>
+        <div style="display:none"><b id=clock></b></div><p id=line style="margin:0;width:100px;height:100px">text</p>
+        <script>
+        const c = document.getElementById("c"), x = c.getContext("2d");
+        let colour = "{rgb(RED)}", also = () => {{}}, n = 0;
+        const frame = () => {{ x.fillStyle = colour; x.fillRect(0, 0, c.width, c.height); x.fillStyle = "white"; x.fillRect(n++ % 100, 0, 1, 1); also(); requestAnimationFrame(frame); }};
+        frame();
+        const steps = [
+            () => {{ colour = "{rgb(BLUE)}"; }},
+            () => {{ colour = "{rgb(GREEN)}"; also = () => {{ document.getElementById("clock").textContent = n; }}; }},
+            () => {{ also = () => {{}}; c.width = 600; colour = "{rgb(ORANGE)}"; }},
+            () => {{ document.getElementById("line").style.background = "{rgb(PINK)}"; }}];
+        addEventListener("mousedown", () => steps.shift()());
+        </script>""".encode()
+    site = FakeWebServer(extra={"/canvas": ("text/html", page)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "canvas-anim") as s:
+            s.shell()
+            s.start("xwebview", [os.path.join(base.OUT, "xwebview"), f"http://127.0.0.1:{site.port}/canvas"], XWEB_DEBUG_PERF="1")
+            area = lambda w, h: w * h / 4                       # (on_screen samples one pixel in four)
+            shows = lambda colour, w, h: abs(on_screen(s, colour, "ca") - area(w, h)) < area(w, h) * 0.1
+            wait_for(lambda: shows(RED, 400, 200), 30, "the canvas")
+            ptr = Pointer()
+            reports = lambda: [(int(a), int(b), int(c)) for a, b, c in
+                               re.findall(r"5s: (\d+) paints .*?, (\d+) layouts .*?, (\d+) hidden only", s.read_log("xwebview"))]
+            def quiet(what):
+                """Five seconds and more as it is: drawn all along, not laid out."""
+                had = len(reports())
+                wait_for(lambda: len(reports()) >= had + 2, 20, "two reports")
+                paints, layouts, hidden = reports()[had + 1]    # (the first took in the change)
+                check(paints >= 25 and layouts - hidden <= 3, f"{what}: {paints} drawings, {layouts} layouts ({hidden} of them nothing to do)")
+            quiet("a canvas alone")
+            ptr.click(660, 250)
+            wait_for(lambda: shows(BLUE, 400, 200), 5, "its next colour")
+            ptr.click(660, 250)
+            wait_for(lambda: shows(GREEN, 400, 200), 5, "its colour with a hidden clock going")
+            quiet("a canvas and a hidden clock")
+            ptr.click(660, 250)
+            wait_for(lambda: shows(ORANGE, 600, 200), 5, "the wider canvas")
+            ptr.click(660, 250)
+            wait_for(lambda: shows(PINK, 100, 100), 5, "the line's new background, the canvas still going")
+            check(shows(ORANGE, 600, 200), "the canvas with it")
+            ptr.close()
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_tab_close(work):
     """A tab's ✕ closes it whatever its page is doing: a tab behind the one shown, the
     one shown while its script never ends, one middle-clicked; the closed one comes back
