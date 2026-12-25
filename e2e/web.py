@@ -1100,40 +1100,65 @@ def s_webbusy(work):
 
 def s_webhistory(work):
     """A single-page site's own moves (history.pushState / replaceState, as YouTube's next
-    video): the address field and the title follow, Back goes to the address before, and a
-    page can't make the field show another site's address."""
-    GREEN, BLUE = (40, 180, 60), (40, 40, 220)
+    video): the address field and the title follow; Back and Forward tell the page, which
+    shows the place itself, scrolled as it was, and nothing's loaded again. A page can't make
+    the field show another site's address, nor put a stop between: one that only sends on
+    isn't what Back goes to. Its own reload and back() work."""
+    GREEN, BLUE, PINK = (40, 180, 60), (40, 40, 220), (200, 40, 160)
     rgb = lambda c: "rgb(%d,%d,%d)" % c
-    page = (f"<!doctype html><title>Video One</title><body style='margin:0;height:100vh;background:{rgb(GREEN)}'><script>"
-            "let n = 0;"
-            "addEventListener('mousedown', () => {"
-            "  if (n++) return;"
+    page = (f"<!doctype html><title>Video One</title><body style='margin:0;height:3000px;background:{rgb(GREEN)}'><script>"
+            "const show = (v) => { document.title = v ? 'Video Two' : 'Video One';"
+            f"  document.body.style.background = v ? '{rgb(BLUE)}' : '{rgb(GREEN)}'; }};"
+            "addEventListener('popstate', (e) => { show(e.state && e.state.v); console.log('POP', JSON.stringify(e.state), location.pathname); });"
+            "addEventListener('scroll', () => console.log('AT', Math.round(scrollY)));"
+            "const steps = [() => {"
             "  try { history.pushState({}, '', 'http://elsewhere.example/phish'); } catch (e) {}"
             "  history.pushState({v: 2}, '', '/spa/two');"
             "  history.replaceState({v: 2}, '', '/spa/two?t=5');"
-            "  document.title = 'Video Two';"
-            f"  document.body.style.background = '{rgb(BLUE)}';"
-            "});</script>").encode()
-    site = FakeWebServer(extra={"/spa": ("text/html", page)})
+            "  show(2); scrollTo(0, 0); }, () => history.back(), () => { location.href = '/hop'; }];"
+            "let n = +(sessionStorage.n || 0);"
+            "addEventListener('mousedown', () => { sessionStorage.n = n + 1; steps[n++](); });</script>").encode()
+    hop = b"<!doctype html><title>Hop</title><script>location.href = '/landing'</script>"
+    landing = f"<!doctype html><title>Landing</title><body style='margin:0;height:100vh;background:{rgb(PINK)}'>".encode()
+    site = FakeWebServer(extra={"/spa": ("text/html", page), "/hop": ("text/html", hop), "/landing": ("text/html", landing)})
     try:
         os.environ["FBX_TEST_WEB_LOCAL"] = "1"
         with Session(work, "webhistory") as s:
             s.shell()
             first = f"http://127.0.0.1:{site.port}/spa"
             b = MouseDriver(s, "browser", first)
+            log = lambda: s.read_log("browser")
             wait_for(lambda: on_screen(s, GREEN, "spa0") > 20000, 20, "the page")
             texts = lambda: [t.strip() for t in b.texts()]
             wait_for(lambda: first in texts(), 10, f"its address: {texts()[:12]}")
+            b.ptr.wheel(960, 600, WHEEL_NOTCH, 3)
+            wait_for(lambda: "AT " in log(), 10, "the page scrolled")
+            time.sleep(1)
+            was = re.findall(r"AT (\d+)", log())[-1]
             b.ptr.click(960, 600)
             wait_for(lambda: on_screen(s, BLUE, "spa1") > 20000, 10, "the page's own move")
             wait_for(lambda: first + "/two?t=5" in texts(), 10, f"the field to follow pushState/replaceState: {texts()[:12]}")
             wait_for(lambda: "Video Two" in texts(), 10, f"the tab's title to follow: {texts()[:12]}")
             check(not any("elsewhere.example" in t for t in texts()), f"another site's address shown: {texts()[:12]}")
-            check(site.requests.count("/spa") == 1, f"the moves loaded something: {site.requests}")
+            wait_for(lambda: re.findall(r"AT (\d+)", log())[-1] == "0", 5, "the second place at its top")
             b.press("Back")                                    # (one entry: the replace didn't add)
-            wait_for(lambda: site.requests.count("/spa") == 2, 15, f"Back to the address before: {site.requests}")
-            wait_for(lambda: on_screen(s, GREEN, "spa2") > 20000, 20, "the first page again")
+            wait_for(lambda: "POP null /spa\n" in log(), 10, "the page told of Back")
+            wait_for(lambda: on_screen(s, GREEN, "spa2") > 20000, 10, "the first place again")
             wait_for(lambda: first in texts() and "Video One" in texts(), 10, f"its address and title: {texts()[:12]}")
+            wait_for(lambda: re.findall(r"AT (\d+)", log())[-1] == was, 5, f"it scrolled to {was}, as it was")
+            b.press("Forward")
+            wait_for(lambda: 'POP {"v":2} /spa/two\n' in log(), 10, "the page told of Forward")
+            wait_for(lambda: on_screen(s, BLUE, "spa3") > 20000 and first + "/two?t=5" in texts(), 10, "the second place again")
+            b.ptr.click(960, 600)                              # (its own history.back())
+            wait_for(lambda: log().count("POP null /spa\n") == 2 and on_screen(s, GREEN, "spa4") > 20000, 10, "the page's own back()")
+            check(site.requests.count("/spa") == 1 and not any("two" in r for r in site.requests), f"the moves loaded something: {site.requests}")
+            b.ptr.click(960, 600)                              # (to a page that sends on at once)
+            wait_for(lambda: on_screen(s, PINK, "landing") > 20000, 20, "where the page between sends")
+            b.press("Back")
+            wait_for(lambda: site.requests.count("/spa") == 2, 15, f"Back past the page between: {site.requests}")
+            wait_for(lambda: on_screen(s, GREEN, "spa5") > 20000 and first in texts(), 20, "the first page, loaded again")
+            time.sleep(1)
+            check(site.requests.count("/hop") == 1, f"Back went to the page that only sends on: {site.requests}")
             b.close()
     finally:
         site.close()
