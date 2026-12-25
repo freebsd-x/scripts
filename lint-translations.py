@@ -29,6 +29,7 @@ KEEP = {
     "smtp.example.com": "an example server",
     "UFS": "a file system's name",
     "FAT32": "a file system's name",
+    "XTFS": "a file system's name",
 }
 
 # Where the desktop's own C++ is; tests ask for unknown words on purpose.
