@@ -588,7 +588,7 @@ def s_taskbar(work):
             return at and at[0]
 
         app = MouseDriver(s, "calculator")
-        green = (51, 92, 168)      # its = key (blue since #27; the name stays)
+        green = (0, 96, 223)       # its = key: the theme's accent fill (the name stays)
         x, y = wait_for(button, 10, "the window's button on the taskbar")
         wait_for(lambda: on_screen(s, green, "open") > 1000, 10, "the window on screen")
         app.ptr.click(app.ox + 1200 - 115, app.oy - 14)

@@ -418,7 +418,7 @@ def s_shell_crash(work):
     opened a second time, and the keyboard back with the window. Crashing while the screen is
     locked doesn't unlock it or show anything. One that only crashes is left in the end. And
     the apps still end with the session, whichever shell started them."""
-    GREEN = (51, 92, 168)     # Calculator's = key (blue since #27; the name stays)
+    GREEN = (0, 96, 223)      # Calculator's = key: the theme's accent fill (the name stays)
     state = os.path.join(work, "shell-crash", "home", ".local", "state", "freebsdx", "shell")
     os.makedirs(state)
     with open(os.path.join(state, "session"), "w") as f:
@@ -479,7 +479,8 @@ def s_shell_crash(work):
         back(2)
         second = shell()
         check(second and second != first, "it's the same shell")
-        check(on_screen(s, GREEN, "after") > 1000, "the window is gone")
+        shown = on_screen(s, GREEN, "after")
+        check(shown > 1000, "the window is gone")
         check(app.p.poll() is None, "the app ended with the shell")
         check(len(session_pids("notes", exact=True)) == 1, "Session Restore opened Notes again")
         notes = int(session_pids("notes", exact=True)[0])
@@ -489,7 +490,8 @@ def s_shell_crash(work):
         ev(2, 8, 1, ord("7"), settle=False), ev(2, 8, 0)
         wait_for(lambda: app.texts().count("7") > 1, 10, "the window to get keys")
         app.ptr.click(app.ox + 1200 - 115, app.oy - 14)
-        wait_for(lambda: on_screen(s, GREEN, "minimized") < 100, 10, "the window to be minimized")
+        # (Most of the blue goes with it: Notes, open too, has a button that colour.)
+        wait_for(lambda: on_screen(s, GREEN, "minimized") < shown // 3, 10, "the window to be minimized")
         app.ptr.click(x + 5, y + 6)
         wait_for(lambda: on_screen(s, GREEN, "back") > 1000, 10, "the new taskbar to bring it back")
         check(os.path.exists(s.log("xshell") + ".crashed"), "the crashed shell's log isn't kept")
@@ -524,7 +526,7 @@ def s_shell_freeze(work):
     2 s, finds out and starts another, with the windows on its taskbar and the apps still there.
     One that only answers, or that is stopped (a debugger), is left. Freezing while the screen
     is locked doesn't unlock it or show anything."""
-    GREEN = (51, 92, 168)     # Calculator's = key (blue since #27; the name stays)
+    GREEN = (0, 96, 223)      # Calculator's = key: the theme's accent fill (the name stays)
     with Session(work, "shell-freeze", strict=True, with_shell=True) as s:
         compositor = s.procs[0].pid
 
