@@ -678,6 +678,68 @@ def s_camera(work):
         del os.environ["FBX_TEST_CAMERA"]
 
 
+def s_scene3d(work):
+    """The 3D demo: its scene moves while it's told to and stands still when it isn't; a drag
+    turns it, the wheel zooms, a click names what's there, and there's another scene."""
+    with Session(work, "scene3d") as s:
+        d = MouseDriver(s, "scene3d")
+
+        def picture(tag):
+            """The scene's own pixels, a row after another: the window but its bar."""
+            ppm = os.path.join(s.logs, tag + ".ppm")
+            subprocess.run([os.path.join(base.OUT, "freebsdx-headless-capture"), ppm], capture_output=True, timeout=15 * base.TIME_SCALE)
+            _, size, _, pix = open(ppm, "rb").read().split(b"\n", 3)
+            across = int(size.split()[0])
+            w, h = d.size()
+            return [pix[((d.oy + y) * across + d.ox) * 3:((d.oy + y) * across + d.ox + w) * 3] for y in range(8, h - 80, 3)]
+
+        def changed(a, b):
+            """How many of a hundred pixels aren't as they were."""
+            n = sum(x[i:i + 3] != y[i:i + 3] for x, y in zip(a, b) for i in range(0, len(x), 9))
+            return 100 * n / max(1, sum(len(x) // 9 for x in a))
+        shows = lambda what: wait_for(lambda: any(what in t for t in d.texts()), 5, f"{what!r} in {d.texts()}")
+        shows("Reset view")
+        check(not any("can't draw" in t for t in d.texts()), f"no 3D: {d.texts()}")
+        w, h = d.size()
+        middle = (d.ox + w // 2, d.oy + (h - 60) // 2)
+
+        first = picture("moving")
+        check(len({x[i:i + 3] for x in first for i in range(0, len(x), 9)}) > 200, "no scene in the window")
+        time.sleep(0.6)
+        check(changed(first, picture("moving-on")) > 1, "nothing moves")
+        x, y = d.where("Motion")
+        d.ptr.click(x + 80, y)                     # its switch
+        time.sleep(0.5)
+        still = picture("still")
+        time.sleep(0.6)
+        check(changed(still, picture("still-on")) == 0, "it moves when it's told not to")
+
+        d.ptr.drag(*middle, 160, 0)
+        turned = picture("turned")
+        check(changed(still, turned) > 10, "a drag doesn't turn it")
+        d.ptr.wheel(*middle, -WHEEL_NOTCH, 3)
+        near = picture("near")
+        check(changed(turned, near) > 10, "the wheel doesn't zoom")
+        d.press("Reset view")
+        time.sleep(0.5)
+        check(changed(still, picture("reset")) < 0.5, "it isn't back as it was")
+
+        d.ptr.click(d.ox + 20, d.oy + 60)          # the sky's
+        shows("Nothing there.")
+        d.ptr.click(d.ox + int(w * 0.74), d.oy + int(h * 0.67))
+        shows("Table")
+        d.press("Planets")
+        time.sleep(0.5)
+        planets = picture("planets")
+        check(changed(still, planets) > 20, "the other scene isn't shown")
+        d.ptr.click(*middle)
+        shows("The Sun")
+        d.ptr.click(d.ox + w - 23, d.oy - 14)      # the window's close button
+        wait_for(lambda: d.p.poll() is not None, 10, "it to close")
+        check(d.p.returncode == 0, f"it ended with {d.p.returncode}")
+        d.close()
+
+
 def s_sticks(work):
     """USB sticks, made up in a folder: a notice names one that's plugged in and nothing is
     opened until it's asked for; Files shows it, opened or not, and ejects it; one in use

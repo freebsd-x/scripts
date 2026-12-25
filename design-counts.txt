@@ -23,6 +23,7 @@ Maps 3 1 0
 MusicPlayer 0 2 0
 Notes 0 0 0
 PDFViewer 8 0 0
+Scene3D 13 0 0
 Settings 0 1 0
 TaskManager 4 0 0
 Terminal 23 8 1
