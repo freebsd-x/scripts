@@ -1843,6 +1843,90 @@ def s_terminal_clipboard(work):
             os.environ["SHELL"] = saved_shell
 
 
+def s_terminal_font(work):
+    """The Terminal's font, from the right button's menu: X Hangul Mono, whose cell is
+    narrower, so more columns fit and the program is told (stty size changes, a WINCH trap
+    runs); a line of Korean, box and block characters still prints whole; it's kept, so a
+    Terminal opened again has it; and the standard again."""
+    saved_shell = os.environ.get("SHELL")
+    os.environ["SHELL"] = "/bin/sh"        # (the compositor's: zsh would stop at its first-run wizard)
+    try:
+        with Session(work, "terminal-font") as s:
+            kept = os.path.join(s.home, ".config", "freebsd-x", "app-settings")
+            saved = lambda: "".join(open(f, errors="replace").read() for f in glob.glob(os.path.join(kept, "**"), recursive=True) if os.path.isfile(f))
+
+            def cols(t, tag):
+                lines = lambda: [x.strip() for x in t.texts()]
+                t.type(f"echo {tag}:$(stty size)")
+                t.enter()
+                got = lambda: [l for l in lines() if re.fullmatch(tag + r":\d+ \d+", l)]
+                wait_for(lambda: got(), 5, f"stty size: {lines()[-8:]}")
+                return int(got()[-1].split()[-1])
+
+            def choose(t, item, word):
+                lines = lambda: [x.strip() for x in t.texts()]
+                x, y = [(x, y) for x, y, what in t.screen() if what.strip().startswith(word)][-1]
+                t.ptr.to(t.ox + x + 4, t.oy + y + 6)
+                t.ptr._inject(INPUT_MOUSE_BUTTON, 273, 1)
+                t.ptr._inject(INPUT_MOUSE_BUTTON, 273, 0)
+                wait_for(lambda: item in lines(), 5, f"{item!r} in the right button's menu: {lines()[-12:]}")
+                t.press(item)
+                wait_for(lambda: item not in lines(), 5, "the menu to close")
+
+            t = MouseDriver(s, "terminal")
+            lines = lambda: [x.strip() for x in t.texts()]
+            standard = cols(t, "first")
+            t.type("trap 'echo resized-now' WINCH")
+            t.enter()
+            choose(t, "Use X Hangul Mono", "first:")
+            time.sleep(1.0 * base.TIME_SCALE)
+            t.enter()                                               # (sh runs a trap once its line is read)
+            wait_for(lambda: "resized-now" in lines(), 6, f"the program told of the new size: {lines()[-8:]}")
+            mono = cols(t, "second")
+            check(mono > standard, f"X Hangul Mono's cell isn't narrower: {standard} columns, then {mono}")
+            check("x-hangul-mono" in saved(), "the choice isn't kept")
+            check("X Hangul Mono was asked for, but" not in s.read_log("terminal") + s.read_log("compositor"), "X Hangul Mono's files weren't found")
+            t.type("printf '\\355\\225\\234\\352\\270\\200\\342\\224\\200\\342\\224\\202\\342\\226\\210ab-end\\n'")   # 한글─│█ab-end
+            t.enter()
+            wait_for(lambda: "한글─│█ab-end" in lines(), 5, f"the mixed line whole: {lines()[-6:]}")
+            t.close()
+
+            t = MouseDriver(s, "terminal")                          # opened again: still Mono
+            lines = lambda: [x.strip() for x in t.texts()]
+            check(cols(t, "third") == mono, f"a Terminal opened again isn't in X Hangul Mono: {mono} columns before")
+            choose(t, "Use the standard font", "third:")
+            wait_for(lambda: "standard" in saved() and "x-hangul-mono" not in saved(), 5, "the standard kept")
+            check(cols(t, "fourth") == standard, f"the standard font's columns aren't back: {standard} at first")
+            t.close()
+
+        # Its files not there: not offered, and a choice saved before is the standard font, kept.
+        home = os.path.join(work, "terminal-font-missing", "home")
+        kept = os.path.join(home, ".config", "freebsd-x", "app-settings", "com.freebsdx.terminal")
+        os.makedirs(os.path.dirname(kept), exist_ok=True)
+        with open(kept, "w") as f:
+            f.write("font=x-hangul-mono\n")
+        os.environ["FBX_XHANGUL_DIR"] = os.path.join(work, "nowhere")
+        with Session(work, "terminal-font-missing") as s:
+            t = MouseDriver(s, "terminal")
+            lines = lambda: [x.strip() for x in t.texts()]
+            check(cols(t, "fifth") == standard, "X Hangul Mono isn't there, but the columns aren't the standard font's")
+            check("X Hangul Mono was chosen, but its files aren't here" in s.read_log("terminal"), "the missing font isn't in the log")
+            x, y = [(x, y) for x, y, what in t.screen() if what.strip().startswith("fifth:")][-1]
+            t.ptr.to(t.ox + x + 4, t.oy + y + 6)
+            for state in (1, 0): t.ptr._inject(INPUT_MOUSE_BUTTON, 273, state)
+            wait_for(lambda: "Select all" in lines(), 5, f"the right button's menu: {lines()[-12:]}")
+            check(not any("X Hangul Mono" in l or "standard font" in l for l in lines()), f"the font offered without its files: {lines()[-12:]}")
+            t.key(1)
+            t.close()
+        check("font=x-hangul-mono" in open(kept).read(), "the saved choice was rewritten")
+    finally:
+        os.environ.pop("FBX_XHANGUL_DIR", None)
+        if saved_shell is None:
+            del os.environ["SHELL"]
+        else:
+            os.environ["SHELL"] = saved_shell
+
+
 def s_media(work):
     """What the media apps open really shows and plays, opened at launch and,
     inside the sandbox, through the picker: right colours, moving time, readable
