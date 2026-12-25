@@ -301,18 +301,87 @@ def s_startup_time(work):
     check(middle <= limit, f"start to a drawn taskbar took {middle} ms, over {limit} ms ({took})")
 
 
-def s_korean(work):
+def s_x_hangul(work):
+    """Settings > Appearance's X Hangul switch (shared/desktop_font.h): off at first; on, it's
+    saved in the desktop folder and an app opened after draws Korean text in X Hangul (it
+    says so as it starts); off again, the standard. Another app can't set it."""
+    with Session(work, "x-hangul") as s:
+        saved = os.path.join(s.home, ".local", "share", "freebsdx", "desktop", "desktop-font")
+        read = lambda: open(saved).read().strip() if os.path.exists(saved) else ""
+        st = MouseDriver(s, "settings_app", "--open", "appearance")
+        title = "X Hangul for Korean Text"
+
+        def switch():
+            """The switch on the title's row: (x, y, on or off)."""
+            screen = st.screen()
+            rows = [y for _, y, t in screen if t.strip() == title]
+            check(rows, f"no {title!r} on the Appearance page: {[t for _, _, t in screen][:40]}")
+            block = s.read_log("settings_app").rsplit("[ui-dump] begin", 1)[1]
+            near = [(abs(int(y) + int(h) // 2 - rows[0]), int(x) + int(w) // 2, int(y) + int(h) // 2, name.split("|")[0])
+                    for x, y, w, h, what, name in re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in ([^|\n]*)\|([^\n]*)", block)
+                    if what == "Switch"]
+            check(near, "no switch on the page")
+            d, x, y, state = min(near)
+            check(d < 40, f"no switch on the {title!r} row (nearest {d} px away)")
+            return x, y, state
+
+        wait_for(lambda: switch()[2] == "off", 6, "the switch, off at first")
+        check(read() == "", f"something chose a font already: {read()!r}")
+
+        x, y, _ = switch()
+        st.ptr.click(st.ox + x, st.oy + y)
+        wait_for(lambda: read() == "x-hangul", 6, "X Hangul saved")
+        wait_for(lambda: switch()[2] == "on", 6, "the switch, on")
+
+        # An app opened now: Korean text in X Hangul (its preload says which).
+        calc = AppDriver(s, "calculator")
+        wait_for(lambda: "Korean text in X Hangul" in s.read_log("calculator"), 6, "the app to use X Hangul")
+        calc.close()
+
+        # Another app can't change it.
+        c = connect()
+        c.send(xbus_msg("com.freebsdx.FontManager", 0x05, struct.pack("<I", 0).ljust(256, b"\0")))
+        time.sleep(1.0 * base.TIME_SCALE)
+        c.close()
+        check(read() == "x-hangul", f"an app set the desktop's font: {read()!r}")
+        check("DENIED: an app attempted to set the desktop's font" in s.read_log("compositor"), "the refusal isn't logged")
+
+        # Off again: the standard, and an app opened then doesn't use it.
+        x, y, _ = switch()
+        st.ptr.click(st.ox + x, st.oy + y)
+        wait_for(lambda: read() == "standard", 6, "the standard saved")
+        before = s.read_log("calculator").count("Korean text in X Hangul")
+        calc = AppDriver(s, "calculator")
+        time.sleep(1.0 * base.TIME_SCALE)
+        check(s.read_log("calculator").count("Korean text in X Hangul") <= before, "an app opened after still used X Hangul")
+        calc.close()
+        st.close()
+
+
+def s_korean_x_hangul(work):
+    """The same, with X Hangul chosen for Korean text (Settings > Appearance): it changes the
+    font, nothing else, and the shell and the apps use it."""
+    s_korean(work, name="korean-x-hangul", x_hangul=True)
+
+
+def s_korean(work, name="korean", x_hangul=False):
     """The desktop's words in Korean: a desktop started in Korean has its taskbar, clock and
     Start in Korean; Settings' Language puts it back in English, and the shell starts again
     at once in it (not as a crash), with the apps left open. Another app can't change it."""
-    home = os.path.join(work, "korean", "home")
+    home = os.path.join(work, name, "home")
     os.makedirs(home, exist_ok=True)
     with open(os.path.join(home, ".freebsdx-locale"), "w") as f:
         f.write("ko_KR.UTF-8\n")
+    if x_hangul:
+        os.makedirs(os.path.join(home, ".local", "share", "freebsdx", "desktop"), exist_ok=True)
+        with open(os.path.join(home, ".local", "share", "freebsdx", "desktop", "desktop-font"), "w") as f:
+            f.write("x-hangul\n")
 
-    with Session(work, "korean", with_shell=True) as s:
+    with Session(work, name, with_shell=True) as s:
         compositor = s.procs[0].pid
         wait_for(lambda: "Taskbar drawn" in s.read_log("compositor"), 30, "the taskbar")
+        if x_hangul:
+            wait_for(lambda: "Korean text in X Hangul" in s.read_log("xshell"), 10, "the shell's Korean text in X Hangul")
 
         def shell_pid():
             out = subprocess.run(["pgrep", "-P", str(compositor), "xshell"], capture_output=True, text=True).stdout.split()

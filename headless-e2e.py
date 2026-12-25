@@ -150,6 +150,8 @@ SCENARIOS = {
     "vkb-korean": s_vkb_korean,
     "start-quick": s_start_quick,
     "korean": s_korean,
+    "x-hangul": s_x_hangul,
+    "korean-x-hangul": s_korean_x_hangul,
     "wifi-scan-once": s_wifi_scan_once,
     "quick-wifi": s_quick_wifi,
     "sign-in": s_sign_in,
