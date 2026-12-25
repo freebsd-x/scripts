@@ -13,7 +13,7 @@ ColorPicker 8 8 0
 Contacts 8 6 1
 DemoApp 0 0 0
 DiskManager 0 0 0
-Files 24 23 9
+Files 3 0 2
 FontManager 0 0 0
 GpuDemo 0 0 0
 ImageViewer 22 19 7

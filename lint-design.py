@@ -175,7 +175,7 @@ def write_counts(path, counts):
 
 
 def main(argv):
-    args = [a for a in argv[1:] if not a.startswith("--")]
+    args = [a for i, a in enumerate(argv[1:], 1) if not a.startswith("--") and argv[i - 1] != "--list"]
     root = os.path.abspath(args[0] if args else os.path.join(os.path.dirname(__file__), ".."))
     counts, where = count(root)
     if "--list" in argv:
