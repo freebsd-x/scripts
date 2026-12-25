@@ -1545,6 +1545,87 @@ def s_canvas_anim(work):
         site.close()
 
 
+def s_web_pointer(work):
+    """What a page's scripts hear of the mouse: a drag with its buttons and moves, also out of
+    the window, over a frame and in one; the wheel, which scrolls unless it's taken; the right
+    and middle buttons; keys by where they are."""
+    frame = b"""<!doctype html><body style="margin:0;background:#cde"><script>
+        for (const t of ["pointerdown", "pointerup", "wheel"]) addEventListener(t, e => { console.log("SAID", "frame", t, e.button, e.buttons, Math.round(e.deltaY || 0)); });
+        addEventListener("pointermove", e => { if (e.buttons) console.log("SAID", "frame", "drag", e.clientX > innerWidth ? "outside" : "inside"); });
+        </script>"""
+    page = b"""<!doctype html><title>Pointer</title><body style="margin:0;height:3000px">
+        <div id=map style="width:600px;height:300px;background:#dec"></div>
+        <iframe src="/frame" style="width:400px;height:200px;border:0;display:block"></iframe>
+        <script>
+        window.say = (...a) => console.log("SAID", ...a);
+        const map = document.getElementById("map");
+        for (const t of ["pointerdown", "pointerup", "gotpointercapture", "lostpointercapture", "click", "auxclick", "contextmenu"])
+            map.addEventListener(t, e => { say("map", t, e.button, e.buttons); if (t === "contextmenu") e.preventDefault(); });
+        let moved = 0, take = true;
+        map.addEventListener("pointerdown", e => { moved = 0; if (take) map.setPointerCapture(e.pointerId); });
+        map.addEventListener("pointermove", e => { if (e.buttons) moved += e.movementX; });
+        map.addEventListener("pointerup", () => say("map moved", moved));
+        map.addEventListener("wheel", e => { say("map wheel", Math.round(e.deltaY), e.ctrlKey); if (take) e.preventDefault(); }, { passive: false });
+        addEventListener("scroll", () => say("scrolled"));
+        for (const t of ["keydown", "keyup"]) addEventListener(t, e => say(t, e.code));
+        addEventListener("keydown", e => { if (e.code === "KeyL") take = false; });
+        </script>""".replace(b"\n        <iframe", b"<iframe")
+    site = FakeWebServer(extra={"/pointer": ("text/html", page), "/frame": ("text/html", frame)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-pointer") as s:
+            s.shell()
+            s.start("xwebview", [os.path.join(base.OUT, "xwebview"), f"http://127.0.0.1:{site.port}/pointer"])
+            wait_for(lambda: on_screen(s, (0xcc, 0xdd, 0xee), "wp") > 5000 and on_screen(s, (0xdd, 0xee, 0xcc), "wp") > 5000, 30, "the page and its frame")
+            ptr, keys = Pointer(), Keys()
+            heard = lambda: re.findall(r"SAID (.*)", s.read_log("xwebview"))
+            def told(what, do):
+                """What the page says after `do`, once `what` is in it."""
+                had = len(heard())
+                do()
+                try:
+                    wait_for(lambda: what in heard()[had:], 5, what)
+                except Failed:
+                    raise Failed(f"{what!r} isn't in {heard()[had:]}")
+                return heard()[had:]
+
+            x, y = 560, 300                      # in the map
+            said = told("map lostpointercapture 0 0", lambda: ptr.drag(x, y, 200, 0))
+            check(said[:2] == ["map pointerdown 0 1", "map gotpointercapture 0 1"], f"a press: {said}")
+            check("map moved 200" in said and "map pointerup 0 0" in said, f"a drag: {said}")
+            # Out of the window on the left, and down over the frame: the map's all the way.
+            said = told("map lostpointercapture 0 0", lambda: ptr.drag(x, y, -500, 0))
+            check("map moved -500" in said, f"a drag out of the window: {said}")
+            said = told("map pointerup 0 0", lambda: ptr.drag(x, y, 0, 250))
+            check(not any(l.startswith("frame") for l in said), f"a drag over the frame: {said}")
+            # In the frame, and out of it.
+            said = told("frame pointerup 0 0 0", lambda: ptr.drag(x, 550, 400, 0))
+            check("frame pointerdown 0 1 0" in said and "frame drag inside" in said and "frame drag outside" in said, f"a drag in a frame: {said}")
+            # The other buttons.
+            def button(code):
+                ptr.to(x, y)
+                ptr._inject(base.INPUT_MOUSE_BUTTON, code, 1)
+                ptr._inject(base.INPUT_MOUSE_BUTTON, code, 0)
+            said = told("map contextmenu 2 0", lambda: button(273))
+            check("map pointerdown 2 2" in said and "map pointerup 2 0" in said and "map click 0 0" not in said, f"the right button: {said}")
+            said = told("map auxclick 1 0", lambda: button(274))
+            check("map pointerdown 1 4" in said and "map click 0 0" not in said, f"the middle button: {said}")
+            # The wheel: taken, it doesn't scroll; left, it does.
+            said = told("map wheel 100 false", lambda: ptr.wheel(x, y, base.WHEEL_NOTCH))
+            check("scrolled" not in said, f"the wheel, taken: {said}")
+            told("frame wheel 0 0 100", lambda: ptr.wheel(x, 550, base.WHEEL_NOTCH))
+            told("keydown KeyL", lambda: keys.press(38))
+            check("keyup KeyL" in heard(), "a key let go")
+            ptr.wheel(x, 300, -base.WHEEL_NOTCH, 3)   # (back to the top)
+            time.sleep(1)
+            told("scrolled", lambda: ptr.wheel(x, 200, base.WHEEL_NOTCH))
+            check(s.procs[-1].poll() is None, "the Browser ended")
+            ptr.close()
+            keys.close()
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+
+
 def s_tab_close(work):
     """A tab's ✕ closes it whatever its page is doing: a tab behind the one shown, the
     one shown while its script never ends, one middle-clicked; the closed one comes back

@@ -193,6 +193,7 @@ SCENARIOS = {
     "websearch": s_websearch,
     "webframes": s_webframes,
     "bookmarks": s_bookmarks,
+    "web-pointer": s_web_pointer,
     "canvas-anim": s_canvas_anim,
     "tab-close": s_tab_close,
     "tab-crash": s_tab_crash,
