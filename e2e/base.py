@@ -395,6 +395,9 @@ class Session:
         return False
 
 
+_seen_ours = {}   # pid → when it started, of processes session_pids() knew as this run's
+
+
 def session_pids(pattern, exact=False):
     """Processes matching `pattern` that belong to this run: they carry its
     XBUS_SOCKET (everything the headless compositor starts inherits it). A live
@@ -407,9 +410,16 @@ def session_pids(pattern, exact=False):
         env = subprocess.run(["procstat", "-e", pid], capture_output=True, text=True)
         # (For about one process in 30 the kernel says ENOMEM for as long as it runs:
         # then it's this run's if this script is what started it.)
-        if mine in env.stdout.split() or ("Cannot allocate memory" in env.stderr and started_by_us(pid)):
+        # Or if it was before: what started it may have ended since (the shell, crashed).
+        hidden = "Cannot allocate memory" in env.stderr
+        if mine in env.stdout.split() or (hidden and (started_by_us(pid) or _seen_ours.get(pid) == started_at(pid))):
+            _seen_ours[pid] = started_at(pid)
             out.append(pid)
     return out
+
+
+def started_at(pid):
+    return subprocess.run(["ps", "-o", "lstart=", "-p", pid], capture_output=True, text=True).stdout.strip() or "gone"
 
 
 def started_by_us(pid):
