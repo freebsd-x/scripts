@@ -320,7 +320,7 @@ class Session:
     def env(self, **extra):
         # FBX_NO_AUDIO: nothing here should play through the real sound card.
         # FBX_NO_SYSLOG: a test's events stay out of the computer's /var/log/freebsdx.log.
-        e = dict(os.environ, HOME=self.home, FBX_NO_AUDIO="1", FBX_NO_SYSLOG="1", XDG_RUNTIME_DIR=self.runtime,
+        e = dict({"FBX_FIRST_START": "/nonexistent"} | dict(os.environ), HOME=self.home, FBX_NO_AUDIO="1", FBX_NO_SYSLOG="1", XDG_RUNTIME_DIR=self.runtime,
                  # No test talks to the real computer's root service (it can restart it).
                  XSESSIOND_SOCK=os.path.join(self.runtime, "no-xsessiond"),
                  # Nor the real Bluetooth service (a test could turn the adapter off,

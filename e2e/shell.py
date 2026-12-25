@@ -2251,3 +2251,24 @@ def s_installer(work):
     finally:
         for k in ("FBX_ACCOUNTS_ETC", "FBX_INSTALL_HELPER", "FBX_INSTALL_STATUS"):
             os.environ.pop(k, None)
+
+
+def s_first_start(work):
+    """The language and keyboard the computer was set up with (the installer's first-start
+    file) are the desktop's until its person chooses: the keys a password is typed with at the
+    sign-in screen are the ones it was made with. A person's own choice wins; a file that says
+    nonsense changes nothing."""
+    said = os.path.join(work, "first-start")
+    os.environ["FBX_FIRST_START"] = said
+    try:
+        for name, text, own, want in (("fs-set", "locale=ko_KR.UTF-8\nkeyboard=us:dvorak\n", None, ("ko_KR.UTF-8", "us", "dvorak")),
+                                      ("fs-own", "locale=ko_KR.UTF-8\nkeyboard=us:dvorak\n", "keymap.layout=de\n", ("ko_KR.UTF-8", "de", "")),
+                                      ("fs-odd", "locale=xx\nkeyboard=;;\n", None, ("en_US.UTF-8", "us", ""))):
+            with open(said, "w") as f:
+                f.write(text)
+            with Session(work, name, config=own) as s:
+                log = lambda: s.read_log("compositor")
+                wait_for(lambda: f"LocaleService: locale = {want[0]}" in log(), 8, f"{want[0]} in {name}")
+                wait_for(lambda: f"KeymapService: layout '{want[1]}' variant '{want[2]}'" in log(), 8, f"{want[1]}({want[2]}) in {name}")
+    finally:
+        os.environ.pop("FBX_FIRST_START", None)
