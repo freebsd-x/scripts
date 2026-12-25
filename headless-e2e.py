@@ -204,6 +204,7 @@ SCENARIOS = {
     "assistant-copied": s_assistant_copied,
     "assistant-notices": s_assistant_notices,
     "assistant-morning": s_assistant_morning,
+    "assistant-look": s_assistant_look,
     "assistant-korean": s_assistant_korean,
     "assistant-settings": s_assistant_settings,
     "assistant-clock": s_assistant_clock,
