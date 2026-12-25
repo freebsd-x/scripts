@@ -1619,6 +1619,76 @@ def s_tab_close(work):
         site.close()
 
 
+def s_tab_keys(work):
+    """Ctrl+1..9, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+W and a click on a tab work whatever the
+    page shown is doing: here its script never ends. Ctrl+W on the only tab closes the window."""
+    GREEN, BLUE, RED = (40, 180, 60), (40, 40, 220), (210, 40, 40)
+    rgb = lambda c: "rgb(%d,%d,%d)" % c
+    links = "".join(f"<a href={to} style='display:block;height:300px;background:{rgb(GREEN)}'>{to}</a>" for to in ("/two", "/stuck"))
+    one = f"<!doctype html><title>Tab One</title><body style='margin:0'>{links}".encode()
+    two = f"<!doctype html><title>Tab Two</title><body style='margin:0;height:100vh;background:{rgb(BLUE)}'>".encode()
+    stuck = (f"<!doctype html><title>Stuck</title><body style='margin:0;height:100vh;background:{rgb(RED)}'>"
+             "<script>addEventListener('mousedown', () => { fetch('/is-stuck'); setTimeout(() => { for (;;); }, 1000); })</script>").encode()
+    site = FakeWebServer(extra={"/one": ("text/html", one), "/two": ("text/html", two), "/stuck": ("text/html", stuck),
+                                "/is-stuck": ("text/plain", b"")})
+    browser = os.path.join(base.OUT, "browser")
+    TOP = 186 - 84
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "tab-keys") as s:
+            s.start("xshell", [os.path.join(base.OUT, "xshell")])
+            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            time.sleep(2.0 * base.TIME_SCALE)
+            tabs = lambda: len(session_pids(browser))
+            b = AppDriver(s, "browser", f"http://127.0.0.1:{site.port}/one")
+            wait_for(lambda: on_screen(s, GREEN, "tk0") > 20000, 20, "the first page")
+            ptr = Pointer()
+
+            def behind(path, y):
+                """The link's page in a tab behind (Ctrl+click), right after the first."""
+                asked = site.requests.count(path)
+                ptr.to(660, 186 + y)
+                time.sleep(0.2)
+                for down in (1, 0):
+                    ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, INPUT_MOUSE_BUTTON, BTN_LEFT, down, 2, 0)))
+                    time.sleep(0.1)
+                wait_for(lambda: site.requests.count(path) > asked, 15, f"{path} to be asked for")
+                time.sleep(3.0 * base.TIME_SCALE)
+
+            def shows(colour, what):
+                wait_for(lambda: on_screen(s, colour, "tk") > 20000, 5, what)
+                time.sleep(0.3)
+
+            behind("/two", 100)
+            behind("/stuck", 400)                               # one, stuck, two
+            check(tabs() == 3, f"three tabs: {tabs()}")
+            b.key(3, ctrl=True)
+            shows(RED, "Ctrl+2: the page that gets stuck")
+            ptr.click(960, 500)
+            wait_for(lambda: "/is-stuck" in site.requests, 10, "the page to say it's getting stuck")
+            time.sleep(2.0 * base.TIME_SCALE)
+            back = lambda: (b.key(3, ctrl=True), shows(RED, "Ctrl+2: the stuck page again"))
+            for code, shift, colour, what in ((15, False, BLUE, "Ctrl+Tab"), (15, True, GREEN, "Ctrl+Shift+Tab"), (2, False, GREEN, "Ctrl+1"), (10, False, BLUE, "Ctrl+9")):
+                b.key(code, ctrl=True, shift=shift)
+                shows(colour, f"{what} away from the stuck page")
+                back()
+            ptr.click(360 + 6 + 100, TOP + 23)
+            shows(GREEN, "a click on the first tab, away from the stuck page")
+            back()
+            b.key(17, ctrl=True)
+            shows(BLUE, "Ctrl+W to close the stuck tab and show the next")
+            wait_for(lambda: tabs() == 2, 8, "the stuck page's process to end")
+            b.key(17, ctrl=True)
+            shows(GREEN, "Ctrl+W to close a page that isn't stuck")
+            wait_for(lambda: tabs() == 1, 5, "its process to end")
+            b.key(17, ctrl=True)
+            wait_for(lambda: tabs() == 0 and on_screen(s, GREEN, "tk9") < 1000, 5, "Ctrl+W on the only tab to close the window")
+            ptr.close()
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_tab_crash(work):
     """A tab whose process ends by itself (a crash) takes no other tab with it: the one in
     front gives its place to the next, minimized if it was; one behind just goes. It comes

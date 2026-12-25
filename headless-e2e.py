@@ -188,6 +188,7 @@ SCENARIOS = {
     "canvas-anim": s_canvas_anim,
     "tab-close": s_tab_close,
     "tab-crash": s_tab_crash,
+    "tab-keys": s_tab_keys,
     "tab-session": s_tab_session,
     "select": s_select,
     "webpdf": s_webpdf,
