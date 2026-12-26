@@ -781,5 +781,17 @@ def quick_tiles(s, d):
     wait_for(lambda: control_at(s, d, "Choose the tiles"), 5, "Back to the tiles")
 
 
-__all__ = [n for n in dir() if not n.startswith('_') and n not in ('OUT', 'TIME_SCALE')]
+def answer_picker(shell, path):
+    """The file picker's answer to the app that asks, as the shell gives it; None: cancelled.
+    `shell` is a connection that has said it's the shell."""
+    PICK, until = "com.freebsdx.FileChooser", time.time() + 5
+    while time.time() < until:
+        data = shell.recv(1 << 16)
+        if len(data) == struct.calcsize(XBUS_FMT) and PICK.encode() in data and struct.unpack_from("<I", data, 40)[0] == 0x04:
+            rid = struct.unpack_from("<I", data, 48)[0]
+            said = struct.pack("<4I", 5, rid, 0 if path else 1, 1 if path else 0) + (path or "").encode()
+            return shell.send(xbus_msg(PICK, 0x05, said.ljust(256, b"\0")), socket.MSG_EOR)
+    raise Failed("the picker wasn't asked for")
 
+
+__all__ = [n for n in dir() if not n.startswith('_') and n not in ('OUT', 'TIME_SCALE')]

@@ -1,5 +1,6 @@
 """The desktop shell: taskbar, Start, Quick Settings, notices, sign-in and Settings."""
 
+import contextlib
 from . import base
 from .base import *  # the plumbing, and the modules it imports
 
@@ -2039,6 +2040,22 @@ def s_accounts(work):
             ours = os.path.join(ROOT, "core", "xserver", "data", "faces", "cat.png")
             check(open(face, "rb").read() == open(ours, "rb").read(), "it isn't the picture chosen")
             check(oct(os.stat(face).st_mode & 0o777) == "0o644", "the sign-in screen can't read it")
+
+            # And one of your own, chosen in the picker (it did nothing: the answer has the
+            # desktop's number for the request, not the app's). Cancelled, it stays.
+            own = os.path.join(work, "own.png")
+            shutil.copy(os.path.join(ROOT, "core", "xserver", "data", "faces", "cup.png"), own)
+            with contextlib.closing(connect()) as shell:
+                shell.settimeout(5)
+                shell.send(render_msg(999, SHELL_SURFACE_CREATED), socket.MSG_EOR)
+                time.sleep(0.5)
+                press("Choose a picture of yours")
+                answer_picker(shell, None)
+                time.sleep(0.5 * base.TIME_SCALE)
+                check(open(face, "rb").read() == open(ours, "rb").read(), "cancelled, the picture changed")
+                press("Choose a picture of yours")
+                answer_picker(shell, own)
+                wait_for(lambda: open(face, "rb").read() == open(own, "rb").read(), 10, "the picture of one's own")
 
             # Another person: what's wrong is said first; then added, then removed with their files.
             st.reveal("Add Person")                  # (its last button: all of the form in view)
