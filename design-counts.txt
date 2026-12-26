@@ -24,6 +24,7 @@ MusicPlayer 0 0 0
 Notes 0 0 0
 PDFViewer 5 0 0
 Recovery 0 0 0
+Scene3D 13 0 0
 Settings 0 0 0
 TaskManager 4 0 0
 Terminal 23 8 1
