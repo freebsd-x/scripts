@@ -5214,6 +5214,61 @@ def s_app_system(work):
         check("Uninstalled Acorn, its data too" in log and "Uninstalled Pebble, its data kept" in log, "the uninstalls aren't in the log")
 
 
+def s_editor_selection(work):
+    """Text Editor with text selected: typed over, deleted, and another, shorter tab shown.
+    The status line counts what's selected, and once ended the editor each of these ways."""
+    with Session(work, "editor-selection", strict=True) as s:
+        s.shell()
+        ed = MouseDriver(s, "texteditor")
+
+        def ctrl(code):
+            ed.key(code, ctrl=True)
+            time.sleep(0.6 * base.TIME_SCALE)
+
+        def select_all(n):
+            ctrl(30)                                              # Ctrl+A
+            wait_for(lambda: any(f"({n} selected)" in t for t in ed.texts()), 5, f"{n} selected: {ed.texts()[-6:]}")
+
+        def alive(after):
+            time.sleep(0.5 * base.TIME_SCALE)
+            check(ed.p.poll() is None and "crash:" not in s.read_log("texteditor"), f"the editor ended: {after}")
+        ed.type("some words")
+        select_all(10)
+        ed.type("x")
+        alive("typing over what's selected")
+        check("x" in ed.texts(), f"typed over: {ed.texts()[:12]}")
+        ed.type(" and more")
+        select_all(10)
+        ed.key(14)                                                # Backspace
+        alive("deleting what's selected")
+        check(any(t.startswith("Ln 1, Col 1") and "selected" not in t for t in ed.texts()), f"the status line: {ed.texts()[-6:]}")
+        ed.type("short")
+        ctrl(49)                                                  # Ctrl+N: another tab
+        ed.type("a longer text")
+        select_all(13)
+        ctrl(15)                                                  # Ctrl+Tab: the short one
+        alive("a shorter tab shown")
+        wait_for(lambda: "short" in ed.texts(), 5, f"the first tab: {ed.texts()[:12]}")
+
+
+def s_clipboard_history(work):
+    """Super+V: the texts copied in an app (the Text Editor), each once, the latest first."""
+    with Session(work, "clipboard-history") as s:
+        d = MouseDriver(s, "xshell")
+        app = MouseDriver(s, "texteditor")
+        time.sleep(1.0 * base.TIME_SCALE)
+        for text in ("first", "second"):
+            for code in (30, 0, 30, 46):                          # all (over the one before), typed, all, copied
+                if code: app.key(code, ctrl=True)
+                else: app.type(text)
+                time.sleep(0.6 * base.TIME_SCALE)
+        c = connect()                                             # (Super+V, as the desktop tells the shell)
+        c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 37, 0, 0, 8, 0)))
+        listed = lambda: [as_typed(t) for t in d.texts() if as_typed(t) in ("first", "second")]
+        wait_for(lambda: listed() == ["second", "first"], 8, f"the two texts, each once: {d.texts()[-14:]}")
+        c.close()
+
+
 def s_quick_bluetooth(work):
     """Quick Settings' Bluetooth list (against a made-up xblued, never the computer's own):
     every device, each once, with what's next for it; it stayed on "Loading…" for good.
