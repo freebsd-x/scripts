@@ -922,7 +922,8 @@ def s_advanced_lists(work):
     """The Advanced page's lists change in place: when one goes and one comes elsewhere, the
     keyboard stays on the row it's on (what Enter then removes is that one, not the one that
     took its place); Hide takes the rows away, and Show asks again. A key for remote login is
-    removed after the question, and the other one of the same name stays."""
+    removed after the question, and the other one of the same name stays. And every setting the
+    search knows is on some page."""
     home = os.path.join(work, "advanced-lists", "home")
     os.makedirs(os.path.join(home, ".ssh"), mode=0o700, exist_ok=True)
     allowed = os.path.join(home, ".ssh", "authorized_keys")
@@ -942,6 +943,11 @@ def s_advanced_lists(work):
         put(b"FBX_TWO")
         st = MouseDriver(s, "settings_app", "--open", "advanced")
         has = lambda what: what in {t.strip() for t in st.texts()}
+
+        # What Start's search finds in Settings is there: Settings tells its log of one it hasn't.
+        st.screen()
+        lost = [l for l in s.read_log("settings_app").splitlines() if "is in the list, but on no page" in l]
+        check(not lost, f"the search finds settings that are nowhere: {lost}")
 
         def press(name):
             at = [c for c in controls(st) if c[6] == name]
