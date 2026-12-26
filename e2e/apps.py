@@ -1050,6 +1050,21 @@ def s_editor_tabs(work):
         ctrl(15)
         shows("two", "the second tab's text after undo in the first")
 
+        # With the keyboard alone: back with Shift+Tab to the first's tab, and Enter opens it.
+        ed.screen()
+        block = s.read_log("texteditor").rsplit("[ui-dump] begin", 1)[1]
+        stops = [(kind, name) for kind, name in re.findall(r"control [^ ]+ (?:in|out) ([^|\n]*)\|[^|\n]*\|([^\n]*)", block)]
+        tab = next((i for i, (_, name) in enumerate(stops) if name == "one.c"), None)
+        text = max((i for i, (kind, _) in enumerate(stops) if kind.startswith("Text")), default=None)
+        check(tab is not None and text is not None and tab < text, f"the first's tab can't be reached from the text: {stops}")
+        for _ in range(text - tab):
+            ed.tab(shift=True)
+            time.sleep(0.2 * base.TIME_SCALE)
+        ed.enter()
+        shows("int one;", "the first tab, opened with the keyboard")
+        ctrl(15)
+        shows("two", "the second tab again")
+
         ed.key(122)                                   # the Hangul key
         for c, ch in ((34, "g"), (37, "k"), (31, "s")):
             ed.key(c, ch)
