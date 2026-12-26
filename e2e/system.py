@@ -878,6 +878,23 @@ def s_advanced_page(work):
             wait_for(lambda: "Turn on remote login?" not in st.texts(), 5, "the question to go")
             check(value(login) == "off" and off in st.texts(), f"after Cancel: {value(login)}, {st.texts()[:60]}")
 
+        # The name servers: what's typed stays when they're changed elsewhere. (Kept in the
+        # session's home alone: /etc/resolv.conf is root's.)
+        if not os.access("/etc/resolv.conf", os.W_OK):
+            servers = lambda one, two: struct.pack("<64s64sI120s4x", one, two, 0, b"")
+            DNS = "com.freebsdx.DnsConfig"
+            here = lambda what: any(t.strip() == what for t in st.texts())
+            tell(DNS, 0x02, servers(b"192.0.2.1", b"192.0.2.2"))
+            st.reveal("Name servers (DNS)")
+            wait_for(lambda: here("192.0.2.1") and here("192.0.2.2"), 8, f"the servers set elsewhere: {st.texts()[:60]}")
+            st.press("192.0.2.1")
+            st.key(30, ctrl=True)                               # Ctrl+A
+            st.type("198.51.100.7")
+            wait_for(lambda: here("198.51.100.7"), 5, f"what was typed: {st.texts()[:60]}")
+            tell(DNS, 0x02, servers(b"192.0.2.3", b"192.0.2.4"))
+            time.sleep(1.5 * base.TIME_SCALE)
+            check(here("198.51.100.7") and here("192.0.2.2") and not here("192.0.2.4"), f"what was typed is gone: {st.texts()[:60]}")
+
         # The proxy: what's typed stays when it's changed elsewhere; what isn't being typed follows.
         proxy = lambda host, port: struct.pack("<I48s32sHH64s", 2, b"", host, port, port, b"localhost")
         PROXY = "com.freebsdx.Proxy"
@@ -899,6 +916,43 @@ def s_advanced_page(work):
         time.sleep(1.0 * base.TIME_SCALE)
         tell(PROXY, 0x02, proxy(b"third.example", 8081))         # saved: so it follows again
         wait_for(lambda: shown("third.example") and shown("8081"), 5, f"the next change to show: {st.texts()[:70]}")
+
+
+def s_notices_korean(work):
+    """What the system couldn't do is told in the desktop's language: the firewall and the name
+    servers, which nobody here may change, on a Korean desktop; whole, not cut off."""
+    home = os.path.join(work, "notices-korean", "home")
+    os.makedirs(home, exist_ok=True)
+    with open(os.path.join(home, ".freebsdx-locale"), "w") as f:
+        f.write("ko_KR.UTF-8\n")
+    if os.access("/dev/pf", os.W_OK) or os.access("/etc/resolv.conf", os.W_OK):
+        return                                              # (this user could: nothing of the computer's is a test's to change)
+    with Session(work, "notices-korean") as s:
+        korean = {"FBX_LOCALE": "ko_KR.UTF-8"}              # (as the compositor and the shell start them)
+        shell = MouseDriver(s, "xshell", env=korean)
+        st = MouseDriver(s, "settings_app", "--open", "advanced", env=korean)
+        said = lambda: "".join("".join(shell.texts()).split())   # (a long one is in several lines)
+        why = "FreeBSD-X의 시스템 서비스(xsessiond)가 실행 중이 아닙니다."
+
+        def told(title):
+            wait_for(lambda: "".join(title.split()) in said(), 10, f"{title!r} in {shell.texts()[-20:]}")
+            wait_for(lambda: "".join(why.split()) in said(), 5, f"why, whole: {shell.texts()[-20:]}")
+
+        def press(name):
+            at = [c for c in controls(st) if c[6] == name]
+            check(at, f"no {name}: {controls(st)[:40]}")
+            x, y, w, h = at[0][:4]
+            st.ptr.click(st.ox + x + w // 2, st.oy + y + h // 2)
+
+        wait_for(lambda: any(c[6] == "방화벽" for c in controls(st)), 10, f"the firewall's switch: {controls(st)[:40]}")
+        press("방화벽")
+        told("방화벽을 바꾸지 못했습니다")
+        check("firewall wasn't changed" not in " ".join(shell.texts()), "it's in English")
+        wait_for(lambda: "방화벽을바꾸지못했습니다" not in said(), 15, "the first to go")
+        press("첫 번째 서버 (예: 9.9.9.9)")
+        st.type("9.9.9.9")
+        press("이름 서버 저장")
+        told("이름 서버를 바꾸지 못함")
 
 
 def s_sound_page(work):
