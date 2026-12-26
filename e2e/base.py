@@ -33,6 +33,8 @@ OUT = os.path.join(ROOT, os.environ.get("FBX_OUT", "out"))   # (another build: F
 # Its own XBus socket (the compositor and everything it starts take $XBUS_SOCKET), so
 # it runs beside a live desktop without touching it.
 SOCK = os.environ.get("FBX_E2E_SOCK") or f"/tmp/fbx-e2e-{os.getpid()}.sock"
+if len(os.fsencode(SOCK)) > 103:     # (sun_path's room: the compositor would listen under a name cut short)
+    sys.exit(f"FBX_E2E_SOCK is too long, {len(os.fsencode(SOCK))} characters of at most 103: {SOCK}")
 os.environ["XBUS_SOCKET"] = SOCK
 
 XBUS_MAGIC = 0x58425553

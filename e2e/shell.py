@@ -2167,16 +2167,16 @@ def s_installer(work):
     os.makedirs(os.path.join(accts, "dev"), exist_ok=True)
     helper = os.path.join(accts, "helper")
 
-    def write_helper(fail="", pace=60):
+    def write_helper(fail="", pace=60, bios=0):
         # (Written beside it and moved over: the root service may be starting it.)
         with open(helper + ".new", "w") as f:
-            f.write(HELPER.replace("@FAIL@", fail).replace("@PACE@", str(pace)))
+            f.write(HELPER.replace("@FAIL@", fail).replace("@PACE@", str(pace)).replace("@BIOS@", str(bios)))
         os.chmod(helper + ".new", 0o755)
         os.replace(helper + ".new", helper)
 
     HELPER = (  "#!/bin/sh\n"
                 'if [ "$1" = disks ]; then\n'
-                "    printf 'live\\t1\\nda0\\t32000000000\\tFreeBSD-X is running from this one\\tThe Stick\\n'\n"
+                "    printf 'live\\t1\\nbios\\t@BIOS@\\nda0\\t32000000000\\tFreeBSD-X is running from this one\\tThe Stick\\n'\n"
                 "    printf 'nda0\\t256060514304\\t\\tMade-up Disk 256\\n'\n"
                 "    exit\n"
                 "fi\n"
@@ -2206,6 +2206,16 @@ def s_installer(work):
             send("com.freebsdx.Install", 0x03, b"")
             wait_for(lambda: "DENIED: com.freebsdx.Install" in s.read_log("compositor"), 8, "another program refused")
 
+            # A computer that a BIOS started: said so, and there's no way on.
+            write_helper(bios=1)
+            a = MouseDriver(s, "installer")
+            wait_for(lambda: any("starts with a BIOS" in t for t in a.texts()), 10, f"a BIOS said: {a.texts()[:20]}")
+            a.press("Next")
+            time.sleep(1.0 * base.TIME_SCALE)
+            check(not any("Made-up Disk" in t for t in a.texts()), "past the first page, on a computer with a BIOS")
+            s.procs[-1].terminate()
+            s.procs.pop().wait(10)
+            write_helper(pace=400)
             a = MouseDriver(s, "installer")
             denied = lambda: re.findall(r"[^\n]*DENIED[^\n]*", s.read_log("compositor"))
             before = len(denied())
