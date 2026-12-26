@@ -801,6 +801,69 @@ def s_update_notice(work):
             if v is None: os.environ.pop(k, None)
             else: os.environ[k] = v
 
+def s_update_daily(work):
+    """Once a day the desktop looks for its own and FreeBSD's updates by itself: one notice
+    for what there is, which opens Settings; nothing is installed. Not again the same day,
+    nor when it's switched off, and FreeBSD-X isn't in the notice for other software.
+    (A stand-in for the root updater, which writes down what it was asked.)"""
+    d = os.path.join(work, "update-daily")
+    os.makedirs(d, exist_ok=True)
+    helper, asked, status, log = (os.path.join(d, n) for n in ("updater", "asked", "status", "log"))
+    with open(helper, "w") as f:
+        f.write(f"""#!/bin/sh
+echo "$1" >> '{asked}'; : > '{log}'
+say() {{ printf 'state=%s\\npid=%s\\nwhen=%s\\ninstalled=1.0\\navailable=\\nnote=%s\\n' "$1" $$ "$(date +%s)" "$2" > '{status}.new'; mv '{status}.new' '{status}'; }}
+say checking; sleep 2; say available "Security updates for FreeBSD can be installed."
+""")
+    os.chmod(helper, 0o755)
+    was_asked = lambda: open(asked).read().split() if os.path.exists(asked) else []
+    kept = data_of(os.path.join(d, "home"), "desktop", "notifications")
+    titles = lambda: re.findall(r"^title=(.*)$", open(kept).read(), re.M) if os.path.exists(kept) else []
+    extra = {"FBX_UPDATE_HELPER": helper, "FBX_UPDATE_STATUS": status, "FBX_UPDATE_LOG": log, "FBX_LOOK_AFTER": "2",
+             "FBX_PKG_VERSION_OUTPUT": "freebsd-x-1.0   <   needs updating (remote has 1.1)\n"}
+    saved = {k: os.environ.get(k) for k in (*extra, "FBX_PKG_UPDATES")}
+
+    def login(config=None):
+        """How often the updater was asked while somebody was signed in for a while."""
+        before = len(was_asked())
+        with Session(work, "update-daily", config=config) as s:
+            s.shell()
+            time.sleep(7 * base.TIME_SCALE)
+        return len(was_asked()) - before
+
+    try:
+        os.environ.pop("FBX_PKG_UPDATES", None)
+        os.environ.update(extra)
+        with Session(work, "update-daily") as s:
+            m = MouseDriver(s, "xshell")
+            wait_for(lambda: titles() == ["Security updates for FreeBSD"], 20, f"the notice: {titles()}, asked {was_asked()}")
+            check(was_asked() == ["check"], f"the updater was asked {was_asked()}")
+            m.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 7, 0, 0, 0, 0)))
+            wait_for(lambda: any("Security updates for FreeBSD" in t for t in m.texts()), 10, f"the notice in {m.texts()[:30]}")
+            m.press("Security updates for FreeBSD")
+            wait_for(lambda: session_pids("settings_app", exact=True), 15, "Settings to open")
+            opened = re.findall(r"Launching: [^\n\x1b]*", s.read_log("xshell"))
+            check(opened[-1].endswith("--open updates"), f"not at the updates: {opened[-1:]}")
+            # Opened so (by this script, which can read its window), the updates are in view.
+            st = MouseDriver(s, "settings_app", "--open", "updates")
+            time.sleep(3 * base.TIME_SCALE)                          # (the apps above them have come in)
+            h = st.size()[1]
+            seen = {t.strip(): y for _, y, t in st.screen()}
+            check(0 < seen.get("Look for updates every day", -1) < h and 0 < seen.get("Install", -1) < h, f"the updates aren't in view ({h} high): {seen}")
+        check(login() == 0, "looked again the same day")
+        old = time.time() - 30 * 3600
+        os.utime(log, (old, old))
+        check(login("shell.updates=0\n") == 0, "looked though it's switched off")
+        os.utime(log, (old, old))
+        check(login() == 1, "didn't look the next day")
+        check(was_asked() == ["check", "check"], f"the updater was asked {was_asked()}")
+        check(titles() and set(titles()) == {"Security updates for FreeBSD"}, f"the notices: {titles()}")
+    finally:
+        for k, v in saved.items():
+            if v is None: os.environ.pop(k, None)
+            else: os.environ[k] = v
+
+
 def s_update_terminal(work):
     """Clicked, the update notice opens a Terminal that runs sudo pkg upgrade, so pkg
     asks for the password and whether to go ahead; the window stays to be read. With

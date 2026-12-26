@@ -83,6 +83,7 @@ SCENARIOS = {
     "notifications-page": s_notifications_page,
     "chime": s_chime,
     "update-notice": s_update_notice,
+    "update-daily": s_update_daily,
     "update-terminal": s_update_terminal,
     "emoji": s_emoji,
     "widgets": s_widgets,

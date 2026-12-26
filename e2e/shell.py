@@ -1943,6 +1943,8 @@ def s_accounts(work):
             subprocess.run(["/usr/sbin/pw", "-V", etc, "usermod", "sam", "-h", "0"], input=b"old-secret\n", check=True)
             hash_of = lambda who: next((l.split(":")[1] for l in open(os.path.join(etc, "master.passwd")) if l.startswith(who + ":")), None)
             first = hash_of("sam")
+            with open(os.path.join(accts, "disk-password"), "w") as f:
+                f.write("battery staple")
             vt = os.path.join(accts, "vt.log")
             s.start("xsessiond", [os.path.join(base.OUT, "xsessiond")],
                     XSESSIOND_COMPOSITOR=os.path.realpath(os.path.join(base.OUT, "freebsdx")),
@@ -1997,6 +1999,28 @@ def s_accounts(work):
 
             # Your name. (After the password: not root, pw reads the hashes from passwd,
             # where they're "*", and writes them back; as root it reads master.passwd.)
+            # The encrypted disk's: only the right current one, and one that can be typed at the start.
+            disk = os.path.join(accts, "disk-password")
+            st.reveal("Change Disk Password")
+            fill("Current disk password", "wrong staple")
+            fill("New disk password", "short")
+            fill("New disk password again", "short")
+            press("Change Disk Password")
+            shows("At least 8 letters")
+            fill("New disk password", "er horse")
+            fill("New disk password again", "er horse")
+            press("Change Disk Password")
+            shows("The disk's current password isn't right.", 12)
+            check(open(disk).read() == "battery staple", "a wrong password changed the disk's")
+            fill("Current disk password", "battery staple")
+            press("Change Disk Password")
+            shows("The disk's password has been changed.", 12)
+            check(open(disk).read() == "shorter horse", f"the disk's password is {open(disk).read()!r}")
+            for name in ("compositor", "xsessiond", "settings_app"):
+                check("staple" not in s.read_log(name) and "er horse" not in s.read_log(name), f"the disk's password is in {name}'s log")
+            w, h = st.size()
+            st.ptr.wheel(st.ox + int(w * 0.6), st.oy + h // 2, -base.WHEEL_NOTCH, 40)      # (back to the top)
+
             fill("Your full name", " Q")
             press("Save your name")
             shows("Saved.")
@@ -2381,7 +2405,21 @@ def s_recovery(work):
     status = os.path.join(d, "freebsdx-recovery")
     etc = os.path.join(d, "etc")
     os.makedirs(etc, exist_ok=True)
-    os.environ.update(FBX_ACCOUNTS_ETC=etc, FBX_RECOVERY_DIR=d)
+    # Sam's files, and no stick yet.
+    media = os.path.join(d, "media")
+    os.makedirs(os.path.join(media, "da0s1"), exist_ok=True)
+    os.makedirs(os.path.join(d, "system", "home", "sam", "Pictures"), exist_ok=True)
+    for name, what in (("letter.txt", "dear"), ("Pictures/sea.jpg", "blue" * 100000)):
+        with open(os.path.join(d, "system", "home", "sam", name), "w") as f:
+            f.write(what)
+    os.chmod(os.path.join(d, "system", "home", "sam", "letter.txt"), 0o600)
+
+    def plug(*there):
+        with open(os.path.join(media, "new"), "w") as f:
+            f.write("0 DISK nda0 256060514304 512 hd 0 sc 0\n" + "".join(there))
+        os.rename(os.path.join(media, "new"), os.path.join(media, "conftxt"))
+    plug()
+    os.environ.update(FBX_ACCOUNTS_ETC=etc, FBX_RECOVERY_DIR=d, FBX_TEST_STICKS=media)
     try:
         with Session(work, "recovery-app") as s:
             uid = os.getuid()
@@ -2453,6 +2491,24 @@ def s_recovery(work):
             got = open(asked).read()
             check(re.fullmatch(r"what=password\nlogin=sam\npassword_hash=\$6\$[^\n]{60,}\n", got), f"asked for {got!r}")
             a.press("Done")
+
+            # Sam's files to a stick that's put in now.
+            a.press("Copy files to a USB stick")
+            shows("Put in a USB stick")
+            shows("the copies won't be")
+            plug("0 DISK da0 15518924800 512 hd 255 sc 63\n1 PART da0s1 15517876224 512 i 1 o 1048576 ty fat32lba xs MBR xt 12\n"
+                 "2 LABEL msdosfs/HOLIDAY 15517876224 512 i 0 o 0\n")
+            shows("HOLIDAY")
+            time.sleep(0.6 * base.TIME_SCALE)
+            a.press("Copy")
+            ended("The files are copied", "what=copy\nlogin=sam\nto=da0s1\n")
+            shows("You can take the stick out now.")
+            made = [n for n in os.listdir(os.path.join(media, "da0s1")) if n.startswith("Files of sam ")]
+            check(len(made) == 1, f"on the stick: {made}")
+            made = os.path.join(media, "da0s1", made[0])
+            check(open(os.path.join(made, "letter.txt")).read() == "dear" and
+                  os.path.getsize(os.path.join(made, "Pictures", "sea.jpg")) == 400000, "the copies aren't what was there")
+            a.press("Done")
             a.press("Reinstall FreeBSD-X")
             shows("Programs you added")
             wait_for(lambda: a.press("Reinstall") or any("Reinstalling" in t for t in a.texts()), 10, "it started")
@@ -2477,5 +2533,5 @@ def s_recovery(work):
                 said = s.read_log(name)
                 check("$6$" not in said and "correct horse" not in said and "battery staple" not in said, f"a password is in {name}'s log")
     finally:
-        for k in ("FBX_ACCOUNTS_ETC", "FBX_RECOVERY_DIR"):
+        for k in ("FBX_ACCOUNTS_ETC", "FBX_RECOVERY_DIR", "FBX_TEST_STICKS"):
             os.environ.pop(k, None)
