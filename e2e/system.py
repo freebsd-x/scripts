@@ -1,5 +1,6 @@
 """Power, sleep, idle and the system's own tools."""
 
+import array
 from . import base
 from .base import *  # the plumbing, and the modules it imports
 
@@ -404,6 +405,220 @@ def s_volume(work):
         keys.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, AUDIO_MUTE_KEY, 0, 0, 0, 0)))
         expect((70, 0), "the mute key")
         keys.close()
+
+
+class ExtraOutput:
+    """Stands between an app and the desktop, and lists one output more than there is: chosen,
+    the desktop's sound service refuses it, as it does one that was just unplugged. All else
+    goes through as it is, file descriptors too."""
+    NAME, PATH = "Unplugged Speakers", "/dev/dsp99"
+    AUDIO, LIST = b"com.freebsdx.Audio", 0x03
+
+    def __init__(self):
+        self.path = base.SOCK + ".between"
+        self.listening = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        self.listening.bind(self.path)
+        self.listening.listen(4)
+        self.ends = []
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self):
+        while True:
+            try:
+                app, _ = self.listening.accept()
+            except OSError:
+                return
+            desktop = connect()
+            for end in (app, desktop):
+                for buffer in (socket.SO_SNDBUF, socket.SO_RCVBUF):
+                    end.setsockopt(socket.SOL_SOCKET, buffer, 1 << 20)
+            self.ends += [app, desktop]
+            threading.Thread(target=self._pass, args=(app, desktop, lambda d: d), daemon=True).start()
+            threading.Thread(target=self._pass, args=(desktop, app, self._list), daemon=True).start()
+
+    def _pass(self, a, b, change):
+        try:
+            whole, fds = b"", array.array("i")
+            while True:
+                # A long message can come in parts, the last one marked (MSG_EOR): passed on whole,
+                # and marked again, or those sent close together run into one.
+                part, extra, flags, _ = a.recvmsg(1 << 18, socket.CMSG_SPACE(16 * 4))
+                if not part:
+                    break
+                whole += part
+                for level, kind, data in extra:
+                    if (level, kind) == (socket.SOL_SOCKET, socket.SCM_RIGHTS):
+                        fds.frombytes(data[:len(data) - len(data) % 4])
+                if not flags & socket.MSG_EOR:
+                    continue
+                b.sendmsg([change(whole)], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, fds)] if fds else [], socket.MSG_EOR)
+                for fd in fds:
+                    os.close(fd)
+                whole, fds = b"", array.array("i")
+        except OSError:
+            pass
+        for end in (a, b):              # one gone: so is the other
+            try:
+                end.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def _list(self, data):
+        size = struct.calcsize(XBUS_FMT)
+        if len(data) != size:
+            return data
+        magic, tid, service, opcode, payload = struct.unpack(XBUS_FMT, data)
+        if magic != XBUS_MAGIC or service.split(b"\0")[0] != self.AUDIO or opcode != self.LIST:
+            return data
+        page, total, more, valid = struct.unpack_from("<IIII", payload)
+        if valid:
+            head, rest = (page, total + 1, 1, 1), payload[16:]
+        elif page == total:
+            head = (page, total + 1, 0, 1)
+            rest = struct.pack("<40s16sIII", self.NAME.encode(), self.PATH.encode(), 0, 2, 1)
+        else:
+            return data
+        return struct.pack(XBUS_FMT, magic, tid, service, opcode, struct.pack("<IIII", *head) + rest)
+
+    def close(self):
+        self.listening.close()
+        for end in self.ends:
+            end.close()
+        os.unlink(self.path)
+
+
+def s_sound_page(work):
+    """Settings' Sound page says how it is: the volume and the mute changed from the taskbar,
+    by the mute key or by itself (turned up, it's heard again) show there; every app that
+    plays has a slider of its own, and its percentage follows it; an output that's refused
+    isn't left chosen; and with the microphone blocked it says so."""
+    A = "com.freebsdx.Audio"
+    OPEN, CLOSE, GET, SET, SET_APP, LIST_STREAMS = 0x01, 0x02, 0x06, 0x07, 0x08, 0x09
+    LEAVE_SHELL, AUDIO_MUTE_KEY = 0xFF, 34
+
+    def ask(opcode, payload=b""):
+        r = call(A, opcode, payload)
+        check(r is not None, f"Audio {opcode:#x} wasn't answered")
+        return struct.unpack(XBUS_FMT, r[:struct.calcsize(XBUS_FMT)])[4]
+
+    state = lambda: struct.unpack_from("<II", ask(GET))        # (volume, muted)
+    set_volume = lambda level, muted: ask(SET, struct.pack("<II248x", level, muted))
+
+    def app_volumes():
+        """{stream: volume}, as the desktop has them."""
+        found, page = {}, 0
+        while page < 16:
+            _, _, more, valid, stream, volume = struct.unpack_from("<IIIIII", ask(LIST_STREAMS, struct.pack("<I", page)))
+            if valid:
+                found[stream] = volume
+            if not more:
+                break
+            page += 1
+        return found
+
+    def value(d, kind, name):
+        return next((c[5] for c in controls(d) if c[4] == kind and c[6] == name), None)
+
+    def slide(d, c, part):
+        """A press on a slider, so far along it."""
+        d.ptr.click(d.ox + c[0] + int(c[2] * part), d.oy + c[1] + c[3] // 2)
+        time.sleep(0.4 * base.TIME_SCALE)
+
+    with Session(work, "sound-page") as s:
+        between = ExtraOutput()
+        keys = connect()
+        playing = connect()                                 # three apps' sounds: open while it is
+        threading.Thread(target=lambda: [None for _ in iter(lambda: _quiet_recv(playing), b"")], daemon=True).start()
+        try:
+            set_volume(40, 0)
+            for stream, level in ((7001, 20), (7002, 50), (7003, 90)):
+                with tempfile.TemporaryFile() as ring:
+                    ring.truncate(65536)
+                    socket.send_fds(playing, [xbus_msg(A, OPEN, struct.pack("<IIIII", 48000, 2, 16, 65536, 0), stream)], [ring.fileno()])
+                wait_for(lambda: stream in app_volumes(), 5, f"stream {stream} to open")
+                ask(SET_APP, struct.pack("<II248x", stream, level))
+
+            st = MouseDriver(s, "settings_app", "--open", "sound", env={"XBUS_SOCKET": between.path})
+            volume = lambda: value(st, "Slider", "Output Volume")
+            muted = lambda: value(st, "Switch", "Mute")
+            wait_for(lambda: volume() == "40%", 8, f"the volume as it is: {controls(st)[:30]}")
+            check(muted() == "off", f"muted: {muted()}")
+
+            # Changed elsewhere: by what the taskbar sends, the mute key, and being turned up.
+            set_volume(65, LEAVE_SHELL)
+            wait_for(lambda: volume() == "65%", 5, f"65% set from the taskbar, not {volume()}")
+            keys.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, AUDIO_MUTE_KEY, 0, 0, 0, 0)))
+            wait_for(lambda: muted() == "on", 5, "the mute key's mute to show")
+            set_volume(70, LEAVE_SHELL)
+            wait_for(lambda: (volume(), muted()) == ("70%", "off"), 5, f"heard again at 70%, not {volume()}, {muted()}")
+
+            # Changed here: the desktop has it, and the page still says the same.
+            slide(st, next(c for c in controls(st) if c[4] == "Slider" and c[6] == "Output Volume"), 0.3)
+            wait_for(lambda: 20 <= state()[0] <= 40, 3, f"the slider's level, not {state()}")
+            wait_for(lambda: volume() == f"{state()[0]}%", 3, f"the page to say {state()[0]}%, not {volume()}")
+            x, y, w, h = next(c for c in controls(st) if c[4] == "Switch" and c[6] == "Mute")[:4]
+            st.ptr.click(st.ox + x + w // 2, st.oy + y + h // 2)
+            wait_for(lambda: state()[1] == 1 and muted() == "on", 5, f"muted here: {state()}, the switch {muted()}")
+            set_volume(LEAVE_SHELL, 0)
+            wait_for(lambda: muted() == "off", 5, "the mute taken away elsewhere to show")
+
+            # An output that's refused: what was chosen is chosen again.
+            chosen = lambda: [c[6] for c in controls(st) if c[4] == "Radio" and c[5] == "selected" and c[6] not in inputs]
+            inputs = ("Automatic", "Built-in Microphone")
+            wait_for(lambda: value(st, "Radio", between.NAME) == "unselected", 5, f"the extra output: {controls(st)[:30]}")
+            before = chosen()
+            refused = s.read_log("compositor").count(f"{between.PATH} refused")
+            st.press(between.NAME)
+            wait_for(lambda: s.read_log("compositor").count(f"{between.PATH} refused") > refused, 5, "it to be asked for, and refused")
+            wait_for(lambda: chosen() == before, 5, f"{before} to be chosen again, not {chosen()}")
+            time.sleep(0.6 * base.TIME_SCALE)
+            check(chosen() == before, f"and to stay: {chosen()}")
+            st.press(between.NAME)                          # it can be tried again
+            wait_for(lambda: s.read_log("compositor").count(f"{between.PATH} refused") > refused + 1, 5, "it to be asked for again")
+
+            # Every app that plays, each with a slider; its percentage follows.
+            st.reveal("App Volumes")
+            said = lambda: [m for t in st.texts() if (m := re.fullmatch(r"([^:]+): (\d+)%", t.strip()))]
+            levels = lambda: sorted(int(m.group(2)) for m in said())
+            sliders = lambda: [c for c in controls(st) if c[4] == "Slider" and c[6] in {m.group(1) for m in said()}]
+            wait_for(lambda: levels() == [20, 50, 90], 5, f"the three apps' levels, not {levels()}")
+            for _ in range(8):                              # (all three in view)
+                if len(sliders()) == 3:
+                    break
+                st.ptr.wheel(st.ox + int(st.size()[0] * 0.6), st.oy + st.size()[1] // 2, WHEEL_NOTCH, 1)
+                time.sleep(0.3 * base.TIME_SCALE)
+            check(sorted(c[5] for c in sliders()) == ["20%", "50%", "90%"], f"their sliders: {sliders()}")
+            slide(st, next(c for c in sliders() if c[5] == "90%"), 0.7)
+            now = wait_for(lambda: (v := app_volumes())[7003] != 90 and v, 3, "the third app's volume to change")
+            check(60 <= now[7003] <= 80 and (now[7001], now[7002]) == (20, 50), f"another app's changed: {now}")
+            wait_for(lambda: levels() == sorted(now.values()), 3, f"the page to say {now}, not {levels()}")
+            # (Asked for again with the volume's next change, as the page does.)
+            for stream in (7001, 7002, 7003):
+                playing.send(xbus_msg(A, CLOSE, struct.pack("<I", stream)))
+            wait_for(lambda: not app_volumes(), 5, "the sounds to end")
+            set_volume(45, LEAVE_SHELL)
+            wait_for(lambda: any(t.strip() == "No active streams" for t in st.texts()), 5, f"no app playing: {st.texts()[:60]}")
+
+            # The microphone blocked: said, instead of a choice.
+            keys.send(render_msg(999, SHELL_SURFACE_CREATED))   # (the switch is the shell's)
+            time.sleep(0.5)
+            keys.send(xbus_msg("com.freebsdx.Privacy", 0x03, struct.pack("<I", 1) + b"\0" * 252))
+            time.sleep(0.5)
+            set_volume(50, LEAVE_SHELL)
+            wait_for(lambda: any(t.strip().startswith("No microphone (or") for t in st.texts()), 5, f"the microphone, blocked: {st.texts()[:60]}")
+            check(value(st, "Radio", "Automatic") is None, "a blocked microphone can be chosen")
+        finally:
+            playing.close()
+            keys.close()
+            between.close()
+
+
+def _quiet_recv(s):
+    """The next message, or b"" once the socket is closed."""
+    try:
+        return s.recv(4096)
+    except OSError:
+        return b""
 
 
 def s_chime(work):

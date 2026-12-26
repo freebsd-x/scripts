@@ -79,6 +79,7 @@ SCENARIOS = {
     "microphone": s_microphone,
     "sound-outputs": s_sound_outputs,
     "volume": s_volume,
+    "sound-page": s_sound_page,
     "chime": s_chime,
     "update-notice": s_update_notice,
     "update-terminal": s_update_terminal,

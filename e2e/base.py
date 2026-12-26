@@ -763,6 +763,14 @@ def control_at(s, d, label):
     return None
 
 
+def controls(d):
+    """What can be pressed or typed in, in a window: [(x, y, w, h, kind, value, name)]."""
+    d.screen()
+    block = d.s.read_log(d.name).rsplit("[ui-dump] begin", 1)[1]
+    return [(int(x), int(y), int(w), int(h), kind, value, name) for x, y, w, h, kind, value, name in
+            re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in ([^|\n]*)\|([^|\n]*)\|([^\n]*)", block)]
+
+
 def quick_tiles(s, d):
     """Open Quick Settings on its tiles: the sound icon opens it on the sound outputs
     (with the volume), and Back goes to the tiles."""
