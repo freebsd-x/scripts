@@ -918,6 +918,79 @@ def s_emoji(work):
         check(open(kept, encoding="utf-8").read().split() == was, "one that wasn't typed is remembered")
 
 
+def s_leaving_waits(work):
+    """Sign Out with something unsaved open: the apps are asked to close, and the desktop
+    waits for the one that has a question. Cancel keeps it all; a second Sign Out doesn't
+    begin anew; one that hangs isn't waited for; answered, or Anyway, it goes on."""
+    out = "Sign out asked for"
+    with Session(work, "leaving-waits") as s:
+        sh = MouseDriver(s, "xshell")
+
+        def shows(d, what, secs=8):
+            wait_for(lambda: any(t.strip() == what for t in d.texts()), secs, f"{what!r} in {d.texts()[-30:]}")
+
+        def gone(what):
+            wait_for(lambda: not any(t.strip() == what for t in sh.texts()), 8, f"{what!r} still there")
+
+        def press(label):
+            sh.screen()
+            block = s.read_log("xshell").rsplit("[ui-dump] begin", 1)[1]
+            hits = [(int(x) + int(w) // 2, int(y) + int(h) // 2) for x, y, w, h, l in
+                    re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in [^|\n]*\|([^\n]*)", block) if l.split("|")[-1] == label]
+            check(hits, f"no control {label!r}")
+            sh.ptr.click(sh.ox + hits[-1][0], sh.oy + hits[-1][1])
+            time.sleep(0.8 * base.TIME_SCALE)
+
+        def sign_out():
+            sh.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 53, 0, 0, 0, 0)))
+            shows(sh, "Task Manager")
+            press("Sign Out")
+            shows(sh, "Sign out?")
+            press("Sign Out")
+
+        def left():
+            return out in s.read_log("compositor")
+        path = os.path.join(s.home, "memo.txt")
+        with open(path, "w") as f: f.write("one")
+        ed = MouseDriver(s, "texteditor", "--open", path)
+        time.sleep(0.5 * base.TIME_SCALE)
+        ed.type("two")
+        time.sleep(0.3 * base.TIME_SCALE)
+        still = "memo.txt — Text Editor is still open"
+
+        sign_out()
+        shows(ed, "Save changes to memo.txt?")
+        shows(sh, still)
+        check(not left(), "signed out with something unsaved")
+        sign_out()                                                # again, while it waits
+        time.sleep(1.0 * base.TIME_SCALE)
+        check(ed.texts().count("Save changes to memo.txt?") == 1, f"asked twice: {ed.texts()}")
+        press("Cancel")
+        gone(still)
+        ed.press("Cancel")
+        time.sleep(1.5 * base.TIME_SCALE)
+        check(not left() and ed.p.poll() is None and "twoone" in "".join(ed.texts()), f"Cancel didn't keep it: {ed.texts()[:12]}")
+
+        os.kill(ed.p.pid, signal.SIGSTOP)                         # it hangs: not waited for
+        sign_out()
+        wait_for(left, 12, "to go on without an app that hangs")
+        os.kill(ed.p.pid, signal.SIGCONT)
+
+    for how in ("answered", "anyway"):
+        with Session(work, "leaving-waits-" + how) as s:
+            sh = MouseDriver(s, "xshell")
+            ed = MouseDriver(s, "texteditor")
+            time.sleep(0.5 * base.TIME_SCALE)
+            ed.type("two")
+            sign_out()
+            shows(ed, "Save changes to Untitled?")
+            shows(sh, "Untitled — Text Editor is still open")
+            check(not left(), "signed out with something unsaved")
+            if how == "answered": ed.press("Don't Save")
+            else: press("Sign Out Anyway")
+            wait_for(left, 10, f"to go on once it's {how}")
+
+
 def s_secure_keys(work):
     """Ctrl+Alt+Del and Ctrl+Alt+Esc (as the compositor gives them, SecureMenu): over the whole
     screen, Lock / Sign Out / Task Manager (Switch user only where there's desktop mode);

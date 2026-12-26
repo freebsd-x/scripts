@@ -195,6 +195,7 @@ SCENARIOS = {
     "first-start": s_first_start,
     "switch-user": s_switch_user,
     "secure-keys": s_secure_keys,
+    "leaving-waits": s_leaving_waits,
     "calculator": s_calculator,
     "maps": s_maps,
     "printing": s_printing,
