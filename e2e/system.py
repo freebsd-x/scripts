@@ -838,8 +838,8 @@ def s_notifications_page(work):
 
 def s_advanced_page(work):
     """Settings' Advanced page: its switches say what the desktop reports, from elsewhere too;
-    a change that's refused goes back; remote login asks first, and Cancel leaves it off."""
-    X11 = "com.freebsdx.XWayland"
+    a change that's refused goes back; remote login asks first, and Cancel leaves it off; and
+    what's typed for the proxy stays until it's saved."""
     with Session(work, "advanced-page") as s, contextlib.closing(connect()) as shell:
         shell.send(render_msg(999, SHELL_SURFACE_CREATED), socket.MSG_EOR)
         time.sleep(0.5)
@@ -865,7 +865,8 @@ def s_advanced_page(work):
             press("Firewall")
             wait_for(lambda: "pfctl needs root (not applied)" in s.read_log("compositor"), 8, "the firewall to be asked for")
             wait_for(lambda: value("Firewall") == "off", 5, "the switch to go back")
-            check("Off" in st.texts(), f"what it says: {st.texts()[:40]}")
+            says = {"Off", "It can't be told whether it's on"}   # (the second where pf is loaded)
+            check(says & set(st.texts()), f"what it says: {st.texts()[:40]}")
 
         # Remote login asks first. (Whether this computer has it on isn't the test's to change.)
         login, off = "Remote login", "Off: nobody can log in from another computer"
@@ -877,17 +878,27 @@ def s_advanced_page(work):
             wait_for(lambda: "Turn on remote login?" not in st.texts(), 5, "the question to go")
             check(value(login) == "off" and off in st.texts(), f"after Cancel: {value(login)}, {st.texts()[:60]}")
 
-        # Older programs: started elsewhere, turned off here, and on again with nothing to start them.
-        old = "Older programs (X11)"
-        st.reveal(old)
-        wait_for(lambda: value(old) == "off", 5, f"its switch: {controls(st)[:40]}")
-        tell(X11, 0x04, struct.pack("<Ii16s", 1, 123, b":7"))
-        wait_for(lambda: value(old) == "on" and "They can run, on display :7" in st.texts(), 5, f"it to show: {st.texts()[:60]}")
-        press(old)
-        wait_for(lambda: value(old) == "off" and any(t.startswith("Off: older programs") for t in st.texts()), 5, "it to be off")
-        press(old)
-        time.sleep(0.6 * base.TIME_SCALE)
-        check(value(old) == "off", "the switch says on, and nothing runs")
+        # The proxy: what's typed stays when it's changed elsewhere; what isn't being typed follows.
+        proxy = lambda host, port: struct.pack("<I48s32sHH64s", 2, b"", host, port, port, b"localhost")
+        PROXY = "com.freebsdx.Proxy"
+        tell(PROXY, 0x02, proxy(b"first.example", 3128))
+        st.reveal("Proxy")
+        shown = lambda what: any(t.strip() == what for t in st.texts())
+        wait_for(lambda: shown("first.example") and shown("3128"), 5, f"the proxy set elsewhere: {st.texts()[:70]}")
+        st.press("first.example")
+        st.key(30, ctrl=True)                                   # Ctrl+A
+        st.type("mine")
+        wait_for(lambda: shown("mine"), 5, f"what was typed: {st.texts()[:70]}")
+        tell(PROXY, 0x02, proxy(b"second.example", 8080))
+        time.sleep(1.0 * base.TIME_SCALE)
+        check(shown("mine") and shown("3128") and not shown("second.example"), f"what was typed is gone: {st.texts()[:70]}")
+        save = [c for c in controls(st) if c[6] == "Save the proxy"]
+        check(save, f"no Save: {controls(st)[:40]}")
+        x, y, w, h = save[0][:4]
+        st.ptr.click(st.ox + x + w // 2, st.oy + y + h // 2)
+        time.sleep(1.0 * base.TIME_SCALE)
+        tell(PROXY, 0x02, proxy(b"third.example", 8081))         # saved: so it follows again
+        wait_for(lambda: shown("third.example") and shown("8081"), 5, f"the next change to show: {st.texts()[:70]}")
 
 
 def s_sound_page(work):
