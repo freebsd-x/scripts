@@ -1,6 +1,8 @@
 """Power, sleep, idle and the system's own tools."""
 
 import array
+import contextlib
+from unittest import mock
 from . import base
 from .base import *  # the plumbing, and the modules it imports
 
@@ -485,6 +487,124 @@ class ExtraOutput:
         for end in self.ends:
             end.close()
         os.unlink(self.path)
+
+
+def s_notifications_page(work):
+    """Settings' Notifications page: the quiet hours keep their minutes when something else of
+    them is changed here; a switch pressed with the keyboard keeps it; an app that has sent its
+    first is there, once and in both lists, after the next change; Do Not Disturb turned on
+    elsewhere shows; and what there's no room to keep goes back."""
+    N, SCHEDULE, DND = "com.freebsdx.Notification", "com.freebsdx.NotifSchedule", "com.freebsdx.DoNotDisturb"
+    POST, MUTE, SENDERS = 0x01, 0x03, 0x0D
+
+    log = os.path.join(work, "notifications-page.spoken")
+    with mock.patch.dict(os.environ, FBX_READER_LOG=log), \
+         Session(work, "notifications-page", config="a11y.screen_reader=1\n") as s, contextlib.closing(connect()) as shell:
+        shell.settimeout(2)                                 # (whose these are to read and change)
+        shell.send(render_msg(999, SHELL_SURFACE_CREATED), socket.MSG_EOR)
+        time.sleep(0.5)
+
+        def tell(service, opcode, payload=b"", tid=0):
+            shell.send(xbus_msg(service, opcode, payload.ljust(256, b"\0"), tid), socket.MSG_EOR)
+
+        def ask(service, opcode, payload=b"", tid=[5000]):
+            tid[0] += 1
+            tell(service, opcode, payload, tid[0])
+            until = time.time() + 3
+            while time.time() < until:
+                data = shell.recv(1 << 16)
+                if len(data) == struct.calcsize(XBUS_FMT):
+                    magic, got, _, _, answer = struct.unpack(XBUS_FMT, data)
+                    if magic == XBUS_MAGIC and got == tid[0]:
+                        return answer
+            check(False, f"{service} {opcode:#x} wasn't answered")
+
+        def post(app):
+            check(call(N, POST, struct.pack("<II48s156s44s", 0, 1000, b"Hello", b"from " + app.encode(), app.encode())) is not None, "Post wasn't answered")
+
+        def muted():
+            """{app: muted}, as the desktop has them."""
+            found, i = {}, 0
+            while True:
+                _, total, off, name = struct.unpack_from("<III56s", ask(N, SENDERS, struct.pack("<I", i)))
+                if i >= total:
+                    return found
+                found[name.split(b"\0")[0].decode()] = off
+                i += 1
+
+        hours = lambda: struct.unpack_from("<8I", ask(SCHEDULE, 0x01))   # on, from h m, until h m, calls, alarms, weekends
+        tell(SCHEDULE, 0x02, struct.pack("<8I", 1, 22, 30, 7, 15, 0, 1, 0))
+        wait_for(lambda: hours()[:5] == (1, 22, 30, 7, 15), 5, "the quiet hours to be set")
+        for app in ("Chat", "Mail"):
+            post(app)
+        wait_for(lambda: set(muted()) == {"Chat", "Mail"}, 5, f"two apps to have sent something, not {muted()}")
+
+        st = MouseDriver(s, "settings_app", "--open", "notifications")
+        switches = lambda name: [c for c in controls(st) if c[4] == "Switch" and c[6] == name]
+        value = lambda name: next((c[5] for c in switches(name)), None)
+
+        def press(name):
+            _, bottom = st.size()
+            for _ in range(60):                             # (only what's in the window is told)
+                at = switches(name)
+                if at and at[0][1] + at[0][3] < bottom - 30:
+                    break
+                st.ptr.wheel(st.ox + 700, st.oy + bottom // 2, WHEEL_NOTCH)
+                time.sleep(0.1 * base.TIME_SCALE)
+            check(at, f"{name} has no switch: {controls(st)[:40]}")
+            x, y, w, h = at[0][:4]
+            st.ptr.click(st.ox + x + w // 2, st.oy + y + h // 2)
+            time.sleep(0.4 * base.TIME_SCALE)
+
+        # Do Not Disturb, from elsewhere.
+        wait_for(lambda: value("Do Not Disturb") == "off", 8, f"Do Not Disturb's switch: {controls(st)[:30]}")
+        tell(DND, 0x02, struct.pack("<II", 1, 0))
+        wait_for(lambda: value("Do Not Disturb") == "on", 5, "Do Not Disturb, turned on elsewhere, to show")
+        tell(DND, 0x02, struct.pack("<II", 0, 0))
+        wait_for(lambda: value("Do Not Disturb") == "off", 5, "and off")
+
+        # Who may notify: off and on again with the keyboard, which stays there.
+        st.reveal("Who May Notify You")
+        wait_for(lambda: value("Mail") == "on", 5, f"Mail's switch: {controls(st)[:40]}")
+        spoken = lambda: open(log).read().splitlines() if os.path.exists(log) else []
+        for _ in range(60):
+            st.key(15)                                      # Tab
+            time.sleep(0.12 * base.TIME_SCALE)
+            if spoken() and spoken()[-1].startswith("Mail, switch"):
+                break
+        check(spoken() and spoken()[-1].startswith("Mail, switch"), f"Tab never reached Mail: {spoken()[-5:]}")
+        st.key(28)
+        wait_for(lambda: muted()["Mail"] == 1 and value("Mail") == "off", 5, f"Mail to be muted: {muted()}")
+        time.sleep(0.6 * base.TIME_SCALE)
+        st.key(28)
+        wait_for(lambda: muted()["Mail"] == 0 and value("Mail") == "on", 5, f"the keyboard to be on Mail's switch still: {muted()}")
+
+        # Who has sent their first since, and who was muted elsewhere, after a change here.
+        long = ["A" * 41 + f"-{i}" for i in range(3)]
+        for app in ["Calendar"] + long:
+            post(app)
+        tell(N, MUTE, b"Chat")
+        wait_for(lambda: muted() == dict.fromkeys(long + ["Calendar", "Mail"], 0) | {"Chat": 1}, 5, f"Calendar's first, and Chat muted: {muted()}")
+        press("Mail")
+        wait_for(lambda: value("Calendar") == "on" and value("Chat") == "off", 5, f"Calendar and Chat as they are: {controls(st)[:40]}")
+        for app in ("Calendar", "Chat", "Mail"):
+            check(len(switches(app)) == 1, f"{app} has {len(switches(app))} switches: {controls(st)[:40]}")
+
+        # The quiet hours: their minutes aren't this page's to lose.
+        st.reveal("On weekends only")
+        press("On weekends only")
+        wait_for(lambda: hours()[7] == 1, 5, f"weekends only: {hours()}")
+        check(hours()[:5] == (1, 22, 30, 7, 15), f"the quiet hours became {hours()}")
+
+        # There's room for so many names: one too many goes back, and the others stay.
+        kept = lambda: ask("com.freebsdx.Configuration", 0x01, b"shell.interrupt").split(b"\0")[0].decode()
+        for i, app in enumerate(long):
+            press(app + " may interrupt")
+            most = long[:min(i + 1, 2)]
+            wait_for(lambda: kept() == ",".join(most), 5, f"{most} to be kept, not {kept()!r}")
+        wait_for(lambda: [value(a + " may interrupt") for a in long] == ["on", "on", "off"], 5, f"the third to go back: {controls(st)[:40]}")
+        press("Calendar may interrupt")                     # (one with a short name still fits)
+        wait_for(lambda: kept() == ",".join(long[:2] + ["Calendar"]), 5, f"Calendar to be kept with them, not {kept()!r}")
 
 
 def s_sound_page(work):
