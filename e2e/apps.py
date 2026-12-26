@@ -1264,11 +1264,9 @@ def s_printing(work):
 
             ctrl_p(ed)
             shows("from Text Editor")
-            shells = lambda: subprocess.run(["pgrep", "-x", "-P", str(s.procs[0].pid), "xshell"], capture_output=True, text=True).stdout.split()
-            old = shells()
-            check(len(old) == 1, f"the shell: {old}")
-            os.kill(int(old[0]), signal.SIGSEGV)              # crashed: the new one asks again
-            wait_for(lambda: shells() and shells() != old, 30, "a new shell")
+            os.kill(d.p.pid, signal.SIGSEGV)                  # crashed: the new one asks again
+            d.close()
+            d = MouseDriver(s, "xshell")
             time.sleep(3.0 * base.TIME_SCALE)
             shows("from Text Editor")
             d.key(1)                                          # Esc
