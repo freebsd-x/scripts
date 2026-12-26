@@ -1013,6 +1013,17 @@ def s_leaving_programs(work):
     """Restarting waits for a program that runs in a Terminal, also with its window closed,
     and Settings' Restart and Shut Down wait as the Start menu's do. A shell that waits for
     a command, or one started in it, isn't anything to wait for."""
+    # (The Terminal's shell is the desktop's $SHELL: zsh would stop at its first questions.)
+    saved = os.environ.get("SHELL")
+    os.environ["SHELL"] = "/bin/sh"
+    try:
+        leaving_programs(work)
+    finally:
+        if saved is None: del os.environ["SHELL"]
+        else: os.environ["SHELL"] = saved
+
+
+def leaving_programs(work):
     with Session(work, "leaving-programs") as s:
         sh = MouseDriver(s, "xshell")
         LEAVE, SESSION = 7, "com.freebsdx.Session"
@@ -1043,7 +1054,7 @@ def s_leaving_programs(work):
             return st
         running = "sleep is still running in Terminal"
 
-        tm = MouseDriver(s, "terminal", env={"SHELL": "/bin/sh"})
+        tm = MouseDriver(s, "terminal")
         time.sleep(1.0 * base.TIME_SCALE)
         tm.type("sleep 600")
         tm.key(28)
@@ -1106,6 +1117,9 @@ def s_leaving_copies(work):
         d.ptr.click(900, 500)
         d.key(47, "v", ctrl=True)
         shows(d, "That name is taken")
+        d.ptr.click(400, 800)                                     # beside it: it isn't answered, and stays
+        time.sleep(0.6 * base.TIME_SCALE)
+        shows(d, "Keep Both")
 
         def press(label):
             sh.screen()
