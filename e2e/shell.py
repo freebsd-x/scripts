@@ -1926,6 +1926,93 @@ def s_quick_wifi(work):
         shutil.rmtree(fake, ignore_errors=True)
 
 
+def s_reset_settings(work):
+    """Settings > System > Reset my settings: a wrong password does nothing; the right one ends
+    the desktop to start again, and then what was set is as at first while files, bookmarks,
+    a blocked camera and the Assistant's settings are still there; and it's all put back."""
+    accts = os.path.join(work, "reset-accounts")
+    etc = os.path.join(accts, "etc")
+    os.makedirs(etc, exist_ok=True)
+    os.makedirs(os.path.join(accts, "dev"), exist_ok=True)
+    home = os.path.join(work, "reset-settings", "home")
+    config = lambda: open(os.path.join(home, ".config/freebsd-x/config")).read().splitlines()
+    app = lambda name: os.path.join(home, ".config/freebsd-x/app-settings", name)
+    own = {os.path.join(home, "Documents", "letter.txt"): "dear", data_of(home, "com.freebsdx.browser", "bookmarks"): None}
+
+    def session(config, work_on):
+        with Session(work, "reset-settings", config=config) as s:
+            uid = os.getuid()
+            with open(os.path.join(etc, "master.passwd"), "w") as f:
+                f.write(f"root:*:0:0::0:0:Charlie &:/root:/bin/sh\nsam:*:{uid}:{uid}::0:0:Sam Lee:{s.home}:/bin/sh\n")
+            os.chmod(os.path.join(etc, "master.passwd"), 0o600)
+            with open(os.path.join(etc, "group"), "w") as f:
+                f.write(f"wheel:*:0:root,sam\nvideo:*:44:\nsam:*:{uid}:\n")
+            subprocess.run(["/usr/sbin/pwd_mkdb", "-d", etc, "-p", os.path.join(etc, "master.passwd")], check=True)
+            subprocess.run(["/usr/sbin/pw", "-V", etc, "usermod", "sam", "-h", "0"], input=b"old-secret\n", check=True)
+            s.start("xsessiond", [os.path.join(base.OUT, "xsessiond")],
+                    XSESSIOND_COMPOSITOR=os.path.realpath(os.path.join(base.OUT, "freebsdx")),
+                    XSESSIOND_ACCOUNTS=accts, XSESSIOND_FAKE_VT=os.path.join(accts, "vt.log"), XSESSIOND_DEV_PREFIX=accts + "/dev/")
+            wait_for(lambda: os.path.exists(os.path.join(s.runtime, "no-xsessiond")), 10, "the test root service")
+            work_on(s)
+
+    def opened(s, row):
+        st = MouseDriver(s, "settings_app", "--open", row)
+        time.sleep(2.5 * base.TIME_SCALE)
+        return st
+
+    def answer(st, password, yes):
+        st.press(yes[0])
+        st.reveal(yes[1])
+        st.press("Your password") if any(t.strip() == "Your password" for t in st.texts()) else None
+        st.type(password)
+        st.press(yes[1])
+
+    ended = lambda s: "Desktop restart asked for" in s.read_log("compositor")
+
+    def ends(s, act):
+        """What `act` presses ends the desktop, maybe before the button is let go."""
+        try:
+            act()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        wait_for(lambda: ended(s), 12, "the desktop to start again")
+    os.environ["FBX_ACCOUNTS_ETC"] = etc
+    try:
+        def first(s):
+            for name, what in (("com.freebsdx.browser/zoom", "150"), ("com.freebsdx.assistant/server", "mine")):
+                os.makedirs(os.path.dirname(app(name)), exist_ok=True)
+                open(app(name), "w").write(what)
+            for name in own:
+                os.makedirs(os.path.dirname(name), exist_ok=True)
+                if not os.path.exists(name): open(name, "w").write("dear")
+            st = opened(s, "resetsettings")
+            check(not any(t.strip() == "My old settings" for t in st.texts()), "old settings are offered before any reset")
+            answer(st, "wrong", ("Reset…", "Reset My Settings"))
+            wait_for(lambda: any(t.strip() == "Your password isn't right." for t in st.texts()), 12, f"the wrong password refused: {st.texts()[-30:]}")
+            check(not ended(s) and "dock.position=left" in config(), "a wrong password did something")
+            st.type("old-secret")
+            ends(s, lambda: st.press("Reset My Settings"))
+        session("dock.position=left\nprivacy.camera_blocked=1\n", first)
+
+        def second(s):
+            check("dock.position=left" not in config() and "privacy.camera_blocked=1" in config(), f"the settings after it: {config()}")
+            check(not os.path.exists(app("com.freebsdx.browser")), "the Browser's settings stayed")
+            check(os.path.exists(app("com.freebsdx.assistant/server")), "the Assistant's settings went")
+            for name in own: check(os.path.exists(name), f"{name} went")
+            st = opened(s, "putback")
+            check(any(t.strip().startswith("From before the reset on") for t in st.texts()), f"no old settings offered: {st.texts()[-30:]}")
+            ends(s, lambda: answer(st, "old-secret", ("Put Back…", "Put Them Back")))
+        session(False, second)
+
+        def third(s):
+            check("dock.position=left" in config() and "privacy.camera_blocked=1" in config(), f"the settings put back: {config()}")
+            check(open(app("com.freebsdx.browser/zoom")).read() == "150", "the Browser's settings aren't back")
+            for name in own: check(os.path.exists(name), f"{name} went")
+        session(False, third)
+    finally:
+        os.environ.pop("FBX_ACCOUNTS_ETC", None)
+
+
 def s_accounts(work):
     """Settings > Accounts (#37) on made-up accounts, through a test copy of the root
     service (never the computer's own, nor its people): your name, a wrong and then a right

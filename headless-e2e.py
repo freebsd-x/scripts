@@ -167,6 +167,7 @@ SCENARIOS = {
     "quick-wifi": s_quick_wifi,
     "sign-in": s_sign_in,
     "accounts": s_accounts,
+    "reset-settings": s_reset_settings,
     "dnd-stays": s_dnd_stays,
     "editor-tabs": s_editor_tabs,
     "app-settings": s_app_settings,
