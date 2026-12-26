@@ -5251,6 +5251,141 @@ def s_editor_selection(work):
         wait_for(lambda: "short" in ed.texts(), 5, f"the first tab: {ed.texts()[:12]}")
 
 
+def close_button(d):
+    """Presses the close button of d's window, as a person does."""
+    w, _ = d.size()
+    d.ptr.click(d.ox + w - 23, d.oy - 14)
+
+
+def s_korean_last_syllable(work):
+    """The syllable still being typed is part of the text: Ctrl+S, a click on Save and
+    closing the window all come after it."""
+    han = ((34, "g"), (37, "k"), (31, "s"))
+    with Session(work, "korean-last-syllable", strict=True) as s:
+        s.shell()
+        path = os.path.join(s.home, "memo.txt")
+        open(path, "w").close()
+        ed = MouseDriver(s, "texteditor", "--open", path)
+        on_disk = lambda: open(path).read()
+        time.sleep(0.5 * base.TIME_SCALE)
+        ed.key(122)                                               # the Hangul key
+        for c, ch in han: ed.key(c, ch)
+        time.sleep(0.3 * base.TIME_SCALE)
+        ed.key(31, ctrl=True)                                     # Ctrl+S straight away
+        wait_for(lambda: on_disk() == "한", 5, f"Ctrl+S to save the last syllable: {on_disk()!r}")
+        for c, ch in han: ed.key(c, ch)
+        time.sleep(0.3 * base.TIME_SCALE)
+        ed.press("Save")
+        wait_for(lambda: on_disk() == "한한", 5, f"a click on Save to save it: {on_disk()!r}")
+        for c, ch in han: ed.key(c, ch)
+        time.sleep(0.3 * base.TIME_SCALE)
+        close_button(ed)
+        wait_for(lambda: "Save changes to memo.txt?" in ed.texts(), 5, f"to be asked about it on closing: {ed.texts()[-8:]}")
+        ed.press("Don't Save")
+        wait_for(lambda: ed.p.poll() is not None, 8, "the editor to end")
+
+        n = MouseDriver(s, "notes")
+        n.press("+ New Note")
+        time.sleep(0.5 * base.TIME_SCALE)
+        n.key(122)
+        for c, ch in han: n.key(c, ch)
+        time.sleep(0.3 * base.TIME_SCALE)
+        close_button(n)
+        wait_for(lambda: n.p.poll() is not None, 8, "Notes to end")
+        kept = [open(f).read() for f in glob.glob(data_of(s.home, "com.freebsdx.notes", "notes") + "/*.note")]
+        check(len(kept) == 1 and "한" in kept[0], f"the note closed at once: {kept}")
+
+
+def s_editor_on_disk(work):
+    """Text Editor when another program wrote to the open file, or put a new one in its
+    place: it asks before saving, and "Saved" is never said of a file that isn't there."""
+    with Session(work, "editor-on-disk", strict=True) as s:
+        s.shell()
+        path = os.path.join(s.home, "memo.txt")
+        on_disk = lambda: open(path).read()
+
+        def write(text, how="w"):
+            with open(path, how) as f: f.write(text)
+        write("one")
+        ed = MouseDriver(s, "texteditor", "--open", path)
+        time.sleep(0.5 * base.TIME_SCALE)
+
+        def save():
+            ed.key(31, ctrl=True)
+            time.sleep(0.6 * base.TIME_SCALE)
+        ed.type("a"); save()
+        first = on_disk()
+        check(first in ("aone", "onea"), f"saved as before: {first!r}")
+        ed.type("b"); save()
+        check(len(on_disk()) == 5, f"and again, its own change being no other's: {on_disk()!r}")
+
+        write("written by another program")
+        ed.type("c"); save()
+        wait_for(lambda: "memo.txt was changed by another program" in ed.texts(), 5, f"the question: {ed.texts()[-8:]}")
+        check(on_disk() == "written by another program", f"not written over yet: {on_disk()!r}")
+        ed.press("Cancel")
+        time.sleep(0.5 * base.TIME_SCALE)
+        check(on_disk() == "written by another program", f"nor after Cancel: {on_disk()!r}")
+        save()
+        ed.press("Save anyway")
+        wait_for(lambda: len(on_disk()) == 6, 5, f"Save anyway to save: {on_disk()!r}")
+
+        with open(path + ".new", "w") as f: f.write("a new file")
+        os.rename(path + ".new", path)                            # as most programs save
+        ed.type("d"); save()
+        wait_for(lambda: "memo.txt was replaced or deleted" in ed.texts(), 5, f"to be told: {ed.texts()[-8:]}")
+        check("Saved" not in ed.texts() and on_disk() == "a new file", f"nothing's saved yet: {on_disk()!r}")
+        ed.press("Cancel")
+        time.sleep(0.5 * base.TIME_SCALE)
+        check(any(t.startswith("* memo.txt") for t in ed.texts()), f"still marked as changed: {ed.texts()[:12]}")
+
+
+def s_mail_draft_kept(work):
+    """Mail: what's being written isn't dropped when it can't be kept: with a drafts folder
+    that can't be written to, and before there's an account, whose draft it becomes."""
+    form = "Discard"                                              # (its button: there while the form is)
+    with Session(work, "mail-draft-kept", strict=True) as s:
+        s.shell()
+        store = data_of(s.home, "com.freebsdx.mail", "mail")
+        found = lambda: "".join(open(f).read() for f in glob.glob(store + "/*/drafts/*.draft"))
+
+        def compose(d, text):
+            wait_for(lambda: any("Compose" in t for t in d.texts()), 8, "Mail")
+            d.press(next(t for t in d.texts() if "Compose" in t))
+            wait_for(lambda: form in d.texts(), 5, "the form")
+            d.type(text)
+            time.sleep(1.5 * base.TIME_SCALE)
+        d = MouseDriver(s, "mail")
+        compose(d, "early")
+        close_button(d)
+        wait_for(lambda: "Close without saving?" in d.texts(), 5, f"to be asked on closing: {d.texts()[-8:]}")
+        d.press("Keep open")
+        time.sleep(0.5 * base.TIME_SCALE)
+        check("early" in d.texts(), f"kept open: {d.texts()}")
+        d.press("+ Add Account")
+        wait_for(lambda: "Add Email Account" in d.texts(), 5, "the account's form")
+        for value, field in (("me@example.com", "you@example.com"), ("localhost", "imap.example.com"), ("localhost", "smtp.example.com")):
+            d.press(field)
+            d.type(value)
+        d.press("Add Account")
+        wait_for(lambda: form in d.texts() and "early" in d.texts(), 8, f"the message, still there: {d.texts()}")
+        wait_for(lambda: "early" in found(), 8, "it to be the new account's draft")
+
+        drafts = glob.glob(store + "/*/drafts")[0]
+        os.chmod(drafts, 0o500)
+        try:
+            d.type("more")
+            time.sleep(1.5 * base.TIME_SCALE)
+            d.press("Inbox")
+            time.sleep(0.8 * base.TIME_SCALE)
+            check("early" in d.texts() and "more" in d.texts() and form in d.texts(), f"a draft that can't be saved was dropped: {d.texts()}")
+        finally:
+            os.chmod(drafts, 0o700)
+        d.press("Inbox")
+        wait_for(lambda: form not in d.texts(), 5, "the form to close once it's saved")
+        check("early" in found() and "more" in found(), f"the draft: {found()[:200]}")
+
+
 def s_clipboard_history(work):
     """Super+V: the texts copied in an app (the Text Editor), each once, the latest first."""
     with Session(work, "clipboard-history") as s:
