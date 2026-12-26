@@ -836,6 +836,60 @@ def s_notifications_page(work):
         wait_for(lambda: kept() == ",".join(long[:2] + ["Calendar"]), 5, f"Calendar to be kept with them, not {kept()!r}")
 
 
+def s_advanced_page(work):
+    """Settings' Advanced page: its switches say what the desktop reports, from elsewhere too;
+    a change that's refused goes back; remote login asks first, and Cancel leaves it off."""
+    X11 = "com.freebsdx.XWayland"
+    with Session(work, "advanced-page") as s, contextlib.closing(connect()) as shell:
+        shell.send(render_msg(999, SHELL_SURFACE_CREATED), socket.MSG_EOR)
+        time.sleep(0.5)
+
+        def tell(service, opcode, payload=b""):
+            shell.send(xbus_msg(service, opcode, payload.ljust(256, b"\0"), 0), socket.MSG_EOR)
+
+        st = MouseDriver(s, "settings_app", "--open", "advanced")
+        switches = lambda name: [c for c in controls(st) if c[4] == "Switch" and c[6] == name]
+        value = lambda name: next((c[5] for c in switches(name)), None)
+
+        def press(name):
+            at = switches(name)
+            check(at, f"{name} has no switch: {controls(st)[:40]}")
+            x, y, w, h = at[0][:4]
+            st.ptr.click(st.ox + x + w // 2, st.oy + y + h // 2)
+            time.sleep(0.4 * base.TIME_SCALE)
+
+        # The firewall: nobody here may turn it on (no root helper in a test, and /dev/pf is
+        # root's), so the switch goes back.
+        wait_for(lambda: value("Firewall") == "off", 8, f"the firewall's switch: {controls(st)[:30]}")
+        if not os.access("/dev/pf", os.R_OK | os.W_OK):
+            press("Firewall")
+            wait_for(lambda: "pfctl needs root (not applied)" in s.read_log("compositor"), 8, "the firewall to be asked for")
+            wait_for(lambda: value("Firewall") == "off", 5, "the switch to go back")
+            check("Off" in st.texts(), f"what it says: {st.texts()[:40]}")
+
+        # Remote login asks first. (Whether this computer has it on isn't the test's to change.)
+        login, off = "Remote login", "Off: nobody can log in from another computer"
+        st.reveal(login)
+        if value(login) == "off":
+            press(login)
+            wait_for(lambda: "Turn on remote login?" in st.texts(), 5, f"the question in {st.texts()[-20:]}")
+            st.press("Cancel")
+            wait_for(lambda: "Turn on remote login?" not in st.texts(), 5, "the question to go")
+            check(value(login) == "off" and off in st.texts(), f"after Cancel: {value(login)}, {st.texts()[:60]}")
+
+        # Older programs: started elsewhere, turned off here, and on again with nothing to start them.
+        old = "Older programs (X11)"
+        st.reveal(old)
+        wait_for(lambda: value(old) == "off", 5, f"its switch: {controls(st)[:40]}")
+        tell(X11, 0x04, struct.pack("<Ii16s", 1, 123, b":7"))
+        wait_for(lambda: value(old) == "on" and "They can run, on display :7" in st.texts(), 5, f"it to show: {st.texts()[:60]}")
+        press(old)
+        wait_for(lambda: value(old) == "off" and any(t.startswith("Off: older programs") for t in st.texts()), 5, "it to be off")
+        press(old)
+        time.sleep(0.6 * base.TIME_SCALE)
+        check(value(old) == "off", "the switch says on, and nothing runs")
+
+
 def s_sound_page(work):
     """Settings' Sound page says how it is: the volume and the mute changed from the taskbar,
     by the mute key or by itself (turned up, it's heard again) show there; every app that

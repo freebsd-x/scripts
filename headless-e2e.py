@@ -81,6 +81,7 @@ SCENARIOS = {
     "volume": s_volume,
     "sound-page": s_sound_page,
     "notifications-page": s_notifications_page,
+    "advanced-page": s_advanced_page,
     "power-saver-lent": s_power_saver_lent,
     "wifi-all": s_wifi_all,
     "look-elsewhere": s_look_elsewhere,
