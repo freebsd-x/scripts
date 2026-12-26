@@ -224,6 +224,7 @@ SCENARIOS = {
     "assistant-settings": s_assistant_settings,
     "assistant-clock": s_assistant_clock,
     "assistant-name": s_assistant_name,
+    "assistant-panel": s_assistant_panel,
     "assistant-speak": s_assistant_speak,
     "assistant-followup": s_assistant_followup,
     "assistant-close": s_assistant_close,

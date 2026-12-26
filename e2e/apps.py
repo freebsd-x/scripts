@@ -4360,6 +4360,153 @@ def s_assistant_name(work):
             server.close()
 
 
+def s_assistant_panel(work):
+    """The Assistant's Settings: it shows what's in use, each server's own address, model and
+    key, and what's typed stays while a menu is used. Nothing is kept until Save: not by
+    Cancel, nor with an address that isn't one. Save keeps what's shown, and leaves the other
+    servers and what was set by hand ("pictures") as they were. Opened by itself, for a key
+    that's missing, it shows the name and the choices too. (Every key here is made up, and
+    nothing is asked of a server.)"""
+    import json
+
+    CLAUDE, OLLAMA, OTHER = "Claude (Anthropic)", "Ollama on this PC", "Other server (OpenAI-style)"
+    KEYS = ("made-up-key-1", "sk-ant-made-up")
+    first = {"server": "custom-openai", "name": "Jarvis", "speak": "voice", "follow_up": False, "servers": {
+        "custom-openai": {"url": "http://127.0.0.1:9099/v1", "model": "fake-model", "key": KEYS[0]},
+        "anthropic": {"model": "claude-opus-5-5", "key": KEYS[1]},
+        "ollama": {"model": "llava", "pictures": True}}}
+
+    def start(s, settings):
+        store = data_of(s.home, "com.freebsdx.assistant", "assistant")
+        os.makedirs(store, mode=0o700, exist_ok=True)
+        path = os.path.join(store, "settings.json")
+        with open(path, "w") as f:
+            json.dump(settings, f)
+        s.shell()
+        return MouseDriver(s, "assistant"), path
+
+    def drive(app):
+        """What the panel shows, and the ways to change it."""
+        def panel():
+            """(what's in its fields, what its menus are on), from the top; the question's field isn't its."""
+            c = sorted(controls(app), key=lambda c: c[1])
+            return [x for x in c if x[4] == "TextInput" and not x[6].startswith("Ask the assistant")], [x for x in c if x[4] == "Dropdown"]
+
+        def values():
+            fields, menus = panel()
+            return [c[5] for c in fields], [c[5] for c in menus]
+
+        def shows(fields, menus, what):
+            wait_for(lambda: values() == (fields, menus), 6, f"{what}: {(fields, menus)}, not {values()}")
+
+        def click(c):
+            app.ptr.click(app.ox + c[0] + min(30, c[2] // 2), app.oy + c[1] + c[3] // 2)
+            time.sleep(0.3 * base.TIME_SCALE)
+
+        def choose(menu, what):
+            click(panel()[1][menu])
+            app.press(what)
+            wait_for(lambda: values()[1][menu] == what, 5, f"{what} chosen: {values()}")
+
+        def write(field, text, instead=True):
+            click(panel()[0][field])
+            if instead:
+                app.key(30, ctrl=True)                        # Ctrl+A
+                app.key(14)                                   # Backspace
+            else:
+                app.key(107)                                  # End
+            app.type(text)
+
+        closed = lambda: wait_for(lambda: not any(t.strip() == "Save" for t in app.texts()), 8, "the panel to close")
+        return values, shows, choose, write, closed
+
+    def no_keys(app):
+        check(not any(k in t for t in app.texts() for k in KEYS), "a key can be read on the screen")
+
+    with Session(work, "assistant-panel", strict=True) as s:
+        app, path = start(s, first)
+        kept = lambda: json.load(open(path))
+        values, shows, choose, write, closed = drive(app)
+        in_use = (["Jarvis", "http://127.0.0.1:9099/v1", "fake-model", "13 characters"], ["When I ask by voice", "Off", OTHER])
+        app.press("Settings")
+        shows(*in_use, "what's in use")
+        no_keys(app)
+
+        # Typed, then a menu used: it stays. Another server: its own, and the name still there.
+        write(0, "X", instead=False)
+        choose(0, "Always")
+        shows(["JarvisX"] + in_use[0][1:], ["Always", "Off", OTHER], "the name as typed")
+        write(2, "half-typed")
+        choose(2, OLLAMA)
+        shows(["JarvisX", "http://localhost:11434/v1", "llava", ""], ["Always", "Off", OLLAMA], "Ollama's own")
+        choose(2, CLAUDE)
+        wait_for(lambda: len(values()[1]) == 4, 5, f"Claude's models: {values()}")
+        fields, menus = values()
+        check(fields == ["JarvisX", "https://api.anthropic.com/v1", "14 characters"], f"Claude's own: {fields}")
+        check(menus[:3] == ["Always", "Off", CLAUDE] and menus[3].startswith("Opus 5.5"), f"Claude's model: {menus}")
+        no_keys(app)
+        choose(2, OTHER)
+        shows(["JarvisX"] + in_use[0][1:], ["Always", "Off", OTHER], "back, without what was half typed")
+
+        # Cancel: nothing kept, and it starts from what's in use again.
+        app.press("Cancel")
+        closed()
+        check(kept() == first, f"Cancel kept something: {kept()}")
+        app.press("Settings")
+        shows(*in_use, "what's in use, after Cancel")
+
+        # An address that isn't one: said, and nothing kept.
+        write(0, "Friday")
+        write(1, "nonsense")
+        app.press("Save")
+        wait_for(lambda: any(t.startswith("The address must start with https://") for t in app.texts()), 5, f"why not: {app.texts()[-8:]}")
+        check(values()[0][:2] == ["Friday", "nonsense"], f"the panel lost what was typed: {values()}")
+        check(kept() == first, f"a wrong address was kept: {kept()}")
+
+        # Put right, with another key: kept as shown.
+        write(1, "http://127.0.0.1:9100/v1")
+        write(3, "made-up-2")
+        choose(1, "Listen for more after answering aloud")
+        app.press("Save")
+        closed()
+        want = json.loads(json.dumps(first))
+        want["name"] = "Friday"
+        del want["follow_up"]                                 # (on: as when it isn't said)
+        want["servers"]["custom-openai"] = {"url": "http://127.0.0.1:9100/v1", "model": "fake-model", "key": "made-up-2"}
+        check(kept() == want, f"kept {kept()}, not {want}")
+        check(stat.S_IMODE(os.stat(path).st_mode) == 0o600, "settings.json isn't 0600")
+
+        # Another server saved: in use, its own address not kept, "pictures" still there.
+        app.press("Settings")
+        choose(2, OLLAMA)
+        write(2, "llava-2")
+        app.press("Save")
+        closed()
+        want["server"] = "ollama"
+        want["servers"]["ollama"] = {"model": "llava-2", "pictures": True}
+        check(kept() == want, f"kept {kept()}, not {want}")
+        wait_for(lambda: any(OLLAMA in t for t in app.texts()), 5, f"Ollama at the top: {app.texts()[:6]}")
+        app.press("Settings")
+        shows(["Friday", "http://localhost:11434/v1", "llava-2", ""],
+              ["When I ask by voice", "Listen for more after answering aloud", OLLAMA], "what was saved")
+
+    # No key: it opens by itself, with the name and the choices, and Save keeps those.
+    with Session(work, "assistant-panel-key", strict=True) as s:
+        app, path = start(s, {"server": "anthropic", "name": "Friday", "speak": "always", "follow_up": False, "servers": {}})
+        values, shows, choose, write, closed = drive(app)
+        wait_for(lambda: len(values()[1]) == 4, 8, f"the panel, by itself: {app.texts()[:20]}")
+        fields, menus = values()
+        check(fields == ["Friday", "https://api.anthropic.com/v1", ""] and menus[:3] == ["Always", "Off", CLAUDE] and menus[3].startswith("Haiku"),
+              f"not what's in use: {fields}, {menus}")
+        write(2, KEYS[1])
+        no_keys(app)
+        app.press("Save")
+        closed()
+        want = {"server": "anthropic", "name": "Friday", "speak": "always", "follow_up": False,
+                "servers": {"anthropic": {"model": "claude-haiku-5-5", "key": KEYS[1]}}}
+        check(json.load(open(path)) == want, f"kept {open(path).read()}, not {want}")
+
+
 def s_assistant_speak(work):
     """Answers read aloud: with Read aloud on, the answer's words (not its markdown)
     go to the voice helper (a fake one here: Piper isn't run), the first sentence on
