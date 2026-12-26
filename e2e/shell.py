@@ -337,6 +337,20 @@ def s_x_hangul(work):
         wait_for(lambda: "Korean and English text in X Hangul" in s.read_log("calculator"), 6, "the app to use X Hangul for all")
         calc.close()
 
+        # X Hangul's styles: kept beside the choice, and used by an app opened after.
+        for label, word, file in (("Round", "x-hangul-all round", "XHangulRound-Regular"), ("Serif", "x-hangul-all serif", "XHangulSerif-Regular")):
+            press(label)
+            wait_for(lambda: read() == word, 6, f"{label} saved")
+            calc = AppDriver(s, "calculator")
+            wait_for(lambda: file in s.read_log("calculator"), 6, f"the app to use {label}")
+            calc.close()
+        press("Korean")   # (the other choice changed: the style stays)
+        wait_for(lambda: read() == "x-hangul serif", 6, "the style kept with another choice")
+        press("Korean and English")
+        wait_for(lambda: read() == "x-hangul-all serif", 6, "and back")
+        press("Plain")
+        wait_for(lambda: read() == "x-hangul-all", 6, "the plain style saved")
+
         # Another app can't change it.
         c = connect()
         c.send(xbus_msg("com.freebsdx.FontManager", 0x05, struct.pack("<I", 0).ljust(256, b"\0")))
@@ -348,6 +362,13 @@ def s_x_hangul(work):
         # The standard again: an app opened then doesn't use it.
         press("Standard")
         wait_for(lambda: read() == "standard", 6, "the standard saved")
+        time.sleep(0.5 * base.TIME_SCALE)
+        # The styles are greyed (the standard font has none): not among what can be pressed, and a click does nothing.
+        x, y = next((x, y) for x, y, t in st.screen() if t.strip() == "Round")
+        check("Button||Round" not in s.read_log("settings_app").rsplit("[ui-dump] begin", 1)[1], "Round isn't greyed with the standard font")
+        st.ptr.click(st.ox + x + 10, st.oy + y + 6)
+        time.sleep(1.0 * base.TIME_SCALE)
+        check(read() == "standard", f"a style chosen for the standard font: {read()!r}")
         before = s.read_log("calculator").count("text in X Hangul")
         calc = AppDriver(s, "calculator")
         time.sleep(1.0 * base.TIME_SCALE)
