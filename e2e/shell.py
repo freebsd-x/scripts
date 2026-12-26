@@ -967,6 +967,11 @@ def s_leaving_waits(work):
         check(ed.texts().count("Save changes to memo.txt?") == 1, f"asked twice: {ed.texts()}")
         press("Cancel")
         gone(still)
+        sign_out()                                                # its question is still there: not a second one
+        shows(sh, still)
+        press("Cancel")
+        gone(still)
+        check(ed.texts().count("Save changes to memo.txt?") == 1, f"asked again on top: {ed.texts()}")
         ed.press("Cancel")
         time.sleep(1.5 * base.TIME_SCALE)
         check(not left() and ed.p.poll() is None and "twoone" in "".join(ed.texts()), f"Cancel didn't keep it: {ed.texts()[:12]}")
