@@ -2642,6 +2642,19 @@ def s_recovery(work):
             for name in ("compositor", "xsessiond", "recovery"):
                 said = s.read_log(name)
                 check("$6$" not in said and "correct horse" not in said and "battery staple" not in said, f"a password is in {name}'s log")
+
+            # The system as it was installed (another run: the page above goes on to restart).
+            a.close()
+            a = MouseDriver(s, "recovery")
+            shows("Administrator")
+            unlock("correct horse")
+            shows("What would you like to do?")
+            a.press("Reset this computer")
+            shows("Everyone's files, accounts and networks stay")
+            a.press("Reset")
+            ended("This computer is reset", "what=reset\n")
+            log = open(status + ".log").read()
+            check("zfs clone" in log and "zroot/ROOT/default@as-installed" in log and "activate reset." in log, "the reset isn't what was run")
     finally:
         for k in ("FBX_ACCOUNTS_ETC", "FBX_RECOVERY_DIR", "FBX_TEST_STICKS"):
             os.environ.pop(k, None)
