@@ -418,6 +418,12 @@ def s_consent_two(work):
         wait_for(lambda: "title: Camera" in log(), 15, "the camera")
         time.sleep(2.0 * base.TIME_SCALE)
         check(asked() == [assistant], f"asked over an open question: {asked()}")
+        # What's typed meanwhile goes nowhere: it opened Start's search, and Enter the first it found.
+        talk.type("Hello")
+        talk.enter()
+        time.sleep(2.0 * base.TIME_SCALE)
+        check("660x560@" not in log(), "typing at a question opened the search")
+        check("title: Browser" not in log() and asked() == [assistant] and "replaying" not in log(), "Enter at a question did something")
 
         pids = subprocess.run(["pgrep", "-x", "-P", str(s.procs[0].pid), "xshell"], capture_output=True, text=True).stdout.split()
         check(len(pids) == 1, f"the shell: {pids}")
@@ -430,7 +436,9 @@ def s_consent_two(work):
         wait_for(lambda: asked() == [assistant, assistant, camera], 10, f"the second question: {asked()}")
         wait_for(lambda: cards()[-1][0] == 150, 10, "its card")
         time.sleep(1.0 * base.TIME_SCALE)
-        press(False)
+        talk.tab()                                         # by the keyboard: Don't Allow
+        time.sleep(0.5 * base.TIME_SCALE)
+        talk.enter()
         wait_for(lambda: log().count("replaying") == 2, 10, "both answered")
         kept = open(data_of(s.home, "desktop", "app-permissions")).read()
         check(re.search(r"^com\.freebsdx\.camera - 0 ", kept, re.M), f"the camera's answer: {kept}")
