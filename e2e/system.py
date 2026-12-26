@@ -918,6 +918,71 @@ def s_advanced_page(work):
         wait_for(lambda: shown("third.example") and shown("8081"), 5, f"the next change to show: {st.texts()[:70]}")
 
 
+def s_advanced_lists(work):
+    """The Advanced page's lists change in place: when one goes and one comes elsewhere, the
+    keyboard stays on the row it's on (what Enter then removes is that one, not the one that
+    took its place); Hide takes the rows away, and Show asks again. A key for remote login is
+    removed after the question, and the other one of the same name stays."""
+    home = os.path.join(work, "advanced-lists", "home")
+    os.makedirs(os.path.join(home, ".ssh"), mode=0o700, exist_ok=True)
+    allowed = os.path.join(home, ".ssh", "authorized_keys")
+    with open(allowed, "w") as f:
+        f.write("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFirst same@name\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISecond same@name\n")
+    with Session(work, "advanced-lists") as s, contextlib.closing(connect()) as shell:
+        shell.send(render_msg(999, SHELL_SURFACE_CREATED), socket.MSG_EOR)
+        time.sleep(0.5)
+        ENV = "com.freebsdx.EnvVars"
+
+        def tell(opcode, payload):
+            shell.send(xbus_msg(ENV, opcode, payload.ljust(256, b"\0"), 0), socket.MSG_EOR)
+
+        put = lambda key: tell(0x02, struct.pack("<64s192s", key, b"here"))
+        take = lambda key: tell(0x03, struct.pack("<64s", key))
+        put(b"FBX_ONE")
+        put(b"FBX_TWO")
+        st = MouseDriver(s, "settings_app", "--open", "advanced")
+        has = lambda what: what in {t.strip() for t in st.texts()}
+
+        def press(name):
+            at = [c for c in controls(st) if c[6] == name]
+            check(at, f"no {name}: {controls(st)[:60]}")
+            x, y, w, h = at[0][:4]
+            st.ptr.click(st.ox + x + w // 2, st.oy + y + h // 2)
+            time.sleep(0.4 * base.TIME_SCALE)
+
+        st.reveal("Environment variables")
+        press("Show Environment variables")
+        wait_for(lambda: has("FBX_ONE") and has("FBX_TWO"), 5, f"the variables: {st.texts()[:80]}")
+        st.tab()
+        st.tab()                                                # Show, the first's Remove, the second's
+        take(b"FBX_ONE")
+        put(b"FBX_THREE")
+        wait_for(lambda: not has("FBX_ONE") and has("FBX_THREE"), 5, f"the list to follow: {st.texts()[:80]}")
+        check(has("FBX_TWO"), f"the one that stayed: {st.texts()[:80]}")
+        st.enter()
+        wait_for(lambda: not has("FBX_TWO"), 5, f"Enter to remove the one the keyboard was on: {st.texts()[:80]}")
+        check(has("FBX_THREE"), f"another was removed: {st.texts()[:80]}")
+        press("Show Environment variables")
+        wait_for(lambda: not has("FBX_THREE"), 5, "Hide to take them away")
+        put(b"FBX_FOUR")
+        time.sleep(1.0 * base.TIME_SCALE)
+        check(not has("FBX_FOUR"), "a hidden list shows what came")
+        press("Show Environment variables")
+        wait_for(lambda: has("FBX_THREE") and has("FBX_FOUR"), 5, f"what's there now: {st.texts()[:80]}")
+        press("Show Environment variables")
+
+        st.reveal("Keys for remote login")
+        press("Show Keys for remote login")
+        rows = lambda: [c for c in controls(st) if c[6] == "Remove same@name"]
+        wait_for(lambda: len(rows()) == 2, 5, f"both keys: {controls(st)[:60]}")
+        press("Remove same@name")
+        wait_for(lambda: has("Remove this key?"), 5, "the question")
+        st.press("Remove")
+        wait_for(lambda: len(rows()) == 1, 5, f"one key left: {controls(st)[:60]}")
+        left = open(allowed).read()
+        check("Second" in left and "First" not in left, f"the other key was removed: {left!r}")
+
+
 def s_notices_korean(work):
     """What the system couldn't do is told in the desktop's language: the firewall and the name
     servers, which nobody here may change, on a Korean desktop; whole, not cut off."""

@@ -82,6 +82,7 @@ SCENARIOS = {
     "sound-page": s_sound_page,
     "notifications-page": s_notifications_page,
     "advanced-page": s_advanced_page,
+    "advanced-lists": s_advanced_lists,
     "notices-korean": s_notices_korean,
     "power-saver-lent": s_power_saver_lent,
     "wifi-all": s_wifi_all,
