@@ -5214,6 +5214,42 @@ def s_app_system(work):
         check("Uninstalled Acorn, its data too" in log and "Uninstalled Pebble, its data kept" in log, "the uninstalls aren't in the log")
 
 
+def s_quick_bluetooth(work):
+    """Quick Settings' Bluetooth list (against a made-up xblued, never the computer's own):
+    every device, each once, with what's next for it; it stayed on "Loading…" for good.
+    Disconnect asks for that device, and the list follows."""
+    EARBUDS, KEYBOARD, SPEAKER = "84:AC:60:44:10:6D", "00:1F:20:AA:BB:CC", "F4:4E:FD:12:34:56"
+    F = FakeBluetoothDaemon
+    os.makedirs(os.path.join(work, "quick-bluetooth"), exist_ok=True)
+    fake = F(os.path.join(work, "quick-bluetooth", "xblued.sock"), [
+        [EARBUDS, F.PAIRED | F.CONNECTED | F.IN_RANGE, -50, 0x240404, "QCY-T13"],
+        [KEYBOARD, F.PAIRED, 0, 0x002540, "MX Keys"],
+        [SPEAKER, F.IN_RANGE | F.HAS_RSSI, -71, 0x240414, "Living-room speaker"],
+    ])
+    try:
+        with Session(work, "quick-bluetooth", xblued=fake.path) as s:
+            d = MouseDriver(s, "xshell")
+            time.sleep(1.5 * base.TIME_SCALE)
+            quick_tiles(s, d)
+            x, y = control_at(s, d, "More about Bluetooth")
+            d.ptr.click(d.ox + x, d.oy + y)
+
+            def rows():
+                """[(device, its button)], as listed."""
+                at = d.screen()
+                return [(t, next((b for _, by, b in at if abs(by - y) <= 12 and b in ("Pair", "Connect", "Disconnect")), ""))
+                        for _, y, t in at if t in ("QCY-T13", "MX Keys", "Living-room speaker")]
+            want = [("QCY-T13", "Disconnect"), ("MX Keys", "Connect"), ("Living-room speaker", "Pair")]
+            wait_for(lambda: rows() == want, 8, f"every device, once, with its button: {rows()} {d.texts()[-12:]}")
+            check(not any("Loading" in t for t in d.texts()), "still Loading… with the list there")
+            d.press("Disconnect")
+            want[0] = ("QCY-T13", "Connect")
+            wait_for(lambda: rows() == want, 8, f"the list to follow the earbuds: {rows()}")
+            check(fake.asked == [(F.DISCONNECT, EARBUDS)], f"asked for: {fake.asked}")
+    finally:
+        fake.close()
+
+
 def s_bluetooth(work):
     """Settings' Bluetooth list (against a made-up xblued, never the computer's own): each
     device with what's next for it (Disconnect, Connect, Pair); Scan keeps the list (it once

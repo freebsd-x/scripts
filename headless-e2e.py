@@ -114,6 +114,7 @@ SCENARIOS = {
     "desktop": s_desktop,
     "settings": s_settings,
     "bluetooth": s_bluetooth,
+    "quick-bluetooth": s_quick_bluetooth,
     "capture": s_capture,
     "scene3d": s_scene3d,
     "sticks": s_sticks,
