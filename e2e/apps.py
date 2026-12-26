@@ -525,6 +525,19 @@ def s_files_manage(work):
         except Failed:
             check(has("work/big"), "neither a copy under way nor one done")   # (a quick disk)
         else:
+            # A name being typed stays when the copy ends.
+            f.press("New Folder")
+            f.type("kept")
+            wait_for(lambda: not any(" of " in t for t in f.texts()), 120, "the copy to end")
+            time.sleep(0.6 * base.TIME_SCALE)
+            f.type(" name")
+            f.enter()
+            wait_for(lambda: has("work/kept name"), 5, f"the folder named while a copy ended: {f.texts()[-12:]}")
+            shutil.rmtree(os.path.join(s.home, "work"))
+            os.makedirs(os.path.join(s.home, "work"))
+            wait_for(lambda: "(empty)" in f.texts(), 8, "the folder empty again")
+            f.press("Paste")
+            wait_for(lambda: "Cancel" in f.texts() and any(" of " in t for t in f.texts()), 4, "the copy, again")
             f.press("Cancel")
             shows("Stopped.")
             check(os.listdir(os.path.join(s.home, "work")) == [], f"left over: {os.listdir(os.path.join(s.home, 'work'))}")
@@ -1250,6 +1263,13 @@ def s_printing(work):
             gone("from Text Editor")
 
             ctrl_p(ed)
+            shows("from Text Editor")
+            shells = lambda: subprocess.run(["pgrep", "-x", "-P", str(s.procs[0].pid), "xshell"], capture_output=True, text=True).stdout.split()
+            old = shells()
+            check(len(old) == 1, f"the shell: {old}")
+            os.kill(int(old[0]), signal.SIGSEGV)              # crashed: the new one asks again
+            wait_for(lambda: shells() and shells() != old, 30, "a new shell")
+            time.sleep(3.0 * base.TIME_SCALE)
             shows("from Text Editor")
             d.key(1)                                          # Esc
             gone("from Text Editor")

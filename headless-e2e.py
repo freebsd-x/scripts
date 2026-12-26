@@ -147,6 +147,7 @@ SCENARIOS = {
     "power": s_power,
     "tasks": s_tasks,
     "drop-file": s_drop_file,
+    "pdf-locked": s_pdf_locked,
     "files-manage": s_files_manage,
     "trash-counted": s_trash_counted,
     "files-view": s_files_view,

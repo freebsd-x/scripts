@@ -161,6 +161,63 @@ def s_drop_file(work):
         ed.close()
 
 
+def locked_pdf(path, password):
+    """A page of nothing that opens with `password` (the standard handler, 40-bit RC4)."""
+    import hashlib
+    def rc4(key, data):
+        box, j, out = list(range(256)), 0, bytearray()
+        for i in range(256):
+            j = (j + box[i] + key[i % len(key)]) % 256
+            box[i], box[j] = box[j], box[i]
+        i = j = 0
+        for c in data:
+            i = (i + 1) % 256
+            j = (j + box[i]) % 256
+            box[i], box[j] = box[j], box[i]
+            out.append(c ^ box[(box[i] + box[j]) % 256])
+        return bytes(out)
+    pad = bytes.fromhex("28BF4E5E4E758A4164004E56FFFA01082E2E00B6D0683E802F0CA9FE6453697A")
+    user, ident = (password.encode() + pad)[:32], b"0123456789abcdef"
+    owner = rc4(hashlib.md5(user).digest()[:5], user)
+    key = hashlib.md5(user + owner + struct.pack("<i", -4) + ident).digest()[:5]
+    objects = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+               b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]>>",
+               b"<</Filter/Standard/V 1/R 2/P -4/O<" + owner.hex().encode() + b">/U<" + rc4(key, pad).hex().encode() + b">>>"]
+    out, at = b"%PDF-1.4\n", []
+    for n, o in enumerate(objects, 1):
+        at.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (n, o)
+    xref = len(out)
+    out += b"xref\n0 5\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % a for a in at)
+    out += b"trailer\n<</Size 5/Root 1 0 R/Encrypt 4 0 R/ID[<%s><%s>]>>\nstartxref\n%d\n%%%%EOF\n" % (ident.hex().encode(), ident.hex().encode(), xref)
+    with open(path, "wb") as f:
+        f.write(out)
+
+
+def s_pdf_locked(work):
+    """PDF Viewer asks for a locked document's password; another dropped on it meanwhile is
+    asked about instead, once, and opens with its own."""
+    with Session(work, "pdf-locked") as s:
+        for name, password in (("first.pdf", "one"), ("second.pdf", "two")):
+            locked_pdf(os.path.join(s.home, name), password)
+        files = MouseDriver(s, "files")
+        files.move_by(-500)
+        pdf = MouseDriver(s, "pdfviewer", "--open", os.path.join(s.home, "first.pdf"))
+        pdf.move_by(500)
+        wait_for(lambda: "first.pdf is locked" in pdf.texts(), 8, f"the question: {pdf.texts()[:30]}")
+        x, y = files.where("second.pdf")
+        tx, ty = pdf.ox + 250, pdf.oy + 250
+        files.ptr.drag(x, y, (tx - x) // 20 * 20, (ty - y) // 20 * 20, steps=20)
+        wait_for(lambda: "second.pdf is locked" in pdf.texts(), 8, f"the other's question: {pdf.texts()[-20:]}")
+        check("first.pdf is locked" not in pdf.texts(), "the first question is still there")
+        pdf.type("two")
+        pdf.enter()
+        wait_for(lambda: "1 / 1" in pdf.texts(), 8, f"it to open: {pdf.texts()[:30]}")
+        check(not any("is locked" in t for t in pdf.texts()), f"a question is left: {pdf.texts()[-12:]}")
+        pdf.close()
+        files.close()
+
+
 def s_hanja(work):
     """Korean typed in Text Editor turns into Hanja: F9 opens the list, and
     nothing else (rows 6 and 7 once opened the search and the notifications),

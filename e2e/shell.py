@@ -2129,6 +2129,26 @@ def s_quick_wifi(work):
             check("DISCONNECT" not in heard, f"opening the list turned Wi-Fi off: {heard}")
             names = lambda: [t for _, _, t in d.screen()]
             wait_for(lambda: all(any(n in t for t in names()) for n in ("My Home Network", "우리 집")), 10, "the networks' whole names in the list")
+
+            # Joining one: the password isn't shown unless asked, Enter joins, and that it
+            # can't be (the fake makes no new network) is said.
+            x, y, w, h, _ = control(lambda l: l == "Connect to: My Home Network")
+            d.ptr.click(d.ox + x + w // 2, d.oy + y + h // 2)
+            time.sleep(1.0 * base.TIME_SCALE)
+            d.type("open sesame")
+            time.sleep(0.6 * base.TIME_SCALE)
+            check(not any("sesame" in t for t in names()), f"the password can be read: {names()}")
+            x, y, w, h, _ = control(lambda l: l == "Show the password")
+            d.ptr.click(d.ox + x + w // 2, d.oy + y + h // 2)
+            wait_for(lambda: any("open sesame" in t for t in names()), 5, "the password, asked to be shown")
+            check("ADD_NETWORK" not in heard, f"joined before it was asked to: {heard}")
+            d.enter()
+            wait_for(lambda: "ADD_NETWORK" in heard, 8, f"Enter to join: {heard}")
+            wait_for(lambda: any("Couldn't join My Home Network" in t for t in names()), 8, "that it couldn't be joined to be said")
+            check(not any("sesame" in t for t in names()), "the password is still there")
+            del heard[:]
+            if not any(t.strip() == "Look Again" for t in names()):
+                quick_tiles(s, d)
             d.key(1)                                                  # Esc: back
             time.sleep(1.0 * base.TIME_SCALE)
             if not any(t.strip() == "More about Wi-Fi" for _, _, t in d.screen()):
