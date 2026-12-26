@@ -2223,10 +2223,10 @@ def s_installer(work):
             def shows(what, secs=10):
                 wait_for(lambda: any(what in t for t in a.texts()), secs, f"{what!r} in {a.texts()[:40]}")
 
-            def tick():
+            def tick(what="Checkbox"):
                 a.screen()
                 dump = s.read_log("installer").rsplit("[ui-dump] begin", 1)[1]
-                x, y, w, h = map(int, re.search(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in Checkbox", dump).groups())
+                x, y, w, h = map(int, re.search(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in " + what, dump).groups())
                 a.ptr.click(a.ox + x + w // 2, a.oy + y + h // 2)
 
             shows("Step 1 of 5")
@@ -2294,10 +2294,21 @@ def s_installer(work):
             a.press("Hide details")
             write_helper()
             a.press("Try again")
+            # This time with the disk encrypted: no way on before its password is there, twice.
+            shows("Step 2 of 5")
+            tick("Switch")
+            shows("Choose a password for the disk")
+            a.press("Next")
+            time.sleep(0.5 * base.TIME_SCALE)
+            check(any("Step 2 of 5" in t for t in a.texts()), "on, with no password for the disk")
+            a.type("battery staple")
+            a.key(15, "\t")
+            a.type("battery staple")
             for _ in range(3):
                 time.sleep(0.4 * base.TIME_SCALE)
                 a.press("Next")
             shows("Ready to install")
+            shows("asked for at each start")
             tick()
             a.press("Erase and install")
             shows("Copying FreeBSD-X", 15)
@@ -2306,16 +2317,18 @@ def s_installer(work):
 
             got = dict(l.split("=", 1) for l in open(said).read().splitlines())
             want = {"disk": "nda0", "disk_bytes": "256060514304", "login": "sam", "full_name": "Sam Lee", "root_password": "0",
-                    "hostname": "freebsd-x", "keyboard": "us", "locale": "en_US.UTF-8", "timezone": "Asia/Seoul", "clock_local": "0"}
+                    "hostname": "freebsd-x", "keyboard": "us", "locale": "en_US.UTF-8", "timezone": "Asia/Seoul", "clock_local": "0", "disk_password": "battery staple"}
             check({k: got.get(k) for k in want} == want, f"the answers: {got}")
             check(got["password_hash"].startswith("$6$") and len(got["password_hash"]) > 90, "the password's hash")
             os.unlink(said)
             for name in ("compositor", "xsessiond", "installer"):
                 log = s.read_log(name)
-                check("correct horse" not in log and "$6$" not in log, f"a password in {name}'s log")
+                check("correct horse" not in log and "battery staple" not in log and "$6$" not in log, f"a password in {name}'s log")
             story = open(os.path.join(accts, "freebsdx-install.log")).read()
-            check("$6$" not in story and "zpool create" in story, "the installer's own log")
+            check("$6$" not in story and "battery staple" not in story and "zpool create" in story, "the installer's own log")
+            check("geli init" in story and "nda0p4.eli" in story, "the disk wasn't encrypted")
             before_it = open(os.path.join(accts, "freebsdx-install.log.1")).read()
+            check("geli init" not in before_it, "encrypted, unasked")
             check("asked to fail" in before_it and "asked to fail" not in story, "the failed try's log, kept beside the last one's")
             check("$6$" not in before_it, "a password in the failed try's log")
             check(len(denied()) == before, f"something the installer asked was denied: {denied()[before:][:5]}")
@@ -2394,6 +2407,7 @@ def s_recovery(work):
             check(r.returncode != 0 and "password comes first" in open(status).read(), "it ran with no password given")
             os.unlink(status)
 
+            open(os.path.join(d, "locked"), "w").write("battery staple")     # the disk is encrypted
             a = MouseDriver(s, "recovery")
 
             def shows(what, secs=12):
@@ -2404,6 +2418,11 @@ def s_recovery(work):
                 a.type(password)
                 a.key(28, "\r")
 
+            shows("The disk is encrypted")
+            unlock("wrong staple")
+            shows("That password isn't right")
+            check(os.path.exists(os.path.join(d, "locked")), "a wrong password opened the disk")
+            unlock("battery staple")
             shows("Administrator")
             shows("Sam Lee")
             check(not any("Mina" in t for t in a.texts()), "someone who isn't an administrator is offered")
