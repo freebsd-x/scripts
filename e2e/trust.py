@@ -170,7 +170,7 @@ def s_root_asks(work):
 def s_disks(work):
     """Disk Manager with a made-up stick used whole, and a stand-in for the root daemon: mounted,
     unmounted and mounted again without a click on its row in between; formatted as XTFS only
-    when it's unmounted; opened by a notice or in Files, or pulled out, it's shown at once."""
+    when it's unmounted, and only the very one the question names; opened by a notice or in Files, or pulled out, it's shown at once."""
     at = os.path.join(work, "disks-made-up")
     programs = os.path.join(at, "bin")
     os.makedirs(programs)
@@ -258,11 +258,63 @@ def s_disks(work):
             d.press("Unmount")
             was_asked(on, off, on, off)
             gone("/media/da9")
+            shows("—")                               # how full it is isn't known: not "0%"
+            check("0%" not in d.texts(), "it says 0% is used of what isn't mounted")
+            asked.clear()
+
+            # What's asked about is what is erased, or nothing: another one selected meanwhile…
             d.press("Format…")
+            shows("Format da9 as:")
+            d.press("nda9")
+            shows("Partitions — nda9")
+            gone("Erase…")
+            d.press("da9")
+            shows("Partitions — da9")
+            wait_for(lambda: d.texts().count("da9") == 2, 8, "its row")
+
+            def press_refresh():                     # (it has an icon before its name)
+                d.press(next(t for t in d.texts() if t.endswith(" Refresh")))
+
+            def ask():
+                d.press("Format…")
+                shows("Format da9 as:")
+                d.press("XTFS")
+                d.press("Erase…")
+                shows("Erase everything on da9?")
+            changed = "The drives changed, so nothing was erased."
+            ask()
+            shows("Size: 14.8 GB")
+            shows("Drive: Made Up Stick (da9)")
+            d.press("nda9")                          # (behind the question: nothing happens)
             shows("Erase everything on da9?")
-            d.press("XTFS")
+            check("Partitions — da9" in d.texts(), "the window behind the question could be used")
+            dialog_cancel(d)                         # (the footer behind it has a Cancel too)
+            gone("Erase everything on da9?")
+            d.press("Cancel")
+            shows("Format…")
+            # …or it's pulled out while it asks…
+            ask()
+            plugged(False)
+            gone("Erase everything on da9?")
+            shows(changed)
+            plugged(True)
+            shows("da9")
+            d.press("da9")
+            shows("Partitions — da9")
+            wait_for(lambda: d.texts().count("da9") == 2, 8, "its row")
+            # …or there's another of its size in its place, which nobody told.
+            ask()
+            says("geom", disk("nda9", 256060514304, "Made Up") + disk("da9", 15931539456, "Another Stick"))
             d.press("Erase")
-            was_asked(on, off, on, off, ("disk.format", "da9:xtfs:"))
+            shows(changed)
+            shows("Another Stick")
+            check(not asked, f"asked for what the question wasn't about: {asked}")
+            plugged(True)
+            press_refresh()
+            shows("Made Up Stick")
+            ask()
+            d.press("Erase")
+            was_asked(("disk.format", "da9:xtfs:"))
             shows("Format complete.")
             asked.clear()
 

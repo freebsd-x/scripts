@@ -687,6 +687,12 @@ class MouseDriver(AppDriver):
         super().close()
 
 
+def dialog_cancel(d):
+    """Cancel in the question on top (a form under it may have a Cancel of its own)."""
+    x, y = [(x, y) for x, y, t in d.screen() if t.strip() == "Cancel"][-1]
+    d.ptr.click(d.ox + x + 5, d.oy + y + 6)
+
+
 class Watcher:
     """A plain app-level connection that collects what it's sent, to prove what
     other apps do NOT get to see."""
