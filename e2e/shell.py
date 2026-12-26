@@ -2145,19 +2145,27 @@ def s_installer(work):
     os.makedirs(etc, exist_ok=True)
     os.makedirs(os.path.join(accts, "dev"), exist_ok=True)
     helper = os.path.join(accts, "helper")
-    with open(helper, "w") as f:
-        f.write("#!/bin/sh\n"
+
+    def write_helper(fail="", pace=60):
+        # (Written beside it and moved over: the root service may be starting it.)
+        with open(helper + ".new", "w") as f:
+            f.write(HELPER.replace("@FAIL@", fail).replace("@PACE@", str(pace)))
+        os.chmod(helper + ".new", 0o755)
+        os.replace(helper + ".new", helper)
+
+    HELPER = (  "#!/bin/sh\n"
                 'if [ "$1" = disks ]; then\n'
                 "    printf 'live\\t1\\nda0\\t32000000000\\tFreeBSD-X is running from this one\\tThe Stick\\n'\n"
                 "    printf 'nda0\\t256060514304\\t\\tMade-up Disk 256\\n'\n"
                 "    exit\n"
                 "fi\n"
                 f"umask 077; cat > {said}\n"
-                f"export FBX_INSTALL_DIR={accts} FBX_INSTALL_PACE=60\n"
+                f"export FBX_INSTALL_DIR={accts} FBX_INSTALL_PACE=@PACE@ FBX_INSTALL_FAIL='@FAIL@'\n"
                 f"exec {os.path.join(base.OUT, 'xinstalld')} dry-run < {said}\n")
-    os.chmod(helper, 0o755)
+    write_helper(pace=400)                               # (the first is looked at, then stopped: not over before that)
     status = os.path.join(accts, "freebsdx-install")
-    os.environ.update(FBX_ACCOUNTS_ETC=etc, FBX_INSTALL_HELPER=helper, FBX_INSTALL_STATUS=status)
+    os.environ.update(FBX_ACCOUNTS_ETC=etc, FBX_INSTALL_HELPER=helper, FBX_INSTALL_STATUS=status,
+                      FBX_INSTALL_LOG=os.path.join(accts, "freebsdx-install.log"))
     try:
         with Session(work, "installer") as s:
             uid = os.getuid()
@@ -2195,6 +2203,10 @@ def s_installer(work):
             a.press("Next")
             shows("Made-up Disk 256")
             shows("FreeBSD-X is running from this one")
+            a.press("Back")                              # and forward again: nothing is lost on the way
+            shows("Step 1 of 5")
+            a.press("Next")
+            shows("Made-up Disk 256")
             a.press("Made-up Disk 256")
             a.press("Next")
             shows("Step 3 of 5")
@@ -2210,6 +2222,7 @@ def s_installer(work):
             a.type("seoul")
             a.key(28, "\r")
             shows("the time in Seoul")
+            shows("own clock keeps local time")
             a.press("Next")
             shows("Ready to install")
             check(not os.path.exists(said), "something was started before it was said yes to")
@@ -2218,11 +2231,37 @@ def s_installer(work):
             tick()
             a.press("Erase and install")
             shows("Preparing the disk")
+            a.press("Show details")                      # what it does, line by line, as it goes
+            shows(" $ /")
+            a.press("Hide details")
+            wait_for(lambda: not any(" $ /" in t for t in a.texts()), 5, "the details away again")
             a.press("Stop")
             shows("Stop now?")
             a.press("Stop")
             shows("Stopped")
             check("state=cancelled" in open(status).read(), open(status).read())
+            check(not any(" $ /" in t for t in a.texts()), "the details, unasked")
+            a.press("Show details")
+            shows("a dry run: nothing is done")          # (all of it now: its first line too)
+            check(any("freebsdx-install.log" in t for t in a.texts()), "where all of it is")
+            a.press("Hide details")
+
+            # A step that fails: said in words, with what was done a click away; then again.
+            write_helper("zpool create")
+            a.press("Try again")
+            for _ in range(3):
+                time.sleep(0.4 * base.TIME_SCALE)
+                a.press("Next")
+            shows("Ready to install")
+            tick()
+            a.press("Erase and install")
+            shows("It couldn't be installed", 20)
+            shows("This went wrong:")
+            check("state=failed" in open(status).read(), open(status).read())
+            a.press("Show details")
+            shows("made up: this step was asked to fail")
+            a.press("Hide details")
+            write_helper()
             a.press("Try again")
             for _ in range(3):
                 time.sleep(0.4 * base.TIME_SCALE)
@@ -2236,7 +2275,7 @@ def s_installer(work):
 
             got = dict(l.split("=", 1) for l in open(said).read().splitlines())
             want = {"disk": "nda0", "disk_bytes": "256060514304", "login": "sam", "full_name": "Sam Lee", "root_password": "0",
-                    "hostname": "freebsd-x", "keyboard": "us", "locale": "en_US.UTF-8", "timezone": "Asia/Seoul"}
+                    "hostname": "freebsd-x", "keyboard": "us", "locale": "en_US.UTF-8", "timezone": "Asia/Seoul", "clock_local": "0"}
             check({k: got.get(k) for k in want} == want, f"the answers: {got}")
             check(got["password_hash"].startswith("$6$") and len(got["password_hash"]) > 90, "the password's hash")
             os.unlink(said)
@@ -2247,7 +2286,7 @@ def s_installer(work):
             check("$6$" not in story and "zpool create" in story, "the installer's own log")
             check(len(denied()) == before, f"something the installer asked was denied: {denied()[before:][:5]}")
     finally:
-        for k in ("FBX_ACCOUNTS_ETC", "FBX_INSTALL_HELPER", "FBX_INSTALL_STATUS"):
+        for k in ("FBX_ACCOUNTS_ETC", "FBX_INSTALL_HELPER", "FBX_INSTALL_STATUS", "FBX_INSTALL_LOG"):
             os.environ.pop(k, None)
 
 
