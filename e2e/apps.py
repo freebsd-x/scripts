@@ -1,5 +1,6 @@
 """The built-in apps."""
 
+import zlib
 from . import base
 from .base import *  # the plumbing, and the modules it imports
 from .fakes import *
@@ -5391,6 +5392,90 @@ def s_mail_draft_kept(work):
         d.press("Inbox")
         wait_for(lambda: form not in d.texts(), 5, "the form to close once it's saved")
         check("early" in found() and "more" in found(), f"the draft: {found()[:200]}")
+
+
+def form_kept(work, name, app, add, typed, leave, saved=None):
+    """What's typed in `app`'s form isn't dropped by going to something else or closing the
+    window without a question; a form nothing was typed in just goes."""
+    ask = "Discard your changes?"
+    with Session(work, name, strict=True) as s:
+        s.shell()
+        d = MouseDriver(s, app)
+        wait_for(lambda: add in d.texts(), 8, f"{app}: its window")
+
+        def pressed(what):
+            d.press(what)
+            time.sleep(0.7 * base.TIME_SCALE)
+        if saved:                                             # (one to go to)
+            pressed(add)
+            d.type(saved)
+            pressed("Save")
+            wait_for(lambda: "Save" not in d.texts() and saved in d.texts(), 8, f"{app}: {saved} saved")
+        pressed(add)
+        pressed(leave)
+        check(ask not in d.texts() and "Save" not in d.texts(), f"{app}: asked about an empty form: {d.texts()[-12:]}")
+        pressed(add)
+        d.type(typed)
+        time.sleep(0.3 * base.TIME_SCALE)
+        for how in (lambda: d.press(leave), lambda: d.press(add), lambda: close_button(d)):
+            how()
+            wait_for(lambda: ask in d.texts(), 5, f"{app}: the question: {d.texts()[-12:]}")
+            dialog_cancel(d)
+            time.sleep(0.6 * base.TIME_SCALE)
+            check(ask not in d.texts() and typed in d.texts() and d.p.poll() is None, f"{app}: kept after Cancel: {d.texts()[-14:]}")
+        pressed(leave)
+        pressed("Discard")
+        check(typed not in d.texts() and "Save" not in d.texts(), f"{app}: gone after Discard: {d.texts()[-14:]}")
+        pressed(add)
+        d.type(typed)
+        time.sleep(0.3 * base.TIME_SCALE)
+        close_button(d)
+        wait_for(lambda: ask in d.texts(), 5, f"{app}: the question on closing")
+        d.press("Discard")
+        wait_for(lambda: d.p.poll() is not None, 8, f"{app}: to end")
+
+
+def s_contacts_form_kept(work):
+    """Contacts asks before it drops what's typed in its form."""
+    form_kept(work, "contacts-form-kept", "contacts", "+ Add Contact", "Bob", "Ann", saved="Ann")
+
+
+def s_calendar_form_kept(work):
+    """Calendar asks before it drops what's typed in its form."""
+    form_kept(work, "calendar-form-kept", "calendar", "+ Event", "Dentist", "Week")
+
+
+def dialog_cancel(d):
+    """Cancel in the question on top (a form under it may have a Cancel of its own)."""
+    x, y = [(x, y) for x, y, t in d.screen() if t.strip() == "Cancel"][-1]
+    d.ptr.click(d.ox + x + 5, d.oy + y + 6)
+
+
+def s_picture_replaced(work):
+    """Image Viewer: a picture another program put a new file in the place of isn't saved
+    to the old one, which nobody can open: it says so."""
+    with Session(work, "picture-replaced", strict=True) as s:
+        s.shell()
+        path = os.path.join(s.home, "own.png")
+
+        def picture(colour):
+            rows = b"".join(b"\0" + bytes(colour) * 40 for _ in range(30))
+            part = lambda t, b: struct.pack(">I", len(b)) + t + b + struct.pack(">I", zlib.crc32(t + b))
+            return (b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", 40, 30, 8, 2, 0, 0, 0))
+                    + part(b"IDAT", zlib.compress(rows)) + part(b"IEND", b""))
+        with open(path, "wb") as f: f.write(picture((200, 0, 0)))
+        v = MouseDriver(s, "imageviewer", "--open", path)
+        wait_for(lambda: "own.png" in v.texts(), 8, "the picture")
+        new = picture((0, 0, 200))
+        with open(path + ".new", "wb") as f: f.write(new)
+        os.rename(path + ".new", path)
+        v.key(19)                                                 # R
+        time.sleep(0.6 * base.TIME_SCALE)
+        v.key(31, ctrl=True)
+        wait_for(lambda: "own.png was replaced or deleted" in v.texts(), 5, f"to be told: {v.texts()[-8:]}")
+        v.press("Cancel")
+        time.sleep(0.6 * base.TIME_SCALE)
+        check("own.png — edited" in v.texts() and open(path, "rb").read() == new, f"still edited, the new file as it was: {v.texts()[-20:]}")
 
 
 def s_clipboard_history(work):
