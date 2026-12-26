@@ -1,5 +1,7 @@
 """Trust: who may do what, and what stays private or saved."""
 
+import json
+
 from . import base
 from .base import *  # the plumbing, and the modules it imports
 
@@ -404,34 +406,35 @@ def s_consent_two(work):
         os.makedirs(store, mode=0o700, exist_ok=True)
         with open(os.path.join(store, "settings.json"), "w") as f:      # (nobody's at that port)
             json.dump({"server": "custom-openai", "servers": {"custom-openai": {
-                "url": "http://127.0.0.1:9/v1", "model": "made-up", "key": "test-key"}}}, f)
+                "url": "http://127.0.0.1:1029/v1", "model": "made-up", "key": "test-key"}}}, f)
         os.chmod(os.path.join(store, "settings.json"), 0o600)
         talk = AppDriver(s, "assistant")
         time.sleep(1.0 * base.TIME_SCALE)
-        s.start("camera", [os.path.join(base.OUT, "camera")])
-        wait_for(lambda: asked() == [camera], 15, "the camera's question")
-        wait_for(cards, 10, "the card")
         talk.type("Hello")
         talk.enter()
-        time.sleep(3.0 * base.TIME_SCALE)
-        check(asked() == [camera], f"asked over an open question: {asked()}")
+        wait_for(lambda: asked() == [assistant], 15, "the Assistant's question")
+        wait_for(lambda: cards() and cards()[-1][0] > 150, 10, "its card, with the server's name")
+        s.start("camera", [os.path.join(base.OUT, "camera")])
+        wait_for(lambda: "title: Camera" in log(), 15, "the camera")
+        time.sleep(2.0 * base.TIME_SCALE)
+        check(asked() == [assistant], f"asked over an open question: {asked()}")
 
         pids = subprocess.run(["pgrep", "-x", "-P", str(s.procs[0].pid), "xshell"], capture_output=True, text=True).stdout.split()
         check(len(pids) == 1, f"the shell: {pids}")
         before = len(cards())
         os.kill(int(pids[0]), signal.SIGSEGV)
-        wait_for(lambda: asked() == [camera, camera], 30, f"the new shell to be asked: {asked()}")
+        wait_for(lambda: asked() == [assistant, assistant], 30, f"the new shell to be asked: {asked()}")
         wait_for(lambda: len(cards()) > before, 10, "the card in the new shell")
         time.sleep(1.0 * base.TIME_SCALE)
         press(True)
-        wait_for(lambda: asked() == [camera, camera, assistant], 10, f"the second question: {asked()}")
-        wait_for(lambda: cards()[-1][0] > 150, 10, "its card, with the server's name")
+        wait_for(lambda: asked() == [assistant, assistant, camera], 10, f"the second question: {asked()}")
+        wait_for(lambda: cards()[-1][0] == 150, 10, "its card")
         time.sleep(1.0 * base.TIME_SCALE)
         press(False)
         wait_for(lambda: log().count("replaying") == 2, 10, "both answered")
         kept = open(data_of(s.home, "desktop", "app-permissions")).read()
-        check(re.search(r"^com\.freebsdx\.camera - 1 ", kept, re.M), f"the camera's answer: {kept}")
-        check(re.search(r"^com\.freebsdx\.assistant 0 ", kept, re.M), f"the Assistant's answer: {kept}")
+        check(re.search(r"^com\.freebsdx\.camera - 0 ", kept, re.M), f"the camera's answer: {kept}")
+        check(re.search(r"^com\.freebsdx\.assistant 1 ", kept, re.M), f"the Assistant's answer: {kept}")
 
 
 def s_fetch(work):

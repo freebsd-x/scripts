@@ -210,6 +210,11 @@ def s_pdf_locked(work):
         files.ptr.drag(x, y, (tx - x) // 20 * 20, (ty - y) // 20 * 20, steps=20)
         wait_for(lambda: "second.pdf is locked" in pdf.texts(), 8, f"the other's question: {pdf.texts()[-20:]}")
         check("first.pdf is locked" not in pdf.texts(), "the first question is still there")
+        # (The keyboard stays with the window it was dragged from, until this one is clicked.)
+        at = next((c for c in base.controls(pdf) if c[6].startswith("Password")), None)
+        check(at, "no field for the password")
+        fx, fy, fw, fh = at[:4]
+        pdf.ptr.click(pdf.ox + fx + fw // 2, pdf.oy + fy + fh // 2)
         pdf.type("two")
         pdf.enter()
         wait_for(lambda: "1 / 1" in pdf.texts(), 8, f"it to open: {pdf.texts()[:30]}")
