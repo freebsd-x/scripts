@@ -1016,6 +1016,22 @@ def s_advanced_lists(work):
         there = lambda what: what in {t.strip() for t in kb.texts()}
         kb.reveal("Text That Becomes Another")
         wait_for(lambda: all(there(x) for x in ("aaa", "bbb", "ccc")), 5, f"the texts: {kb.texts()[:80]}")
+        # One that's refused stays in the fields, here too.
+        def into(start, what):
+            f = next((c for c in controls(kb) if c[6].startswith(start)), None)
+            check(f, f"no field {start}: {controls(kb)[:60]}")
+            kb.ptr.click(kb.ox + f[0] + f[2] // 2, kb.oy + f[1] + f[3] // 2)
+            time.sleep(0.3 * base.TIME_SCALE)
+            kb.key(30, ctrl=True)
+            kb.type(what)
+        into("Typed, as", "d d")
+        into("Becomes, as", "nothing")
+        add = next(c for c in controls(kb) if c[6] == "Add a text to replace")
+        kb.ptr.click(kb.ox + add[0] + add[2] // 2, kb.oy + add[1] + add[3] // 2)
+        wait_for(lambda: "invalid shortcut 'd d'" in s.read_log("compositor"), 5, "it to be refused")
+        time.sleep(0.5 * base.TIME_SCALE)
+        check(there("d d") and there("nothing"), f"what was refused is gone from the fields: {kb.texts()[:80]}")
+
         def number(short):                                      # (as the desktop numbers them: FNV-1a)
             h = 2166136261
             for c in short:
