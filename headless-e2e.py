@@ -198,6 +198,7 @@ SCENARIOS = {
     "secure-keys": s_secure_keys,
     "leaving-waits": s_leaving_waits,
     "leaving-programs": s_leaving_programs,
+    "leaving-copies": s_leaving_copies,
     "calculator": s_calculator,
     "maps": s_maps,
     "printing": s_printing,

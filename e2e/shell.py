@@ -1073,6 +1073,61 @@ def s_leaving_programs(work):
         wait_for(lambda: done("restarting") == 1, 15, "it to go on once the program has finished")
 
 
+def s_leaving_copies(work):
+    """Signing out waits for a copy to the desktop, here one with a question still open, and
+    goes on once that's answered."""
+    out, still = "Sign out asked for", "Files are still being copied or moved"
+    with Session(work, "leaving-copies") as s:
+        desk = os.path.join(s.home, "Desktop")
+        os.makedirs(desk)
+        for path, text in ((s.home, "new"), (desk, "old")):
+            with open(os.path.join(path, "memo.txt"), "w") as f: f.write(text)
+
+        class Icons(MouseDriver):
+            def __init__(self, session):
+                self.s, self.name = session, "desktop"
+                self.p = session.start("desktop", [os.path.join(base.OUT, "files"), "--open", "desktop:"], FBX_UI_DUMP="1")
+                wait_for(lambda: "Painting frame" in session.read_log("desktop"), 15, "the desktop's icons to paint")
+                time.sleep(1.0 * base.TIME_SCALE)
+                self.c = connect()
+                self.ptr = Pointer()
+                self.ox = self.oy = 0
+
+        def shows(d, what, secs=8):
+            wait_for(lambda: any(what in t for t in d.texts()), secs, f"{what!r} in {d.texts()[-30:]}")
+        d = Icons(s)
+        sh = MouseDriver(s, "xshell")
+        f = MouseDriver(s, "files")
+        shows(f, "memo.txt")
+        f.press("memo.txt")
+        f.key(46, "c", ctrl=True)
+        shows(f, "Paste to put a copy somewhere")
+        f.close()
+        d.ptr.click(900, 500)
+        d.key(47, "v", ctrl=True)
+        shows(d, "That name is taken")
+
+        def press(label):
+            sh.screen()
+            block = s.read_log("xshell").rsplit("[ui-dump] begin", 1)[1]
+            hits = [(int(x) + int(w) // 2, int(y) + int(h) // 2) for x, y, w, h, l in
+                    re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in [^|\n]*\|([^\n]*)", block) if l.split("|")[-1] == label]
+            check(hits, f"no control {label!r}")
+            sh.ptr.click(sh.ox + hits[-1][0], sh.oy + hits[-1][1])
+            time.sleep(0.8 * base.TIME_SCALE)
+        sh.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 53, 0, 0, 0, 0)))
+        shows(sh, "Task Manager")
+        press("Sign Out")
+        shows(sh, "Sign out?")
+        press("Sign Out")
+        shows(sh, still)
+        check(out not in s.read_log("compositor"), "signed out in the middle of a copy")
+        d.press("Keep Both")
+        wait_for(lambda: out in s.read_log("compositor"), 10, "it to go on once the copy is done")
+        with open(os.path.join(desk, "memo (2).txt")) as g: check(g.read() == "new", "the copy isn't whole")
+        with open(os.path.join(desk, "memo.txt")) as g: check(g.read() == "old", "the one there was changed")
+
+
 def s_secure_keys(work):
     """Ctrl+Alt+Del and Ctrl+Alt+Esc (as the compositor gives them, SecureMenu): over the whole
     screen, Lock / Sign Out / Task Manager (Switch user only where there's desktop mode);
