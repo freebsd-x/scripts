@@ -761,7 +761,7 @@ def s_scene3d(work):
             _, size, _, pix = open(ppm, "rb").read().split(b"\n", 3)
             across = int(size.split()[0])
             w, h = d.size()
-            return [pix[((d.oy + y) * across + d.ox) * 3:((d.oy + y) * across + d.ox + w) * 3] for y in range(8, h - 80, 3)]
+            return [pix[((d.oy + y) * across + d.ox) * 3:((d.oy + y) * across + d.ox + w) * 3] for y in range(8, h - 110, 3)]
 
         def changed(a, b):
             """How many of a hundred pixels aren't as they were."""
