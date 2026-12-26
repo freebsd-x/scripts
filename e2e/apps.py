@@ -833,6 +833,17 @@ def s_sticks(work):
             d.press("Eject")
             shows(d, "STRANGE can be taken out now")
 
+            # An XTFS one: the kernel's list of disks doesn't know its name, root reads it.
+            bare = "".join(l + "\n" for l in stick(0, "x").splitlines() if " LABEL " not in l)
+            open(os.path.join(at, "name-da0s1"), "w").write("휴가 2026")
+            plug(at, bare)
+            shows(d, "휴가 2026 is plugged in")
+            os.unlink(os.path.join(at, "name-da0s1"))
+            plug(at)
+            time.sleep(1.0 * base.TIME_SCALE)
+            plug(at, bare)                                     # (one that has no name)
+            shows(d, "16 GB USB stick is plugged in")
+
         at = folder("sticks-at-once")
         plug(at)
         with Session(work, "sticks-at-once", config="sticks.open=1\n") as s:
