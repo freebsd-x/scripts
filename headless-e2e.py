@@ -157,6 +157,7 @@ SCENARIOS = {
     "power-each": s_power_each,
     "swipes": s_swipes,
     "consent": s_consent,
+    "consent-two": s_consent_two,
     "screen-reader": s_screen_reader,
     "shell-keyboard": s_shell_keyboard,
     "fetch": s_fetch,

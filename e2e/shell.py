@@ -1087,7 +1087,7 @@ def leaving_programs(work):
 def s_leaving_copies(work):
     """Signing out waits for a copy to the desktop, here one with a question still open, and
     goes on once that's answered."""
-    out, still = "Sign out asked for", "Files are still being copied or moved"
+    out = "Sign out asked for"
     with Session(work, "leaving-copies") as s:
         desk = os.path.join(s.home, "Desktop")
         os.makedirs(desk)
@@ -1129,12 +1129,14 @@ def s_leaving_copies(work):
             check(hits, f"no control {label!r}")
             sh.ptr.click(sh.ox + hits[-1][0], sh.oy + hits[-1][1])
             time.sleep(0.8 * base.TIME_SCALE)
+        MouseDriver(s, "clock")                                   # a window over it
+        time.sleep(1.0 * base.TIME_SCALE)
         sh.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 53, 0, 0, 0, 0)))
         shows(sh, "Task Manager")
         press("Sign Out")
         shows(sh, "Sign out?")
         press("Sign Out")
-        shows(sh, still)
+        shows(sh, "Copying or moving files needs an answer")          # and the question's over the window
         check(out not in s.read_log("compositor"), "signed out in the middle of a copy")
         d.press("Keep Both")
         wait_for(lambda: out in s.read_log("compositor"), 10, "it to go on once the copy is done")
