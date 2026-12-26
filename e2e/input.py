@@ -139,8 +139,11 @@ def s_drop_file(work):
             f.write("dropped words\n")
         files = MouseDriver(s, "files")
         files.press("note.txt")
+        time.sleep(1.0 * base.TIME_SCALE)
+        check(not any(t.startswith("Opening with") for t in files.texts()), "one click opened the file")
+        files.open("note.txt")
         wait_for(lambda: any(t.startswith("Opening with") or "No app can open" in t for t in files.texts()), 5,
-                 "a click to open the file")
+                 "a double click to open the file")
         files.move_by(-500)
         ed = MouseDriver(s, "texteditor")
         ed.move_by(500)

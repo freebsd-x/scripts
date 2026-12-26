@@ -184,6 +184,14 @@ class Pointer:
         self._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 0)
         time.sleep(0.3)
 
+    def double_click(self, x, y):
+        self._inject(INPUT_MOUSE_MOVE, -10000, -10000)
+        self._inject(INPUT_MOUSE_MOVE, x, y)
+        time.sleep(0.2)
+        for down in (1, 0, 1, 0):                         # (0.2 s apart: 0.45 at most is a double click)
+            self._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, down)
+        time.sleep(0.3)
+
     def to(self, x, y):
         self._inject(INPUT_MOUSE_MOVE, -10000, -10000)
         self._inject(INPUT_MOUSE_MOVE, x, y)
@@ -650,7 +658,7 @@ class MouseDriver(AppDriver):
             raise Failed(f"{self.name}: {what} isn't in view: {self.texts()[:30]}")
         return self.ox + hits[0][0] + 5, self.oy + hits[0][1] + 6
 
-    def press(self, what, wait=3):
+    def press(self, what, wait=3, click=None):
         """Clicks `what`, once it's shown: what a click before opened (a menu, a page)
         may not be drawn yet on a busy machine (websearch's Favourites > Settings)."""
         deadline = time.time() + wait * TIME_SCALE
@@ -662,7 +670,11 @@ class MouseDriver(AppDriver):
                 if time.time() >= deadline:
                     raise
                 time.sleep(0.2)
-        self.ptr.click(*at)
+        (click or self.ptr.click)(*at)
+
+    def open(self, what, wait=3):
+        """Double-clicks `what`, once it's shown: a folder or a file in Files."""
+        self.press(what, wait, self.ptr.double_click)
 
     def move_by(self, dx):
         """Drag the window sideways by its title bar."""

@@ -428,7 +428,7 @@ def s_files_manage(work):
         shows("2 selected")
         f.key(46, "c", ctrl=True)
         shows("2 items copied. Paste")
-        f.press("inbox")
+        f.open("inbox")
         shows("1 item")
         f.key(47, "v", ctrl=True)
         shows("That name is taken")
@@ -446,7 +446,7 @@ def s_files_manage(work):
         check(has("a (2).txt") and not has("inbox/a (2).txt"), "it wasn't moved")
         click("a.txt", button=RIGHT)
         f.press("Copy")
-        f.press("inbox")
+        f.open("inbox")
         shows("b.txt")
         f.press("Paste")
         shows("That name is taken")
@@ -456,7 +456,7 @@ def s_files_manage(work):
 
         f.press("Trash")                                  # the old one's there, and comes back
         shows("from ~/inbox")
-        f.press("a.txt")
+        f.open("a.txt")
         shows("Put it back to open it")
         click("a.txt", CTRL)
         f.press("Put Back")
@@ -489,7 +489,7 @@ def s_files_manage(work):
         shows("big")
         click("big", button=RIGHT)
         f.press("Copy")
-        f.press("work")
+        f.open("work")
         shows("(empty)")
         f.press("Paste")
         try:
@@ -503,7 +503,7 @@ def s_files_manage(work):
 
         f.press("Home")
         shows("many")
-        f.press("many")
+        f.open("many")
         shows("4000 items")
         t0 = time.time()
         f.key(107)                                        # End
@@ -514,10 +514,10 @@ def s_files_manage(work):
         shows("deep")
         for part in ["deep"] + deep.split("/"):
             before = f.texts()
-            f.press(lambda t: t == part)
+            f.open(lambda t: t == part)
             wait_for(lambda: f.texts() != before, 5, f"the folder {part}")
         shows("far.txt")
-        f.press("far.txt")
+        f.open("far.txt")
         shows("Opening with")                             # (the shell gets the whole path)
         wait_for(lambda: "far.txt" in s.read_log("xshell"), 10, "the shell to open it")
         f.close()
@@ -600,7 +600,7 @@ def s_files_view(work):
 
         x, y = f.where("report.txt")                      # renamed, and its old name taken meanwhile
         f.ptr.to(x, y)
-        for down in (1, 0):                               # (Ctrl+click picks it; a click would open it)
+        for down in (1, 0):                               # (Ctrl+click picks it)
             f.ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT,
                                   struct.pack(INPUT_FMT, INPUT_MOUSE_BUTTON, BTN_LEFT, down, 2, 0)))
             time.sleep(0.1)
