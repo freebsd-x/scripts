@@ -219,6 +219,7 @@ SCENARIOS = {
     "assistant-keep": s_assistant_keep,
     "assistant-listen": s_assistant_listen,
     "assistant-actions": s_assistant_actions,
+    "assistant-several": s_assistant_several,
     "assistant-memory": s_assistant_memory,
     "assistant-reminders": s_assistant_reminders,
     "assistant-repeating": s_assistant_repeating,

@@ -2980,6 +2980,128 @@ def s_assistant_actions(work):
             server.close()
 
 
+def s_assistant_several(work):
+    """The Assistant when more than one thing is going on. Stop while it asks about the first
+    of two things the AI wants: neither is done, nor asked again. A model's wish to cancel a
+    reminder is asked about first. A question asked from the Chats page: the chat comes back
+    with its answer. A long question beside Allow is all in the window, and so are its buttons.
+    A server's long error stays on screen once the turn has ended."""
+    import http.server
+    import json
+
+    day = time.strftime("%Y-%m-%d", time.localtime(time.time() + 86400))   # tomorrow
+    title = "Dinner with everybody from the choir and the neighbours at the old harbour, the long table by the window, bring the song books"
+    long_error = "The model couldn't take this: " + "far too many words at once, " * 14
+    calls = {   # what's asked → the tools the "AI" calls for it, all at once
+        "two things": [("set_volume", {"level": 40}), ("open_app", {"name": "calculator"})],
+        "no need for milk after all": [("cancel_reminder", {"about": "milk"})],
+        "the choir": [("add_calendar_event", {"title": title, "date": day, "start_time": "19:00", "end_time": "",
+                                              "location": "", "reminder_minutes": 0})],
+    }
+    results = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            last = (body.get("messages") or [{}])[-1]
+            q, code = as_typed(last.get("content") or ""), 200
+            if last.get("role") == "tool":
+                results.append(last["content"])
+                reply = {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": f"RESULT {len(results)}."}}]}
+            elif q in calls:
+                reply = {"choices": [{"finish_reason": "tool_calls", "message": {"role": "assistant", "content": None, "tool_calls": [
+                    {"id": f"call_{i}", "type": "function", "function": {"name": n, "arguments": json.dumps(a)}}
+                    for i, (n, a) in enumerate(calls[q])]}}]}
+            elif q == "too much":
+                code, reply = 400, {"error": {"message": long_error}}
+            else:
+                reply = {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "PLAIN ANSWER."}}]}
+            data = json.dumps(reply).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *a):
+            pass
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    with Session(work, "assistant-several", strict=True) as s:
+        try:
+            store = data_of(s.home, "com.freebsdx.assistant", "assistant")
+            os.makedirs(store, mode=0o700, exist_ok=True)
+            with open(os.path.join(store, "settings.json"), "w") as f:
+                json.dump({"server": "custom-openai", "servers": {"custom-openai": {
+                    "url": f"http://127.0.0.1:{httpd.server_address[1]}/v1", "model": "fake-model"}}}, f)
+            s.shell()
+            app = MouseDriver(s, "assistant")
+            shows = lambda t: t in " ".join(app.texts())
+            shown = lambda t: any(x.strip() == t for x in app.texts())
+
+            def ask(question):
+                app.ptr.click(app.ox + 200, app.where("Send")[1])
+                time.sleep(0.3 * base.TIME_SCALE)
+                app.type(question)
+                app.enter()
+
+            consents = s.read_log("compositor").count("Consent: asking")
+            ask("hello")
+            wait_for(lambda: s.read_log("compositor").count("Consent: asking") > consents, 20, "the network consent prompt")
+            h, x, y = map(int, wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")),
+                                        10, "the consent card")[-1])
+            app.ptr.click(x + 425, y + h - 61)                     # Allow
+            wait_for(lambda: shows("PLAIN ANSWER."), 20, f"the first answer ({app.texts()[-6:]})")
+
+            # Stop at the first of two: the second isn't done either.
+            ask("two things")
+            wait_for(lambda: shows("Let the Assistant set the volume to 40%?"), 15, f"the question ({app.texts()[-6:]})")
+            app.press("Stop")
+            wait_for(lambda: shown("Send") and not shows("Let the Assistant"), 8, f"it to stop ({app.texts()[-6:]})")
+            time.sleep(3 * base.TIME_SCALE)
+            check(not session_pids("calculator", exact=True), "the second thing was done after Stop: the Calculator opened")
+            check(not results, f"the AI was told of it after Stop: {results}")
+
+            # A reminder: the person's own words set it; the AI's wish to cancel it is asked about.
+            ask("remind me to buy milk tomorrow at 9")
+            wait_for(lambda: shown("Allow"), 15, f"the reminder's question ({app.texts()[-6:]})")
+            app.press("Allow")
+            wait_for(lambda: shows("Buy milk."), 10, f"the reminder set ({app.texts()[-6:]})")
+            ask("no need for milk after all")
+            wait_for(lambda: shows("Let the Assistant cancel the reminder “Buy milk”?"), 15, f"to be asked first ({app.texts()[-6:]})")
+            app.press("Don't Allow")
+            wait_for(lambda: results and "said no" in results[-1], 10, f"the AI told no: {results}")
+            wait_for(lambda: shows("RESULT 1."), 10, "its answer")
+
+            # Asked from the Chats page: the answer is on screen.
+            app.press("Chats")
+            wait_for(lambda: shown("Remembered"), 8, f"the Chats page ({app.texts()[:12]})")
+            ask("hello again")
+            wait_for(lambda: shows("You: hello again") and not shown("Remembered"), 15, f"the chat to come back ({app.texts()[:12]})")
+
+            # A long question: all of it in the window, and the buttons.
+            ask("the choir")
+            wait_for(lambda: shown("Allow"), 15, f"the long question ({app.texts()[-6:]})")
+            width, _ = app.size()
+            buttons = {c[6]: c for c in controls(app) if c[6] in ("Allow", "Don't Allow")}
+            check(len(buttons) == 2 and all(c[0] >= 0 and c[0] + c[2] <= width for c in buttons.values()),
+                  f"its buttons aren't in the window ({width} wide): {buttons}")
+            app.press("Don't Allow")
+            wait_for(lambda: not shows("Let the Assistant"), 8, "the question to go")
+
+            # An error too long for a line stays, and is read to its end.
+            ask("too much")
+            wait_for(lambda: shows("The model couldn't take this"), 15, f"the server's error ({app.texts()[-6:]})")
+            wait_for(lambda: shown("Send"), 8, "the turn to end")
+            time.sleep(1.0 * base.TIME_SCALE)
+            check(shows("The model couldn't take this"), f"the error went as the turn ended: {app.texts()[-6:]}")
+            app.close()
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+
 def s_assistant_memory(work):
     """What the person asks the Assistant to remember: kept in its private folder
     without the AI ("Remember my locker is 42"), sent with a question only when it
@@ -4657,6 +4779,18 @@ def s_assistant_speak(work):
             check(opened() == plays + 1, f"more was played after Stop: {opened() - plays} parts")
             check(not reading() and not shown("Stop"), f"still reading aloud after Stop: {app.texts()[-4:]}")
 
+            # New chat while it's reading aloud: the old answer isn't read on.
+            app.ptr.click(app.ox + 300, app.where("Send")[1])
+            time.sleep(0.3 * base.TIME_SCALE)
+            plays = opened()
+            app.type("long story")
+            app.enter()
+            wait_for(lambda: opened() > plays and reading(), 20, f"the story to be read aloud again ({app.texts()[-4:]})")
+            app.press("New chat")
+            wait_for(lambda: closed() >= opened(), 3, "the sound to stop with the new chat")
+            time.sleep(6 * base.TIME_SCALE)
+            check(opened() == plays + 1 and not reading() and not shown("Stop"), f"the old chat was read on: {app.texts()[-4:]}")
+
             # "When I ask by voice", chosen in Settings: a typed question isn't read aloud.
             app.press("Settings")
             wait_for(lambda: shown("Read aloud"), 5, f"the Read aloud choice ({app.texts()[:14]})")
@@ -4735,7 +4869,8 @@ def s_assistant_followup(work):
 
     mic = [recording("1", "What is the capital of France?"),
            recording("2", "And what about Germany?"),
-           recording("3", "Thank you.")]
+           recording("3", "Thank you."),
+           recording("4", "What is the capital of Italy?")]
 
     questions = []
 
@@ -4821,10 +4956,13 @@ def s_assistant_followup(work):
             threading.Thread(target=allow_all, daemon=True).start()
 
             # Asked by voice (Super+H): heard from the test microphone, answered aloud.
+            # Pressed twice at once: it's one listen, not a second that can't start.
             c = connect()
+            key_h(c)
             key_h(c)
             wait_for(lambda: any("Test Microphone" in t for t in app.texts()), 20,
                      f"it to listen on the test microphone ({app.texts()[-4:]})")
+            check(listens() == 1, f"the microphone was asked for {listens()} times")
             wait_for(lambda: len(questions) >= 1, 150, f"the spoken question to be asked ({app.texts()[-4:]})")
             check("france" in questions[0].lower(), f"heard as {questions[0]!r}")
             wait_for(lambda: voice.requests, 30, "the answer to be read aloud")
@@ -4844,6 +4982,16 @@ def s_assistant_followup(work):
             check(listens() == 3, f"listened {listens()} times, not 3")
             check(s.read_log("assistant").count("[ui-call] com.freebsdx.Audio 0x0e") >= 3,
                   "a listen's end wasn't told to the desktop")
+
+            # Something half typed, then spoken: the words go after it, and it isn't sent.
+            app.ptr.click(app.ox + 200, app.where("Send")[1])
+            time.sleep(0.3 * base.TIME_SCALE)
+            app.type("please")
+            key_h(c)
+            wait_for(lambda: any(t.startswith("Added to what you were typing") for t in app.texts()), 150,
+                     f"the words put after what was typed ({app.texts()[-6:]})")
+            check(any(t.startswith("please ") and "italy" in t.lower() for t in app.texts()), f"what was typed: {app.texts()[-6:]}")
+            check(len(questions) == 2, f"it was sent: {questions}")
             c.close()
         finally:
             stop.set()
