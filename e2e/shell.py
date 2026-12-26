@@ -2525,17 +2525,18 @@ def s_installer(work):
     os.makedirs(os.path.join(accts, "dev"), exist_ok=True)
     helper = os.path.join(accts, "helper")
 
-    def write_helper(fail="", pace=60, bios=0):
+    def write_helper(fail="", pace=60, bios=0, serial="FBX0001"):
         # (Written beside it and moved over: the root service may be starting it.)
         with open(helper + ".new", "w") as f:
-            f.write(HELPER.replace("@FAIL@", fail).replace("@PACE@", str(pace)).replace("@BIOS@", str(bios)))
+            f.write(HELPER.replace("@FAIL@", fail).replace("@PACE@", str(pace)).replace("@BIOS@", str(bios)).replace("@SERIAL@", serial))
         os.chmod(helper + ".new", 0o755)
         os.replace(helper + ".new", helper)
 
     HELPER = (  "#!/bin/sh\n"
                 'if [ "$1" = disks ]; then\n'
                 "    printf 'live\\t1\\nbios\\t@BIOS@\\nda0\\t32000000000\\tFreeBSD-X is running from this one\\tThe Stick\\n'\n"
-                "    printf 'nda0\\t256060514304\\t\\tMade-up Disk 256\\n'\n"
+                "    printf 'nda0\\t256060514304\\t\\tMade-up Disk 256\\t@SERIAL@\\n'\n"
+                "    printf 'nda1\\t256060514304\\t\\tMade-up Disk 256\\tFBX0002\\n'\n"
                 "    exit\n"
                 "fi\n"
                 f"umask 077; cat > {said}\n"
@@ -2592,6 +2593,8 @@ def s_installer(work):
             a.press("Next")
             shows("Made-up Disk 256")
             shows("FreeBSD-X is running from this one")
+            shows("Serial number FBX0001")               # (two alike: this tells them apart)
+            shows("Serial number FBX0002")
             a.press("Back")                              # and forward again: nothing is lost on the way
             shows("Step 1 of 5")
             a.press("Next")
@@ -2615,6 +2618,25 @@ def s_installer(work):
             a.press("Next")
             shows("Ready to install")
             check(not os.path.exists(said), "something was started before it was said yes to")
+            shows("Erase everything on Made-up Disk 256 (serial number FBX0001)")
+            # Another of the same name, size and model in its place: told by its serial number, and chosen again.
+            tick()
+            write_helper(pace=400, serial="FBX0009")
+            shows("Step 2 of 5")
+            shows("Serial number FBX0009")
+            a.press("Next")
+            time.sleep(0.8 * base.TIME_SCALE)
+            check(any("Step 2 of 5" in t for t in a.texts()), "on, with a disk that nobody chose")
+            write_helper(pace=400)
+            shows("Serial number FBX0001")
+            a.press("Made-up Disk 256")
+            for _ in range(3):
+                time.sleep(0.4 * base.TIME_SCALE)
+                a.press("Next")
+            shows("Ready to install")
+            a.press("Erase and install")                 # (the tick was for the other one)
+            time.sleep(0.5 * base.TIME_SCALE)
+            check(not os.path.exists(said), "started without a tick for this disk")
 
             # Stopped, then again to its end.
             tick()
@@ -2674,7 +2696,8 @@ def s_installer(work):
             check("state=done" in open(status).read(), open(status).read())
 
             got = dict(l.split("=", 1) for l in open(said).read().splitlines())
-            want = {"disk": "nda0", "disk_bytes": "256060514304", "login": "sam", "full_name": "Sam Lee", "root_password": "0",
+            want = {"disk": "nda0", "disk_bytes": "256060514304", "disk_model": "Made-up Disk 256", "disk_serial": "FBX0001",
+                    "login": "sam", "full_name": "Sam Lee", "root_password": "0",
                     "hostname": "freebsd-x", "keyboard": "us", "locale": "en_US.UTF-8", "timezone": "Asia/Seoul", "clock_local": "0", "disk_password": "battery staple"}
             check({k: got.get(k) for k in want} == want, f"the answers: {got}")
             check(got["password_hash"].startswith("$6$") and len(got["password_hash"]) > 90, "the password's hash")
