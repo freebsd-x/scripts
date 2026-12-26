@@ -1009,6 +1009,70 @@ def s_leaving_waits(work):
             wait_for(left, 10, f"to go on once it's {how}")
 
 
+def s_leaving_programs(work):
+    """Restarting waits for a program that runs in a Terminal, also with its window closed,
+    and Settings' Restart and Shut Down wait as the Start menu's do. A shell that waits for
+    a command, or one started in it, isn't anything to wait for."""
+    with Session(work, "leaving-programs") as s:
+        sh = MouseDriver(s, "xshell")
+        LEAVE, SESSION = 7, "com.freebsdx.Session"
+        done = lambda what: s.read_log("compositor").count(f"headless: not {what}")
+
+        def shows(what, secs=8):
+            wait_for(lambda: any(t.strip() == what for t in sh.texts()), secs, f"{what!r} in {sh.texts()[-30:]}")
+
+        def press(label):
+            sh.screen()
+            block = s.read_log("xshell").rsplit("[ui-dump] begin", 1)[1]
+            hits = [(int(x) + int(w) // 2, int(y) + int(h) // 2) for x, y, w, h, l in
+                    re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in [^|\n]*\|([^\n]*)", block) if l.split("|")[-1] == label]
+            check(hits, f"no control {label!r}")
+            sh.ptr.click(sh.ox + hits[-1][0], sh.oy + hits[-1][1])
+            time.sleep(0.8 * base.TIME_SCALE)
+
+        def settings(button, yes):
+            st = MouseDriver(s, "settings_app", "--open", "power")
+            low = lambda label, most=700: sorted((y, x) for x, y, t in st.screen() if t == label and 100 < y < most)
+            for _ in range(40):
+                if low("Restart", 620): break
+                st.ptr.wheel(960, 540, WHEEL_NOTCH)
+            for label in (button, yes):
+                y, x = low(label)[-1]
+                st.ptr.click(st.ox + x + 10, st.oy + y + 8)
+                time.sleep(0.4 * base.TIME_SCALE)
+            return st
+        running = "sleep is still running in Terminal"
+
+        tm = MouseDriver(s, "terminal", env={"SHELL": "/bin/sh"})
+        time.sleep(1.0 * base.TIME_SCALE)
+        tm.type("sleep 600")
+        tm.key(28)
+        time.sleep(0.5 * base.TIME_SCALE)
+        tm.close()                                                # its window; the program goes on
+        st = settings("Restart", "Restart Now")
+        shows(running)
+        check(done("restarting") == 0, "restarted with a program running")
+        press("Cancel")
+        wait_for(lambda: running not in [t.strip() for t in sh.texts()], 8, "Cancel to put it away")
+        st.close()
+
+        tm = MouseDriver(s, "terminal")                           # the same one again: ended, a shell in the shell
+        time.sleep(1.0 * base.TIME_SCALE)
+        tm.key(46, "c", ctrl=True)                                       # Ctrl+C
+        tm.type("sh")
+        tm.key(28)
+        time.sleep(0.5 * base.TIME_SCALE)
+        st = settings("Shut Down", "Shut Down Now")
+        wait_for(lambda: done("powering off") == 1, 8, f"idle shells not to be waited for: {sh.texts()[-12:]}")
+        st.close()
+
+        tm.type("sleep 4")
+        tm.key(28)
+        time.sleep(0.4 * base.TIME_SCALE)
+        st = settings("Restart", "Restart Now")
+        wait_for(lambda: done("restarting") == 1, 15, "it to go on once the program has finished")
+
+
 def s_secure_keys(work):
     """Ctrl+Alt+Del and Ctrl+Alt+Esc (as the compositor gives them, SecureMenu): over the whole
     screen, Lock / Sign Out / Task Manager (Switch user only where there's desktop mode);
