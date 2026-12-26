@@ -5279,6 +5279,13 @@ def s_korean_last_syllable(work):
         wait_for(lambda: on_disk() == "한한", 5, f"a click on Save to save it: {on_disk()!r}")
         for c, ch in han: ed.key(c, ch)
         time.sleep(0.3 * base.TIME_SCALE)
+        x, y = ed.where("Save")
+        for kind in (16, 18):                                     # a finger's tap: TouchDown, TouchUp
+            ed.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, kind, x, y, 0, 0)))
+            time.sleep(0.1 * base.TIME_SCALE)
+        wait_for(lambda: on_disk() == "한한한", 5, f"a tap on Save to save it: {on_disk()!r}")
+        for c, ch in han: ed.key(c, ch)
+        time.sleep(0.3 * base.TIME_SCALE)
         close_button(ed)
         wait_for(lambda: "Save changes to memo.txt?" in ed.texts(), 5, f"to be asked about it on closing: {ed.texts()[-8:]}")
         ed.press("Don't Save")
