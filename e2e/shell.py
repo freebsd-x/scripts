@@ -1838,6 +1838,10 @@ def s_quick_wifi(work):
     fake = tempfile.mkdtemp(prefix="fbx-wpa.")
     heard, stop = [], threading.Event()
     joined = [True]                          # the fake's state: on a network, or not
+    # Names with spaces and Korean letters, as wpa_supplicant writes them.
+    found = (b"bssid / frequency / signal level / flags / ssid\n"
+             b"00:11:22:33:44:55\t2437\t-52\t[WPA2-PSK-CCMP][ESS]\tMy Home Network\n"
+             b"00:11:22:33:44:56\t5180\t-60\t[WPA2-PSK-CCMP][ESS]\t\\xec\\x9a\\xb0\\xeb\\xa6\\xac \\xec\\xa7\\x91\n")
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
     srv.bind(os.path.join(fake, "wlan0"))
     srv.settimeout(0.2)
@@ -1849,7 +1853,7 @@ def s_quick_wifi(work):
             heard.append(cmd)
             if cmd == "DISCONNECT": joined[0] = False
             if cmd == "RECONNECT": joined[0] = True
-            say = (b"wpa_state=COMPLETED\nssid=FakeNet\n" if joined[0] else b"wpa_state=DISCONNECTED\n") if cmd == "STATUS" else b"OK\n"
+            say = (b"wpa_state=COMPLETED\nssid=FakeNet\n" if joined[0] else b"wpa_state=DISCONNECTED\n") if cmd == "STATUS" else found if cmd == "SCAN_RESULTS" else b"OK\n"
             try: srv.sendto(say, who)
             except OSError: pass
     def helper(sock):                        # a fake xsessiond: what root is asked for
@@ -1896,6 +1900,8 @@ def s_quick_wifi(work):
             d.ptr.click(d.ox + x + w // 2, d.oy + y + h // 2)        # its list
             wait_for(lambda: "SCAN" in heard, 8, f"the list's scan, at the fake: {heard}")
             check("DISCONNECT" not in heard, f"opening the list turned Wi-Fi off: {heard}")
+            names = lambda: [t for _, _, t in d.screen()]
+            wait_for(lambda: all(any(n in t for t in names()) for n in ("My Home Network", "우리 집")), 10, "the networks' whole names in the list")
             d.key(1)                                                  # Esc: back
             time.sleep(1.0 * base.TIME_SCALE)
             if not any(t.strip() == "More about Wi-Fi" for _, _, t in d.screen()):
