@@ -1103,8 +1103,10 @@ def s_webhistory(work):
     video): the address field and the title follow; Back and Forward tell the page, which
     shows the place itself, scrolled as it was, and nothing's loaded again. A page can't make
     the field show another site's address, nor put a stop between: one that only sends on
-    isn't what Back goes to. Its own reload and back() work."""
-    GREEN, BLUE, PINK = (40, 180, 60), (40, 40, 220), (200, 40, 160)
+    isn't what Back goes to, though one that starts a download so stays (the file another
+    site's too). Its own reload and back() work. Once the Browser's been started again the
+    page those places were of is gone: Back loads."""
+    GREEN, BLUE, PINK, TEAL = (40, 180, 60), (40, 40, 220), (200, 40, 160), (0, 130, 130)
     rgb = lambda c: "rgb(%d,%d,%d)" % c
     page = (f"<!doctype html><title>Video One</title><body style='margin:0;height:3000px;background:{rgb(GREEN)}'><script>"
             "const show = (v) => { document.title = v ? 'Video Two' : 'Video One';"
@@ -1120,7 +1122,13 @@ def s_webhistory(work):
             "addEventListener('mousedown', () => { sessionStorage.n = n + 1; steps[n++](); });</script>").encode()
     hop = b"<!doctype html><title>Hop</title><script>location.href = '/landing'</script>"
     landing = f"<!doctype html><title>Landing</title><body style='margin:0;height:100vh;background:{rgb(PINK)}'>".encode()
-    site = FakeWebServer(extra={"/spa": ("text/html", page), "/hop": ("text/html", hop), "/landing": ("text/html", landing)})
+    # (localhost: another site than 127.0.0.1.)
+    auto = lambda to: ("text/html", (f"<!doctype html><title>Auto</title><body style='margin:0;height:100vh;background:{rgb(TEAL)}'>"
+                                     f"<script>location.href = {to}</script>").encode())
+    file = ("application/octet-stream", b"a file" * 100)
+    site = FakeWebServer(extra={"/spa": ("text/html", page), "/hop": ("text/html", hop), "/landing": ("text/html", landing),
+                                "/spa/two": ("text/html", page), "/near.bin": file, "/far.bin": file,
+                                "/auto": auto("'/near.bin'"), "/autofar": auto("'http://localhost:' + location.port + '/far.bin'")})
     try:
         os.environ["FBX_TEST_WEB_LOCAL"] = "1"
         with Session(work, "webhistory") as s:
@@ -1160,6 +1168,51 @@ def s_webhistory(work):
             time.sleep(1)
             check(site.requests.count("/hop") == 1, f"Back went to the page that only sends on: {site.requests}")
             b.close()
+
+            # Started again at the second place: Back loads the first.
+            session = data_of(s.home, "com.freebsdx.browser", "browser", "session")
+            kept = lambda: open(session, "rb").read() if os.path.exists(session) else b""
+            wait_for(lambda: not session_pids(os.path.join(base.OUT, "browser")), 15, "the Browser's process to end")
+            if os.path.exists(session):
+                os.remove(session)
+            b = MouseDriver(s, "browser", first)
+            wait_for(lambda: on_screen(s, GREEN, "spa6") > 20000, 20, "the page, in a new Browser")
+            time.sleep(1)
+            b.ptr.click(960, 600)
+            wait_for(lambda: b"/spa/two?t=5" in kept(), 10, f"the second place kept: {kept()[:200]!r}")
+            b.close()
+            wait_for(lambda: not session_pids(os.path.join(base.OUT, "browser")), 15, "the Browser's process to end")
+            b = MouseDriver(s, "browser")
+            wait_for(lambda: "/spa/two?t=5" in site.requests, 20, f"the second place loaded: {site.requests}")
+            wait_for(lambda: first + "/two?t=5" in texts(), 10, f"its address: {texts()[:12]}")
+            time.sleep(1)
+            loads = site.requests.count("/spa")
+            b.press("Back")
+            wait_for(lambda: site.requests.count("/spa") == loads + 1, 15, f"Back to load the first place: {site.requests}")
+            wait_for(lambda: first in texts(), 10, f"its address: {texts()[:12]}")
+
+            # A page that starts a download by itself: it stays, and Back goes to the one before.
+            folder = os.path.join(s.home, "Downloads")
+            at = lambda path: f"http://127.0.0.1:{site.port}{path}"
+            def go(path):
+                b.key(32, alt=True)                            # Alt+D
+                b.type(at(path))
+                b.enter()
+            go("/auto")
+            wait_for(lambda: os.path.exists(os.path.join(folder, "near.bin")), 20, f"the file: {site.requests}")
+            time.sleep(1)
+            check(on_screen(s, TEAL, "auto1") > 20000, "the page went away for its download")
+            check(at("/auto") in texts(), f"the page's own address: {texts()[:12]}")
+            b.press("Back")
+            wait_for(lambda: site.requests.count("/spa") == loads + 2, 15, f"Back to the page before: {site.requests}")
+            wait_for(lambda: first in texts(), 10, f"its address: {texts()[:12]}")
+            go("/autofar")                                     # (a new process: only what it asks for is seen)
+            wait_for(lambda: os.path.exists(os.path.join(folder, "far.bin")), 20, f"the other site's file: {site.requests}")
+            time.sleep(2 * base.TIME_SCALE)
+            b.key(105, alt=True)                               # Alt+Left
+            wait_for(lambda: site.requests.count("/autofar") == 2, 15, f"Back to the page that sent us to it: {site.requests}")
+            b.c.close()
+            kill_session(os.path.join(base.OUT, "browser"))
     finally:
         site.close()
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
