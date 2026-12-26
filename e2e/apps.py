@@ -706,6 +706,35 @@ def s_camera(work):
         del os.environ["FBX_TEST_CAMERA"]
 
 
+def glb_box(color=(0.9, 0.1, 0.1, 1.0)):
+    """A glTF model whole in one file (.glb): a box of one colour, two units a side."""
+    import json, struct
+    faces = [((1, 0, 0), (0, 1, 0), (0, 0, 1)), ((-1, 0, 0), (0, 0, 1), (0, 1, 0)), ((0, 1, 0), (0, 0, 1), (1, 0, 0)),
+             ((0, -1, 0), (1, 0, 0), (0, 0, 1)), ((0, 0, 1), (1, 0, 0), (0, 1, 0)), ((0, 0, -1), (0, 1, 0), (1, 0, 0))]
+    points, normals, order = [], [], []
+    for n, u, v in faces:
+        first = len(points)
+        for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+            points.append(tuple(n[i] + a * u[i] + b * v[i] for i in range(3)))
+            normals.append(n)
+        order += [first, first + 1, first + 2, first, first + 2, first + 3]
+    data = b"".join(struct.pack("<3f", *q) for q in points) + b"".join(struct.pack("<3f", *q) for q in normals) + struct.pack("<36H", *order)
+    doc = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0, "name": "Box"}],
+           "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1}, "indices": 2, "material": 0}]}],
+           "materials": [{"pbrMetallicRoughness": {"baseColorFactor": list(color), "metallicFactor": 0, "roughnessFactor": 0.6}}],
+           "buffers": [{"byteLength": len(data)}],
+           "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 288, "target": 34962},
+                           {"buffer": 0, "byteOffset": 288, "byteLength": 288, "target": 34962},
+                           {"buffer": 0, "byteOffset": 576, "byteLength": 72, "target": 34963}],
+           "accessors": [{"bufferView": 0, "componentType": 5126, "count": 24, "type": "VEC3", "min": [-1, -1, -1], "max": [1, 1, 1]},
+                         {"bufferView": 1, "componentType": 5126, "count": 24, "type": "VEC3"},
+                         {"bufferView": 2, "componentType": 5123, "count": 36, "type": "SCALAR"}]}
+    text = json.dumps(doc).encode()
+    text += b" " * (-len(text) % 4)
+    return (struct.pack("<4sII", b"glTF", 2, 12 + 8 + len(text) + 8 + len(data)) + struct.pack("<I4s", len(text), b"JSON") + text +
+            struct.pack("<I4s", len(data), b"BIN\0") + data)
+
+
 def s_scene3d(work):
     """The 3D demo: its scene moves while it's told to and stands still when it isn't; a drag
     turns it, the wheel zooms, a click names what's there, and there's another scene."""
@@ -762,6 +791,35 @@ def s_scene3d(work):
         check(changed(still, planets) > 20, "the other scene isn't shown")
         d.ptr.click(*middle)
         shows("The Sun")
+
+        # A model from a file, through the desktop's chooser; and a file that's no model.
+        s.shell()                                  # (the chooser is the shell's)
+        time.sleep(1.5 * base.TIME_SCALE)
+        planets = picture("planets-again")
+        open(os.path.join(s.home, "block.glb"), "wb").write(glb_box())
+        open(os.path.join(s.home, "broken.glb"), "wb").write(b"glTF\x02\0\0\0\x20\0\0\0 not a model at all ")
+
+        def choose(index):
+            """Open model…, then in the chooser (focused on Back): Tab past the folders to the
+            file, Enter selects it, Enter opens it."""
+            chooser = s.read_log("compositor").count(" queued (save=")
+            d.press("Open model…")
+            wait_for(lambda: s.read_log("compositor").count(" queued (save=") > chooser, 10, "the file chooser")
+            time.sleep(1.5 * base.TIME_SCALE)
+            for _ in range(index + folders_in(s.home) + 1):
+                d.tab()
+            d.enter()
+            d.enter()
+        choose(1)                                  # broken.glb
+        shows("This model can't be read.")
+        time.sleep(0.5)
+        check(changed(planets, picture("unread")) < 0.5, "a file that can't be read changed the scene")
+        choose(0)                                  # block.glb
+        wait_for(lambda: changed(planets, picture("model")) > 10, 10, "the model to be shown")
+        model = picture("model-still")
+        reds = sum(1 for row in model for i in range(0, len(row), 9) if row[i] > 120 and row[i + 1] < 90 and row[i + 2] < 90)
+        check(reds > 50, f"the model's red box isn't in the picture ({reds})")
+        check("can't be read" not in " ".join(d.texts()), f"the model wasn't read: {d.texts()}")
         d.ptr.click(d.ox + w - 23, d.oy - 14)      # the window's close button
         wait_for(lambda: d.p.poll() is not None, 10, "it to close")
         check(d.p.returncode == 0, f"it ended with {d.p.returncode}")
