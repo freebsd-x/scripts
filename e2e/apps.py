@@ -371,6 +371,33 @@ def s_clock(work):
         del os.environ["FBX_UI_DUMP"]
 
 
+def s_trash_counted(work):
+    """Empty Trash says how many go, also the ones a filter hides, and only those go: not
+    one that came to the Trash while the question was there."""
+    with Session(work, "trash-counted") as s:
+        can = os.path.join(s.home, ".local/share/Trash")
+        there = lambda: sorted(os.listdir(can + "/files"))
+
+        def bin_it(name):
+            with open(f"{can}/files/{name}", "w") as f: f.write(name)
+            with open(f"{can}/info/{name}.trashinfo", "w") as f: f.write(f"[Trash Info]\nPath={s.home}/{name}\nDeletionDate=2026-01-01T10:00:00\n")
+        for d in ("files", "info"): os.makedirs(f"{can}/{d}", mode=0o700)
+        bin_it("letter.txt")
+        bin_it("photo.png")
+        f = MouseDriver(s, "files")
+        f.press("Trash")
+        wait_for(lambda: "photo.png" in " ".join(f.texts()), 8, "the Trash's list")
+        f.press("Filter")
+        f.type("photo")
+        wait_for(lambda: "letter.txt" not in " ".join(f.texts()), 5, "the filter to hide one")
+        f.press("Empty Trash")
+        wait_for(lambda: "2 items are deleted for good" in " ".join(f.texts()), 5, f"both to be counted: {f.texts()[-12:]}")
+        bin_it("later.txt")
+        x, y = [(x, y) for x, y, t in f.screen() if t == "Empty Trash"][-1]
+        f.ptr.click(f.ox + x + 5, f.oy + y + 6)
+        wait_for(lambda: there() == ["later.txt"], 8, f"only the counted ones to go: {there()}")
+
+
 def s_files_manage(work):
     """Files: new folder, rename, pick several, copy, cut, paste, a taken name, the Trash
     and back, a copy stopped halfway, a folder of thousands, names and paths of any

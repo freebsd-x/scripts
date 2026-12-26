@@ -147,6 +147,7 @@ SCENARIOS = {
     "tasks": s_tasks,
     "drop-file": s_drop_file,
     "files-manage": s_files_manage,
+    "trash-counted": s_trash_counted,
     "files-view": s_files_view,
     "camera": s_camera,
     "root-asks": s_root_asks,
