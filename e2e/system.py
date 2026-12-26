@@ -528,6 +528,74 @@ def s_power_saver_lent(work):
         st.close()
 
 
+def s_look_elsewhere(work):
+    """Settings' Appearance page, with the look changed elsewhere while it's open (quick
+    settings, a wallpaper that changes by itself): it shows it, and changing one thing leaves
+    the others: the accent put the old mode back, and the fit the old picture. And a picture
+    chosen in the picker is the wallpaper, or its folder the one it changes in: neither did
+    anything (the answer has the desktop's number for the request, not the app's)."""
+    THEME, WALL, PICK = "com.freebsdx.Theme", "com.freebsdx.Wallpaper", "com.freebsdx.FileChooser"
+    payload = lambda r: r[44:]
+    with Session(work, "look-elsewhere") as s, contextlib.closing(connect()) as shell:
+        shell.settimeout(5)
+        shell.send(render_msg(999, SHELL_SURFACE_CREATED), socket.MSG_EOR)      # (the shell: it may)
+        time.sleep(0.5)
+        def tell(service, opcode, what):
+            shell.send(xbus_msg(service, opcode, what.ljust(256, b"\0")), socket.MSG_EOR)
+        theme = lambda: struct.unpack_from("<II", payload(call(THEME, 0x01)))
+        def wallpaper():
+            p = payload(call(WALL, 0x02))
+            return p[:252].split(b"\0")[0].decode(), struct.unpack_from("<I", p, 252)[0]
+        first, second = (os.path.join(work, f"{n}.png") for n in ("first", "second"))
+        tell(THEME, 0x02, struct.pack("<II", 0, 0))
+        tell(WALL, 0x01, struct.pack("<252sI", first.encode(), 1))
+        wait_for(lambda: theme() == (0, 0) and wallpaper() == (first, 1), 5, "a light, blue desktop with a picture")
+
+        st = MouseDriver(s, "settings_app", "--open", "darkmode")
+        value = lambda kind, name: next((c[5] for c in controls(st) if c[4] == kind and c[6] == name), None)
+        wait_for(lambda: value("Switch", "Dark Mode") == "off", 8, f"Dark Mode's switch: {controls(st)[:30]}")
+        tell(THEME, 0x02, struct.pack("<II", 1, 0))
+        wait_for(lambda: value("Switch", "Dark Mode") == "on", 5, "dark mode, turned on elsewhere, to show")
+        st.press("Purple")
+        wait_for(lambda: theme()[1] == 1, 5, f"purple: {theme()}")
+        check(theme() == (1, 1), "another accent turned dark mode off")
+
+        tell(WALL, 0x01, struct.pack("<252sI", second.encode(), 1))
+        wait_for(lambda: wallpaper() == (second, 1), 5, "the next picture")
+        time.sleep(0.5 * base.TIME_SCALE)
+        st.reveal("Wallpaper")
+        x, y, w, h = next((c[:4] for c in controls(st) if c[4] == "Dropdown" and c[6] in ("Contain", "Cover")), None) or check(False, f"no menu for the fit: {controls(st)}")
+        st.ptr.click(st.ox + x + 20, st.oy + y + h // 2)
+        st.press("Stretch")
+        wait_for(lambda: wallpaper()[1] == 2, 5, f"the picture to be stretched: {wallpaper()}")
+        check(wallpaper()[0] == second, f"another fit put {wallpaper()[0]} back")
+
+        def answer(path):
+            """The picker's answer, as the shell gives it; None: cancelled."""
+            until = time.time() + 5
+            while time.time() < until:
+                data = shell.recv(1 << 16)
+                if len(data) == struct.calcsize(XBUS_FMT) and PICK.encode() in data and struct.unpack_from("<I", data, 40)[0] == 0x04:
+                    rid = struct.unpack_from("<I", payload(data), 4)[0]
+                    return tell(PICK, 0x05, struct.pack("<4I", 5, rid, 0 if path else 1, 1 if path else 0) + (path or "").encode())
+            check(False, "the picker wasn't asked for")
+        st.press("Choose…")
+        answer(None)
+        time.sleep(0.5 * base.TIME_SCALE)
+        check(wallpaper() == (second, 2), f"cancelled, the wallpaper changed: {wallpaper()}")
+        st.press("Choose…")
+        answer(first)
+        wait_for(lambda: wallpaper() == (first, 2), 5, f"the picture chosen: {wallpaper()}")
+        def rotates():
+            with open(os.path.join(s.home, ".config", "freebsd-x", "config")) as f:
+                return [l for l in f.read().splitlines() if l.startswith("shell.rotate=")]
+        st.reveal("Choose a Folder…")
+        st.press("Choose a Folder…")
+        answer(second)
+        wait_for(lambda: rotates() == [f"shell.rotate=1|1800|{work}"], 5, f"the folder chosen: {rotates()}")
+        st.close()
+
+
 def s_wifi_all(work):
     """Settings lists every network the scan found, each once: it showed the first alone.
     Against a fake wpa_supplicant (FBX_TEST_WPA), as in quick-wifi."""

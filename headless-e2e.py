@@ -83,6 +83,7 @@ SCENARIOS = {
     "notifications-page": s_notifications_page,
     "power-saver-lent": s_power_saver_lent,
     "wifi-all": s_wifi_all,
+    "look-elsewhere": s_look_elsewhere,
     "chime": s_chime,
     "update-notice": s_update_notice,
     "update-daily": s_update_daily,
