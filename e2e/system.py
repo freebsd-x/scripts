@@ -489,6 +489,80 @@ class ExtraOutput:
         os.unlink(self.path)
 
 
+def s_power_saver_lent(work):
+    """On battery a balanced computer saves power, until it's plugged in again. Settings, open
+    or opened meanwhile, shows it and leaves it at that: it sent it back, which made it the
+    user's own choice, kept for good. One pressed there is, and stays."""
+    batt, S = os.path.join(work, "power-saver-lent.txt"), "com.freebsdx.PowerProfile"
+    def plugged(on_ac):
+        with open(batt + ".new", "w") as f:
+            f.write(f"{on_ac} 80 {2 if on_ac else 1} 8000 26000 33000\n")
+        os.replace(batt + ".new", batt)
+    def profile():
+        r = call(S, 0x01)
+        check(r is not None, "no reply to GetProfile")
+        return ("Performance", "Balanced", "Power-Saver", "Emergency")[struct.unpack("<I", r[44:48])[0]]
+    plugged(1)
+    with mock.patch.dict(os.environ, FBX_TEST_BATTERY=batt), Session(work, "power-saver-lent") as s:
+        check(profile() == "Balanced", f"at first it's {profile()}")
+        for when in ("open", "opened on battery"):
+            if when == "open":
+                st = MouseDriver(s, "settings_app", "--open", "profiles")
+                time.sleep(1.0 * base.TIME_SCALE)
+            plugged(0)
+            wait_for(lambda: profile() == "Power-Saver", 10, "it to save power on battery")
+            if when != "open":
+                st = MouseDriver(s, "settings_app", "--open", "profiles")
+            time.sleep(1.5 * base.TIME_SCALE)
+            plugged(1)
+            time.sleep(3.0 * base.TIME_SCALE)
+            wait_for(lambda: profile() == "Balanced", 6, f"it to be Balanced again, plugged in (Settings {when}): {profile()}")
+            if when == "open":
+                st.close()
+        st.reveal("CPU Power Profile")
+        st.press("Performance")
+        wait_for(lambda: profile() == "Performance", 5, "Performance, pressed in Settings")
+        plugged(0)
+        time.sleep(3.0 * base.TIME_SCALE)
+        check(profile() == "Performance", f"what was chosen didn't stay on battery: {profile()}")
+        st.close()
+
+
+def s_wifi_all(work):
+    """Settings lists every network the scan found, each once: it showed the first alone.
+    Against a fake wpa_supplicant (FBX_TEST_WPA), as in quick-wifi."""
+    names = ["Harbour", "Library", "Meadow", "Station"]
+    found = "bssid / frequency / signal level / flags / ssid\n" + "".join(
+        f"02:00:00:00:00:0{i}\t2412\t-{40 + 10 * i}\t[WPA2-PSK-CCMP][ESS]\t{n}\n" for i, n in enumerate(names))
+    fake, stop = tempfile.mkdtemp(prefix="fbx-wpa."), threading.Event()
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    srv.bind(os.path.join(fake, "wlan0"))
+    srv.settimeout(0.2)
+    def serve():
+        while not stop.is_set():
+            try: cmd, who = srv.recvfrom(4096)
+            except OSError: continue
+            say = {b"STATUS": b"wpa_state=DISCONNECTED\n", b"SCAN_RESULTS": found.encode()}.get(cmd, b"OK\n")
+            try: srv.sendto(say, who)
+            except OSError: pass
+    threading.Thread(target=serve, daemon=True).start()
+    try:
+        with mock.patch.dict(os.environ, FBX_TEST_WPA=fake), Session(work, "wifi-all") as s:
+            st = MouseDriver(s, "settings_app", "--open", "network")
+            listed = lambda: [n for t in st.texts() for n in names if t.strip().startswith(n + " ")]
+            st.press("Scan")
+            wait_for(lambda: listed(), 15, f"a network to be listed: {st.texts()[:40]}")
+            wait_for(lambda: sorted(listed()) == names, 5, f"all of {names}, not {listed()}")
+            st.press("Scan")                            # (and again: each once still)
+            time.sleep(4.0 * base.TIME_SCALE)
+            wait_for(lambda: sorted(listed()) == names, 5, f"each once after another scan, not {listed()}")
+            st.close()
+    finally:
+        stop.set()
+        srv.close()
+        shutil.rmtree(fake, ignore_errors=True)
+
+
 def s_notifications_page(work):
     """Settings' Notifications page: the quiet hours keep their minutes when something else of
     them is changed here; a switch pressed with the keyboard keeps it; an app that has sent its
