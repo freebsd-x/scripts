@@ -84,6 +84,8 @@ SCENARIOS = {
     "power-saver-lent": s_power_saver_lent,
     "wifi-all": s_wifi_all,
     "look-elsewhere": s_look_elsewhere,
+    "settings-live": s_settings_live,
+    "settings-korean": s_settings_korean,
     "chime": s_chime,
     "update-notice": s_update_notice,
     "update-daily": s_update_daily,

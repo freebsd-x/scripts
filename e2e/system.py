@@ -587,6 +587,102 @@ def s_look_elsewhere(work):
         st.close()
 
 
+def s_settings_live(work):
+    """Settings left open: the battery and the clock go on (they stood still), a list changed
+    twice in a moment has each row once, and a text too long to keep is said to be, not
+    cut short."""
+    batt, SHORT = os.path.join(work, "settings-live.txt"), "com.freebsdx.KeyboardShortcuts"
+    def battery(on_ac, percent):
+        with open(batt + ".new", "w") as f:
+            f.write(f"{on_ac} {percent} {2 if on_ac else 1} 8000 26000 33000\n")
+        os.replace(batt + ".new", batt)
+    battery(0, 80)
+    with mock.patch.dict(os.environ, FBX_TEST_BATTERY=batt), Session(work, "settings-live") as s, contextlib.closing(connect()) as shell:
+        shell.send(render_msg(999, SHELL_SURFACE_CREATED), socket.MSG_EOR)
+        times = lambda d: [t for t in d.texts() if re.fullmatch(r"\d{1,2}:\d\d( [AP]M)?", t.strip())]
+        st = MouseDriver(s, "settings_app", "--open", "battery")
+        wait_for(lambda: any(t.startswith("80%") and "On battery" in t for t in st.texts()), 8, f"80%: {st.texts()[:30]}")
+        battery(0, 79)
+        wait_for(lambda: any(t.startswith("79%") for t in st.texts()), 6, "79%, while Settings is open")
+        battery(1, 79)
+        wait_for(lambda: any(t.startswith("79%") and "Plugged in" in t for t in st.texts()), 6, "that it's plugged in")
+        st.close()
+
+        st = MouseDriver(s, "settings_app", "--open", "shortcuts")
+        def page(n):                                 # (only the shell and Settings may ask)
+            shell.settimeout(3)
+            shell.send(xbus_msg(SHORT, 0x01, struct.pack("<I", n), 4300 + n), socket.MSG_EOR)
+            while True:
+                d = shell.recv(1 << 16)
+                if len(d) >= 300 and struct.unpack_from("<I", d, 4)[0] == 4300 + n:
+                    return d[44:]
+        names = [page(n)[16:64].split(b"\0")[0].decode() for n in range(struct.unpack_from("<I", page(0), 4)[0])]
+        check(len(names) > 3, f"too few shortcuts to tell: {names}")
+        wait_for(lambda: names[0] in st.texts(), 8, f"{names[0]} in {st.texts()[:40]}")
+        for k in range(8):
+            shell.send(xbus_msg(SHORT, 0x02, (names[0].encode().ljust(48, b"\0") + struct.pack("<I", k % 2)).ljust(256, b"\0")), socket.MSG_EOR)
+        time.sleep(2.0 * base.TIME_SCALE)
+        shown = [t for t in st.texts() if t in names]
+        check(len(shown) > 1 and len(shown) == len(set(shown)), f"changed quickly, a row is there twice: {shown}")
+        st.close()
+
+        st = MouseDriver(s, "settings_app", "--open", "replace")
+        st.reveal("Typed, as “omw”")
+        def fill(what, text):
+            x, y, w, h = next(c[:4] for c in controls(st) if c[6] == what)
+            st.ptr.click(st.ox + x + 20, st.oy + y + h // 2)
+            time.sleep(0.3 * base.TIME_SCALE)
+            st.type(text)
+        fill("Typed, as “omw”", "zz")
+        fill("Becomes, as “on my way”", "word " * 30)
+        st.press("Add")
+        wait_for(lambda: "That's too long" in st.texts(), 5, "that it's too long to be said")
+        st.press("OK")
+        time.sleep(0.5 * base.TIME_SCALE)
+        check("None yet." in st.texts(), f"it was kept, cut short: {st.texts()}")
+        st.close()
+
+        # The clock: open over the turn of a minute.
+        clock = MouseDriver(s, "settings_app", "--open", "timezone")
+        wait_for(lambda: times(clock), 8, "the time")
+        now = times(clock)
+        wait_for(lambda: times(clock) and times(clock) != now, 65, f"the minute after {now}")
+        clock.close()
+
+
+def s_settings_korean(work):
+    """Settings on a Korean desktop: what it puts together itself (the battery's line, the day,
+    the question before a restart, what's wrong with a new account) is in Korean too."""
+    batt, home = os.path.join(work, "settings-korean.txt"), os.path.join(work, "settings-korean", "home")
+    os.makedirs(home, exist_ok=True)
+    with open(os.path.join(home, ".freebsdx-locale"), "w") as f:
+        f.write("ko_KR.UTF-8\n")
+    with open(batt, "w") as f:
+        f.write("0 80 1 8000 26000 33000\n")
+    with mock.patch.dict(os.environ, FBX_TEST_BATTERY=batt, FBX_LOCALE="ko_KR.UTF-8"), Session(work, "settings-korean") as s:
+        def shows(st, what):
+            wait_for(lambda: any(re.search(what, t) for t in st.texts()), 8, f"{what} in {st.texts()[:50]}")
+        st = MouseDriver(s, "settings_app", "--open", "battery")
+        shows(st, r"^80% — 3시간 15분 남음  \(배터리 사용 중\)$")
+        st.press("다시 시작")
+        shows(st, r"^컴퓨터를 다시 시작할까요\?")
+        shows(st, "^지금 다시 시작$")
+        st.press("취소")
+        st.close()
+        st = MouseDriver(s, "settings_app", "--open", "timezone")
+        shows(st, r"\d+년 \d+월 \d+일 .요일")
+        st.close()
+        # And each page: no sentence of its own in English (names are; Accounts has the people's).
+        names = {"WireGuard VPN", "Adobe RGB"}
+        for page in ("wifi", "resolution", "darkmode", "multitasking", "outputs", "notifications", "autolock", "speed", "allowed", "disks",
+                     "contrast", "remotedesktop", "about", "services"):
+            st = MouseDriver(s, "settings_app", "--open", page)
+            time.sleep(0.4 * base.TIME_SCALE)
+            left = [t.strip() for x, _, t in st.screen() if x > 270 and re.search(r"[A-Za-z]{3,} [A-Za-z]{2,}", t) and not re.search("[가-힣]", t)]
+            check(set(left) <= names, f"{page}: in English: {left}")
+            st.close()
+
+
 def s_wifi_all(work):
     """Settings lists every network the scan found, each once: it showed the first alone.
     Against a fake wpa_supplicant (FBX_TEST_WPA), as in quick-wifi."""
