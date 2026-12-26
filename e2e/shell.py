@@ -2305,6 +2305,9 @@ def s_installer(work):
                 check("correct horse" not in log and "$6$" not in log, f"a password in {name}'s log")
             story = open(os.path.join(accts, "freebsdx-install.log")).read()
             check("$6$" not in story and "zpool create" in story, "the installer's own log")
+            before_it = open(os.path.join(accts, "freebsdx-install.log.1")).read()
+            check("asked to fail" in before_it and "asked to fail" not in story, "the failed try's log, kept beside the last one's")
+            check("$6$" not in before_it, "a password in the failed try's log")
             check(len(denied()) == before, f"something the installer asked was denied: {denied()[before:][:5]}")
     finally:
         for k in ("FBX_ACCOUNTS_ETC", "FBX_INSTALL_HELPER", "FBX_INSTALL_STATUS", "FBX_INSTALL_LOG"):
