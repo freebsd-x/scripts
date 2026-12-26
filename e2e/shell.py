@@ -766,8 +766,21 @@ def s_notices(work):
         d.ptr.click(d.ox + x + 5, d.oy + y + 6)
         gone("From elsewhere")
         check("title=From elsewhere" not in saved(), "clearing it wasn't kept")
+        # Whoever shows the muted apps (Settings, open meanwhile) is told that they changed,
+        # to ask anew: not which they are.
+        listener = connect()
+        listener.settimeout(0.5)
         d.press("Mute")
         wait_for(lambda: "muted=Testing" in saved(), 5, "the muted app to be kept")
+        heard = b""
+        try:
+            while True:
+                heard += listener.recv(4096)
+        except (socket.timeout, TimeoutError):
+            pass
+        listener.close()
+        check(b"com.freebsdx.Notification" in heard, "nobody but the shell hears that the muted apps changed")
+        check(b"Testing" not in heard, "any program is sent the muted apps")
         check(post("Testing", "Not wanted", "") == 0, "a muted app's notice was taken")
 
     with Session(work, "notices") as s:
