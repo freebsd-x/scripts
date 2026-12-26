@@ -971,6 +971,23 @@ def s_advanced_lists(work):
         wait_for(lambda: has("FBX_THREE") and has("FBX_FOUR"), 5, f"what's there now: {st.texts()[:80]}")
         press("Show Environment variables")
 
+        # One that's refused stays in the fields; one that's set leaves them.
+        shown = lambda what: any(t.strip() == what for t in st.texts())
+        def type_in(name, what):
+            press(name)
+            st.key(30, ctrl=True)                               # Ctrl+A
+            st.type(what)
+        st.reveal("Set a variable")
+        type_in("Name", "9lives")
+        type_in("Value", "cat")
+        press("Set the variable")
+        wait_for(lambda: "invalid variable '9lives'" in s.read_log("compositor"), 5, "it to be refused")
+        time.sleep(1.0 * base.TIME_SCALE)
+        check(shown("9lives") and shown("cat"), f"what was refused is gone from the fields: {st.texts()[:80]}")
+        type_in("Name", "lives")
+        press("Set the variable")
+        wait_for(lambda: not shown("lives") and not shown("cat"), 5, f"the fields to be empty: {st.texts()[:80]}")
+
         st.reveal("Keys for remote login")
         press("Show Keys for remote login")
         rows = lambda: [c for c in controls(st) if c[6] == "Remove same@name"]
@@ -981,6 +998,35 @@ def s_advanced_lists(work):
         wait_for(lambda: len(rows()) == 1, 5, f"one key left: {controls(st)[:60]}")
         left = open(allowed).read()
         check("Second" in left and "First" not in left, f"the other key was removed: {left!r}")
+
+        # A list on another page, always open: the first goes, and the second (with no line over
+        # it now) keeps the keyboard.
+        def text(opcode, payload):
+            shell.send(xbus_msg("com.freebsdx.TextReplacement", opcode, payload.ljust(256, b"\0"), 0), socket.MSG_EOR)
+
+        for short in (b"aaa", b"bbb", b"ccc"):
+            text(0x02, struct.pack("<32s128s", short, b"long " + short))
+        kb = MouseDriver(s, "settings_app", "--open", "keyboard")
+        there = lambda what: what in {t.strip() for t in kb.texts()}
+        kb.reveal("Text That Becomes Another")
+        wait_for(lambda: all(there(x) for x in ("aaa", "bbb", "ccc")), 5, f"the texts: {kb.texts()[:80]}")
+        def number(short):                                      # (as the desktop numbers them: FNV-1a)
+            h = 2166136261
+            for c in short:
+                h = (h ^ c) * 16777619 & 0xffffffff
+            return h
+
+        at = next((c for c in controls(kb) if c[6].startswith("Typed, as")), None)
+        check(at, f"no field to add one: {controls(kb)[:60]}")
+        kb.ptr.click(kb.ox + at[0] + at[2] // 2, kb.oy + at[1] + at[3] // 2)
+        time.sleep(0.4 * base.TIME_SCALE)
+        kb.tab(shift=True)
+        kb.tab(shift=True)                                      # the third's Remove, the second's
+        text(0x03, struct.pack("<I", number(b"aaa")))
+        wait_for(lambda: not there("aaa"), 5, f"the first to go: {kb.texts()[:80]}")
+        kb.enter()
+        wait_for(lambda: not there("bbb"), 5, f"Enter to remove the one the keyboard was on: {kb.texts()[:80]}")
+        check(there("ccc"), f"another was removed: {kb.texts()[:80]}")
 
 
 def s_notices_korean(work):
