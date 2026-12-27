@@ -263,6 +263,7 @@ SCENARIOS = {
     "homepage": s_homepage,
     "viewsource": s_viewsource,
     "select": s_select,
+    "web-selection": s_web_selection,
     "webpdf": s_webpdf,
     "webprint": s_webprint,
     "assistant-stream": s_assistant_stream,

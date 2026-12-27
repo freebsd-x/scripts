@@ -2713,6 +2713,69 @@ def s_select(work):
         site.close()
 
 
+def s_web_selection(work):
+    """What's selected on a page, its scripts see: getSelection says what and from where to where, in
+    the page's own text (its spaces and letters, not as drawn), with selectionchange as it changes;
+    a button of the page's leaves it; what a script selects is lit; a press elsewhere clears it."""
+    PINK, SELECTED, QUOTE, PICK = (230, 60, 160), (173, 214, 255), (240, 220, 160), (200, 240, 200)
+    page = ("<!doctype html><title>Selection</title><body style='margin:0;background:#fff;font:32px \"DejaVu Sans Mono\",monospace;color:#000'>"
+            f"<div style='height:20px;background:rgb{PINK}'></div>"
+            "<p style='margin:20px 40px'>alpha <b id=b style='font-weight:400'>bravo</b> charlie</p>"
+            "<p id=caps style='margin:20px 40px;text-transform:uppercase'>\n   delta\n   echo</p>"
+            f"<button id=quote style='display:block;border:0;width:200px;height:60px;margin:20px 40px;background:rgb{QUOTE}'></button>"
+            f"<button id=pick style='display:block;border:0;width:200px;height:60px;margin:20px 40px;background:rgb{PICK}'></button>"
+            "<script>const s = getSelection(), $ = (id) => document.getElementById(id);"
+            "const say = (w) => console.log('websel: ' + w + ' ' + [JSON.stringify(String(s)), s.type, s.anchorOffset, s.focusOffset, s.direction].join(' '));"
+            "document.addEventListener('selectionchange', () => say('now'));"
+            "$('quote').onclick = () => { const d = document.createElement('div'); d.append(s.getRangeAt(0).cloneContents()); say('quote ' + d.textContent + ' ' + d.children.length); };"
+            "$('pick').onclick = () => s.selectAllChildren($('caps'));</script>").encode()
+    site = FakeWebServer(extra={"/sel": ("text/html", page)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-selection") as s:
+            s.shell()
+            b = MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/sel")
+            wait_for(lambda: on_screen(s, PINK, "sel0") > 1000, 20, "the page")
+            time.sleep(1.0 * base.TIME_SCALE)
+            parts = open(os.path.join(s.logs, "sel0.ppm"), "rb").read().split(b"\n", 3)
+            w = int(parts[1].split()[0])
+            pink = [(i // 3 % w, i // 3 // w) for i in range(0, len(parts[3]) - 2, 3)
+                    if all(abs(parts[3][i + k] - PINK[k]) < 10 for k in range(3))]
+            left, top = min(x for x, _ in pink), min(y for _, y in pink)
+            ch = 32 * 0.602                                      # (DejaVu Sans Mono's advance)
+            line1, line2 = top + 40 + 18, top + 40 + 37 + 20 + 18
+            at = lambda col: int(left + 40 + col * ch)
+            quote, pick = centre_of(s, QUOTE, "sel-quote"), centre_of(s, PICK, "sel-pick")
+            said = lambda: re.findall(r"websel: ([^\n]*)", s.read_log("browser"))
+            says = lambda want, why: wait_for(lambda: said()[-1:] == [want], 5, f"{why}: said {said()[-3:]}, not {want}")
+
+            b.ptr.drag(at(6) + 2, line1, int(ch * 5), 0)
+            says('now "bravo" Range 0 5 forward', "a word dragged over")
+            b.ptr.click(*quote)
+            says('quote bravo 0 "bravo" Range 0 5 forward', "the page's own button, with it selected still")
+            check(on_screen(s, SELECTED, "sel-kept") > 200, "a button of the page's cleared what's selected")
+            b.ptr.drag(at(12) + 1, line1, int(-ch * 9), 0)      # from "c" back into "alpha": round the <b>
+            says('now "ha bravo " Range 1 3 backward', "backwards, over an element")
+            b.ptr.click(*quote)
+            says('quote ha bravo  1 "ha bravo " Range 1 3 backward', "copies of what's in it")
+
+            b.ptr.to(at(7), line2)                              # a double-click on ECHO, drawn in capitals after one space
+            time.sleep(0.2)
+            for _ in range(2):
+                b.ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 1)
+                b.ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 0)
+            says('now "ECHO" Range 13 17 forward', "a word double-clicked, where it is in the page's text")
+            b.ptr.click(at(40), pick[1])
+            says('now "" None 0 0 none', "a press elsewhere")
+            wait_for(lambda: on_screen(s, SELECTED, "sel-none") < 50, 5, "nothing lit")
+            b.ptr.click(*pick)
+            says('now "DELTA ECHO" Range 0 1 forward', "what the script selected")
+            wait_for(lambda: on_screen(s, SELECTED, "sel-pick") > 400, 5, "what the script selected, lit")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def test_pdf(title):
     """A small PDF of one page saying `title`."""
     objects = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Count 1/Kids[4 0 R]>>",
