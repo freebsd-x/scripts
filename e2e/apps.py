@@ -817,14 +817,20 @@ def s_code(work):
         shows(d, "Ln 3, Col 12", "the mistake's place")
 
         d.key(30, "a", ctrl=True)
-        d.type("int main(void) { return 0; }")
+        d.type("int main(void) {")                                # (the closing ones come by themselves)
+        d.enter()
+        d.type("return 0;")
+        d.key(108, alt=True, shift=True)                          # the line once more, and that one gone
+        wait_for(lambda: sum("return 0;" in t for t in d.texts()) == 2, 8, "the line's copy")
+        d.key(37, "k", ctrl=True, shift=True)
+        wait_for(lambda: sum("return 0;" in t for t in d.texts()) == 1, 8, "the copy to go")
         shows(d, "* main.c", "the tab of a changed file")
         d.key(17, "w", ctrl=True)
         shows(d, "Save changes to main.c?", "the question before it's closed")
         dialog_cancel(d)
         d.key(31, "s", ctrl=True)
         shows(d, "Saved main.c", "the file saved")
-        check(open(main).read() == "int main(void) { return 0; }", f"what's in the file: {open(main).read()!r}")
+        check(open(main).read() == "int main(void) {\n    return 0;\n}", f"what's in the file: {open(main).read()!r}")
         check(sorted(os.listdir(os.path.join(project, "src"))) == ["main.c"], "something was left beside it")
 
         d.key(25, "p", ctrl=True)
