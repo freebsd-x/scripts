@@ -1089,6 +1089,63 @@ def s_shares(work):
                 os.environ[k] = v
 
 
+def s_shares_install(work):
+    """What opens shared folders isn't there: Files says so and offers to install it; told why
+    when that doesn't work, it's asked again; installed, the folder is opened by itself, and
+    nothing's asked the next time. (A made-up installer, which puts xsmb_fake in place.)"""
+    top = os.path.join(work, "shares-install-made-up")
+    os.makedirs(os.path.join(top, "Papers"), exist_ok=True)
+    open(os.path.join(top, "Papers", "plan.txt"), "w").write("made up\n")
+    open(os.path.join(top, "Papers.password"), "w").write("made-up-52")
+    program, asked, status, helper = (os.path.join(top, n) for n in ("xsmb", "asked", "status", "helper"))
+    with open(helper, "w") as f:
+        f.write(f"""#!/bin/sh
+echo "$1" >> {asked}
+say() {{ printf 'state=%s\\npid=%s\\nwhen=%s\\nnote=%s\\n' "$1" $$ "$(date +%s)" "$2" > {status}.new; mv {status}.new {status}; }}
+say installing
+sleep 3
+if [ "$(wc -l < {asked})" -eq 1 ]; then say failed "The update source doesn't have freebsd-x-shares."; exit 1; fi
+cp {os.path.join(base.OUT, "xsmb_fake")} {program}.new && mv {program}.new {program}
+say installed
+""")
+    os.chmod(helper, 0o755)
+    extra = {"XSMB": program, "FBX_FAKE_SHARES": top, "FBX_SHARES_HELPER": helper, "FBX_SHARES_STATUS": status}
+    old = {k: os.environ.get(k) for k in extra}
+    os.environ.update(extra)
+    was_asked = lambda: open(asked).read().split() if os.path.exists(asked) else []
+    shows = lambda d, what, secs=10: wait_for(lambda: any(what in t for t in d.texts()), secs, f"{what!r} in {d.texts()[:50]}")
+    title = "Something has to be installed first"
+    try:
+        with Session(work, "shares-install") as s:
+            f = MouseDriver(s, "files")
+            f.press("Shared folder…")
+            shows(f, "A folder another computer shares")
+            for text in ("nas.local", "Papers", "sam", "made-up-52"):
+                f.type(text)
+                f.tab()
+            f.press("Open")
+            shows(f, title)
+            shows(f, "about 140 MB")
+            check(was_asked() == [], "installed without being asked")
+            f.press("Install")
+            shows(f, "Installing freebsd-x-shares…")
+            check(title not in f.texts(), "the question is still there")
+            shows(f, "The update source doesn't have freebsd-x-shares.", 15)
+            f.press("Install")
+            shows(f, "Installing freebsd-x-shares…")
+            shows(f, "plan.txt", 15)
+            check(was_asked() == ["shares", "shares"], f"the installer was asked {was_asked()}")
+            check(title not in f.texts(), "asked although it's installed")
+            f.press("⏏")
+            shows(f, "is closed.")
+            f.close()
+    finally:
+        for k, v in old.items():
+            os.environ.pop(k, None)
+            if v is not None:
+                os.environ[k] = v
+
+
 def s_shares_remembered(work):
     """A shared folder's password, remembered if that's ticked: the keychain gets a password of
     its own, typed twice; the folder opens without asking again; in the next session only
