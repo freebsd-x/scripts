@@ -791,8 +791,9 @@ def s_code(work):
     def shows(d, part, what, secs=8):
         wait_for(lambda: any(part in t for t in d.texts()), secs, f"{what} ({part!r} in {d.texts()[:40]})")
 
+    sdk = {"FBX_SDK_DIR": os.path.join(ROOT, "sdk", "xkit")}          # (where the examples are)
     with Session(work, "code") as s:
-        d = MouseDriver(s, "code")
+        d = MouseDriver(s, "code", env=sdk)
         shows(d, "Makefile", "the folder's files")
         d.press(lambda t: t.endswith("src") and "\u25b8" in t)
         d.press("main.c")
@@ -836,7 +837,7 @@ def s_code(work):
         d.close()
         wait_for(lambda: not left(), 8, "what it ran to end with its window")
 
-        d = MouseDriver(s, "code")
+        d = MouseDriver(s, "code", env=sdk)
         shows(d, "hello", "the built program among the files")
         d.key(63)
         wait_for(left, 20, "it to run again, with no question")
@@ -848,6 +849,26 @@ def s_code(work):
         wait_for(lambda: not left(), 8, "what it ran to end with the folder")
         check(not any("Makefile" in t for t in d.texts()), f"the files are still shown: {d.texts()}")
         st.close()
+
+        # An example: a copy in a new folder of the one that's picked, and the project from then on.
+        apps = os.path.join(home, "Apps")
+        os.makedirs(os.path.join(apps, "Counter"))                    # (something of that name is there)
+        with contextlib.closing(connect()) as shell:
+            shell.send(render_msg(999, SHELL_SURFACE_CREATED), socket.MSG_EOR)
+            time.sleep(0.3 * base.TIME_SCALE)
+            d.press("Examples")
+            d.press("Counter")
+            answer_picker(shell, apps)
+            shows(d, "// Counter: the smallest whole app", "the example's own file")
+        copy = os.path.join(apps, "Counter-2")
+        check(not os.listdir(os.path.join(apps, "Counter")), "it was copied over what was there")
+        check(os.access(os.path.join(copy, "bundle.sh"), os.X_OK), "its script doesn't run")
+        given = os.path.join(ROOT, "sdk", "xkit", "examples", "counter", "src", "main.cc")
+        check(open(os.path.join(copy, "src", "main.cc")).read() == open(given).read(), "the copy isn't the same")
+        time.sleep(1.0 * base.TIME_SCALE)                         # (what it remembers is kept within half a second)
+        d.close()
+        d = MouseDriver(s, "code", env=sdk)
+        shows(d, "Counter-2", "the same project the next time")
         d.close()
 
 
