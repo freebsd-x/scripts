@@ -2716,7 +2716,7 @@ def s_select(work):
 def s_web_selection(work):
     """What's selected on a page, its scripts see: getSelection says what and from where to where, in
     the page's own text (its spaces and letters, not as drawn), with selectionchange as it changes;
-    a button of the page's leaves it; what a script selects is lit; a press elsewhere clears it."""
+    a button of the page's leaves it; what a script selects is lit; a press elsewhere clears it. In a frame, what's selected is the frame's alone."""
     PINK, SELECTED, QUOTE, PICK = (230, 60, 160), (173, 214, 255), (240, 220, 160), (200, 240, 200)
     page = ("<!doctype html><title>Selection</title><body style='margin:0;background:#fff;font:32px \"DejaVu Sans Mono\",monospace;color:#000'>"
             f"<div style='height:20px;background:rgb{PINK}'></div>"
@@ -2724,12 +2724,15 @@ def s_web_selection(work):
             "<p id=caps style='margin:20px 40px;text-transform:uppercase'>\n   delta\n   echo</p>"
             f"<button id=quote style='display:block;border:0;width:200px;height:60px;margin:20px 40px;background:rgb{QUOTE}'></button>"
             f"<button id=pick style='display:block;border:0;width:200px;height:60px;margin:20px 40px;background:rgb{PICK}'></button>"
+            "<iframe src=/in style='display:block;border:0;width:700px;height:60px;margin:20px 40px'></iframe>"
             "<script>const s = getSelection(), $ = (id) => document.getElementById(id);"
             "const say = (w) => console.log('websel: ' + w + ' ' + [JSON.stringify(String(s)), s.type, s.anchorOffset, s.focusOffset, s.direction].join(' '));"
             "document.addEventListener('selectionchange', () => say('now'));"
             "$('quote').onclick = () => { const d = document.createElement('div'); d.append(s.getRangeAt(0).cloneContents()); say('quote ' + d.textContent + ' ' + d.children.length); };"
             "$('pick').onclick = () => s.selectAllChildren($('caps'));</script>").encode()
-    site = FakeWebServer(extra={"/sel": ("text/html", page)})
+    inner = (b"<!doctype html><body style='margin:0;font:32px \"DejaVu Sans Mono\",monospace'><div>golf hotel</div><script>const s = getSelection();"
+             b"document.addEventListener('selectionchange', () => console.log('websel: frame ' + [JSON.stringify(String(s)), s.type, s.anchorOffset, s.focusOffset, s.direction].join(' ')));</script>")
+    site = FakeWebServer(extra={"/sel": ("text/html", page), "/in": ("text/html", inner)})
     try:
         os.environ["FBX_TEST_WEB_LOCAL"] = "1"
         with Session(work, "web-selection") as s:
@@ -2771,6 +2774,20 @@ def s_web_selection(work):
             b.ptr.click(*pick)
             says('now "DELTA ECHO" Range 0 1 forward', "what the script selected")
             wait_for(lambda: on_screen(s, SELECTED, "sel-pick") > 400, 5, "what the script selected, lit")
+
+            # In a frame: its own text, and its own scripts told; however far the drag goes.
+            line3 = pick[1] + 30 + 20 + 18
+            b.ptr.drag(at(0) + 1, line3, int(ch * 4), 0)
+            says('frame "golf" Range 0 4 forward', "a word in the frame dragged over")
+            wait_for(lambda: 100 < on_screen(s, SELECTED, "sel-frame") < 77 * 40, 5, "just that lit")
+            b.ptr.drag(at(10), line3, int(-ch * 10), line1 - line3)
+            says('frame "golf hotel" Range 10 0 backward', "a drag out of the frame, up over the page")
+            b.key(30, ctrl=True)
+            says('frame "golf hotel" Range 0 10 forward', "Ctrl+A in the frame")
+            b.ptr.click(at(40), pick[1])
+            says('frame "" None 0 0 none', "a press in the page")
+            b.key(30, ctrl=True)
+            says('now "alpha bravo charlie\\nDELTA ECHO" Range 0 17 forward', "Ctrl+A in the page: not the frame's")
     finally:
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
         site.close()
