@@ -3180,9 +3180,9 @@ $('area').addEventListener('keydown', (e) => { if (e.key === 'F8') say('caret ' 
             caret(102, "0 0")                                   # Home: this line's
             caret(108, "5 5")
             caret(108, "7 7")
-            caret(107, "7 11", shift=True)                      # Shift+End
+            caret(107, "11 11", shift=True)                     # Shift+End (a page is told of the caret only)
             b.type("no")                                        # in its place; and back, and again
-            for key, want in ((44, "7 11"), (21, "9 9"), (44, "7 11")):     # Ctrl+Z, Ctrl+Y
+            for key, want in ((44, "11 11"), (21, "9 9"), (44, "11 11")):     # Ctrl+Z, Ctrl+Y
                 b.key(key, ctrl=True)
                 says([f"caret {want}"], lambda: b.key(66), f"Ctrl and key {key}")
     finally:

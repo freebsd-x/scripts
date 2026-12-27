@@ -5821,8 +5821,12 @@ def s_removals_asked(work):
 
         f = MouseDriver(s, "fontmanager")
         wait_for(lambda: any("DejaVu Serif" in t for t in f.texts()), 15, f"the fonts: {f.texts()[:30]}")
-        for row in [t for t in f.texts() if "DejaVu Serif" in t][:4]:                 # (the system's own of that name beside it)
-            f.press(row)
+        f.press("Search fonts…")
+        f.type("dejavu serif")
+        rows = lambda: [(x, y) for x, y, t in f.screen() if t.strip() == "DejaVu Serif" and x < 200]
+        wait_for(lambda: rows() and "DejaVu Sans" not in f.texts(), 8, "what was found")
+        for x, y in rows():                                          # (the system's own of that name beside it)
+            f.ptr.click(f.ox + x + 5, f.oy + y + 6)
             time.sleep(0.4 * base.TIME_SCALE)
             f.press("Remove Font")
             time.sleep(0.5 * base.TIME_SCALE)
