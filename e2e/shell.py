@@ -2175,7 +2175,8 @@ def s_quick_wifi(work):
 def s_reset_settings(work):
     """Settings > System > Reset my settings: a wrong password does nothing; the right one ends
     the desktop to start again, and then what was set is as at first while files, bookmarks,
-    a blocked camera and the Assistant's settings are still there; and it's all put back."""
+    a blocked camera and the Assistant's settings are still there; and it's all put back.
+    And beside it the way to Recovery, only where the computer has one."""
     accts = os.path.join(work, "reset-accounts")
     etc = os.path.join(accts, "etc")
     os.makedirs(etc, exist_ok=True)
@@ -2233,6 +2234,8 @@ def s_reset_settings(work):
                 if not os.path.exists(name): open(name, "w").write("dear")
             st = opened(s, "resetsettings")
             check(not any(t.strip() == "My old settings" for t in st.texts()), "old settings are offered before any reset")
+            if not os.path.exists("/dev/gpt/fbx-recovery"):
+                check(not any(t.strip() == "Open Recovery…" for t in st.texts()), "Recovery is offered where there is none")
             answer(st, "wrong", ("Reset…", "Reset My Settings"))
             wait_for(lambda: any(t.strip() == "Your password isn't right." for t in st.texts()), 12, f"the wrong password refused: {st.texts()[-30:]}")
             check(not ended(s) and "dock.position=left" in config(), "a wrong password did something")
@@ -2254,8 +2257,22 @@ def s_reset_settings(work):
             check("dock.position=left" in config() and "privacy.camera_blocked=1" in config(), f"the settings put back: {config()}")
             check(open(app("com.freebsdx.browser/zoom")).read() == "150", "the Browser's settings aren't back")
             for name in own: check(os.path.exists(name), f"{name} went")
+            asked = lambda: "headless: not restarting into Recovery" in s.read_log("compositor")
+            MouseDriver(s, "xshell")                      # (which closes the open apps first)
+            st = opened(s, "recovery")
+            for yes in ("Cancel", "Restart Now"):
+                check(not any(t.strip() == "Restart Now" for t in st.texts()) and not asked(), "it restarts without being asked")
+                st.press("Open Recovery…")
+                st.reveal(yes)
+                try:
+                    st.press(yes)
+                except (BrokenPipeError, ConnectionResetError):
+                    check(yes != "Cancel", "Settings went")      # (asked to close, as every app is)
+            wait_for(asked, 12, "the computer to be restarted into Recovery")
+        os.environ["FBX_TEST_RECOVERY"] = "1"
         session(False, third)
     finally:
+        os.environ.pop("FBX_TEST_RECOVERY", None)
         os.environ.pop("FBX_ACCOUNTS_ETC", None)
 
 
@@ -2534,6 +2551,93 @@ def s_sign_in(work):
             check("Screen unlocked" not in log(), "a wrong password unlocked it")
     finally:
         del os.environ["FBX_UI_DUMP"]
+
+
+def s_new_computer(work):
+    """The first start of a computer nobody uses, as Recovery's "Remove everything" leaves one:
+    in the sign-in screen's place a page asks who will, and the root service (a test copy, with
+    made-up accounts) makes that person, an administrator. Then the sign-in screen, with them on
+    it. The password is nowhere but as a hash in the accounts; and with somebody there, the page
+    doesn't come, mark or not."""
+    accts, run = os.path.join(work, "fs-accts"), os.path.join(work, "fs-run")
+    etc, greeter_home = os.path.join(accts, "etc"), os.path.join(accts, "greeter")
+    for d in (etc, os.path.join(accts, "dev"), os.path.join(accts, "home"), greeter_home, run):
+        os.makedirs(d, exist_ok=True)
+    uid = os.getuid()
+    with open(os.path.join(etc, "master.passwd"), "w") as f:
+        f.write("root:*:0:0::0:0:Charlie &:/root:/bin/sh\n"
+                f"xgreeter:*:{uid}:{uid}::0:0:FreeBSD-X sign-in screen:{greeter_home}:/usr/sbin/nologin\n")
+    os.chmod(os.path.join(etc, "master.passwd"), 0o600)
+    with open(os.path.join(etc, "group"), "w") as f:
+        f.write("wheel:*:0:root\nvideo:*:44:\n")
+    subprocess.run(["/usr/sbin/pwd_mkdb", "-d", etc, "-p", os.path.join(etc, "master.passwd")], check=True)
+    mark = os.path.join(accts, "new-computer")
+    open(mark, "w").close()
+    greeter_sock = os.path.join(run, "xdg", "xgreeter", "freebsdx.sock")
+    saved_sock = base.SOCK
+    s = Session(work, "new-computer")
+    xs = lambda: s.read_log("xsessiond")
+
+    def at(n, program, *args):
+        wait_for(lambda: xs().count("the sign-in screen started") >= n, 20, f"sign-in screen #{n}: {xs()[-800:]}")
+        wait_for(lambda: os.path.exists(greeter_sock), 20, f"sign-in screen #{n}'s socket")
+        time.sleep(1.0 * base.TIME_SCALE)
+        base.SOCK = greeter_sock
+        return MouseDriver(s, program, *args, env={"XBUS_SOCKET": greeter_sock})
+
+    try:
+        s.start("xsessiond", [os.path.join(base.OUT, "xsessiond")],
+                XSESSIOND_COMPOSITOR=os.path.realpath(os.path.join(base.OUT, "freebsdx")),
+                XSESSIOND_ACCOUNTS=accts, XSESSIOND_FAKE_VT=os.path.join(accts, "vt.log"),
+                XSESSIOND_DEV_PREFIX=accts + "/dev/", XSESSIOND_DESKTOP_TEST=run,
+                XSESSIOND_SESSION_SCRIPT=os.path.join(ROOT, "core", "xserver", "session", "freebsdx-session"),
+                FBX_TEST_PASSWD=os.path.join(etc, "passwd"), FBX_TEST_NEW_COMPUTER=mark)
+        told = lambda: open(os.path.join(greeter_home, ".local", "state", "freebsdx", "freebsdx.log"), errors="replace").read().count("asking who will")
+        a = at(1, "installer", "--new-computer")
+        wait_for(lambda: told() == 1, 10, "the sign-in screen to ask who will use it")
+
+        def shows(what, secs=10):
+            wait_for(lambda: any(what in t for t in a.texts()), secs, f"{what!r} in {a.texts()[:40]}")
+
+        shows("Welcome to FreeBSD-X")
+        shows("Step 1 of 3")
+        check(not any("erase" in t.lower() or "stick" in t for t in a.texts()), f"the installer's words: {a.texts()}")
+        a.press("Next")
+        shows("Step 2 of 3")
+        check(not any("for root" in t for t in a.texts()), "root's password asked about")
+        time.sleep(0.5 * base.TIME_SCALE)
+        for i, t in enumerate(("Mina Kim", None, "correct horse", "correct horse")):
+            if i:
+                a.key(15, "\t")
+            if t:
+                a.type(t)
+        a.press("Next")
+        shows("Step 3 of 3")
+        a.press("Next")
+        shows("Sign in with the password you chose", 20)
+        with open(os.path.join(etc, "master.passwd")) as f:
+            mina = [l.split(":") for l in f if l.startswith("mina:")]
+        check(len(mina) == 1 and mina[0][1].startswith("$6$") and mina[0][7] == "Mina Kim", f"the account: {[m[2:] for m in mina]}")
+        with open(os.path.join(etc, "group")) as f:
+            groups = f.read()
+        check(all(re.search(rf"^{g}:.*[:,]mina\b", groups, re.M) for g in ("wheel", "video")), f"their groups: {groups}")
+        check(not os.path.exists(mark), "the mark is still there")
+        for what in ("tzsetup -s", "sysrc hostname=freebsd-x", "write /usr/local/etc/freebsdx/first-start"):
+            check(what in xs(), f"{what} not done: {xs()[-1500:]}")
+        check("$6$" not in xs() and "correct horse" not in xs(), "a password in the log")
+
+        # On to the sign-in screen, where they are; the mark back, it stays that one.
+        open(mark, "w").close()
+        try:
+            a.press("Sign in")
+        except OSError:
+            pass                                          # (that screen ends at the click)
+        a = at(2, "xlogin")
+        shows("Mina Kim")
+        check(told() == 0, "asked again, with somebody there")      # (a new log, since)
+    finally:
+        base.SOCK = saved_sock
+        s.__exit__(None, None, None)
 
 
 def s_installer(work):
@@ -2920,10 +3024,43 @@ def s_recovery(work):
             shows("What would you like to do?")
             a.press("Reset this computer")
             shows("Everyone's files, accounts and networks stay")
+            a.press("Remove everything…")
+            shows("The next start asks who will use the computer")
+            def remove():                                        # (the button: the title says the same)
+                x, y = [(x, y) for x, y, t in a.screen() if t.strip() == "Remove everything"][-1]
+                a.ptr.click(a.ox + x + 5, a.oy + y + 6)
+                time.sleep(0.5 * base.TIME_SCALE)
+
+            remove()                                             # (not before the box is ticked)
+            check("what=erase" not in open(asked).read(), "it erased with nobody sure")
+            a.press("Back")
             a.press("Reset")
             ended("This computer is reset", "what=reset\n")
             log = open(status + ".log").read()
             check("zfs clone" in log and "zroot/ROOT/default@as-installed" in log and "activate reset." in log, "the reset isn't what was run")
+
+            # Everything removed: Recovery opened again (after a reset there's only the restart).
+            s.procs[-1].terminate()
+            s.procs.pop().wait(10)
+            a = MouseDriver(s, "recovery")
+            wait_for(lambda: any(w in t for t in a.texts() for w in ("Administrator", "What would you like to do?")), 15, "Recovery again")
+            if any("Administrator" in t for t in a.texts()):
+                unlock("correct horse")
+            shows("What would you like to do?")
+            a.press("Reset this computer")
+            a.press("Remove everything…")
+            shows("The next start asks who will use the computer")
+            a.screen()
+            dump = s.read_log("recovery").rsplit("[ui-dump] begin", 1)[1]
+            x, y, w, h = map(int, re.search(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in Checkbox", dump).groups())
+            a.ptr.click(a.ox + x + w // 2, a.oy + y + h // 2)
+            time.sleep(0.5 * base.TIME_SCALE)
+            remove()
+            ended("Everything is removed", "what=erase\n")
+            log = open(status + ".log").read()
+            check("new-computer" in log and 0 < log.find("replay_disable=1") < log.find("zpool initialize"), f"the erasing isn't what was run: {log[-1500:]}")
+            check(0 < log.find("zpool initialize zroot") < log.find("zpool export zroot", log.find("zpool initialize zroot")) < log.find(": 4 places, ") < log.find("zpool scrub -w"),
+                  f"what the overwriting passes by isn't written over: {log[-1500:]}")
     finally:
         for k in ("FBX_ACCOUNTS_ETC", "FBX_RECOVERY_DIR", "FBX_TEST_STICKS"):
             os.environ.pop(k, None)

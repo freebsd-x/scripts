@@ -198,6 +198,7 @@ SCENARIOS = {
     "own-desktop": s_own_desktop,
     "autologin": s_autologin,
     "installer": s_installer,
+    "new-computer": s_new_computer,
     "recovery": s_recovery,
     "first-start": s_first_start,
     "switch-user": s_switch_user,
