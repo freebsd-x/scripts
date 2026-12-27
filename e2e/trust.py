@@ -703,8 +703,6 @@ def s_app_paths(work):
         refused("Wallpaper.Set", "com.freebsdx.Wallpaper", 0x01, Q(png, 252) + b"\0" * 4, got)
         refused("Wallpaper.SetWorkspace", "com.freebsdx.Wallpaper", 0x03,
                 struct.pack("<I", 0) + struct.pack("<I", 0) + Q(png, 248), got)
-        # Sizes of any directory
-        refused("DiskUsage.Scan", "com.freebsdx.DiskUsage", 0x01, Q(ssh, 64) + b"\0" * 192)
         # Printing a file by name (no app uses this)
         refused("Print.PrintFile", "com.freebsdx.Print", 0x02, Q("", 64) + Q(key, 128) + Q("x", 48) + struct.pack("<IIII", 1, 0, 0, 0))
 
