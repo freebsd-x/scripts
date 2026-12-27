@@ -597,7 +597,7 @@ def s_shell_freeze(work):
         wait_for(button, 10, "the window's button on the new taskbar")
         check(os.path.exists(s.log("xshell") + ".crashed"), "the frozen shell's log isn't kept")
 
-        time.sleep(61)                                       # (long enough ago not to count)
+        # (The second within a minute: another is still started. The fourth is the last: s_shell_crash.)
         ev(2, 38, 1, mods=8), ev(2, 38, 0)                   # Super+L
         wait_for(lambda: count("Lock screen registered") == 1, 15, "the lock screen")
         freeze()

@@ -90,12 +90,28 @@ def data_of(home, app, *name, cache=False):
 
 def wait_for(pred, timeout, what):
     deadline = time.time() + timeout * TIME_SCALE
+    step = 0.02                              # (most is there at once: asked often at first, then five times a second)
     while time.time() < deadline:
         v = pred()
         if v:
             return v
-        time.sleep(0.2)
+        time.sleep(step)
+        step = min(0.2, step * 1.5)
     raise Failed(f"timed out waiting for {what}")
+
+
+def settled(path, most, quiet=0.4):
+    """Waits until the log at `path` has had nothing new for `quiet` seconds (what it's of has
+    drawn itself and does nothing more), and `most` seconds at the longest."""
+    deadline = time.time() + most * TIME_SCALE
+    size, since = -1, time.time()
+    while time.time() < deadline:
+        now = os.path.getsize(path) if os.path.exists(path) else 0
+        if now != size:
+            size, since = now, time.time()
+        elif time.time() - since >= quiet * TIME_SCALE:
+            return
+        time.sleep(0.05)
 
 
 # ── Wire helpers ──────────────────────────────────────────────────────────────
@@ -385,13 +401,13 @@ class Session:
         except BaseException:
             self.__exit__()   # a failed start must not leave a compositor behind
             raise
-        time.sleep(1.0)
+        settled(self.log("compositor"), 1.0)
         return self
 
     def shell(self):
         self.start("xshell", [os.path.join(OUT, "xshell")])
         wait_for(lambda: "Shell Surface CREATED (ID: 999)" in self.read_log("compositor"), 20, "the shell surface")
-        time.sleep(2.0)
+        settled(self.log("xshell"), 2.0, quiet=0.6)
 
     def __exit__(self, *exc):
         for p in reversed(self.procs):
@@ -564,19 +580,19 @@ class AppDriver:
         self.s, self.name = session, name
         self.p = session.start(name, [os.path.join(OUT, name), *args], FBX_UI_DUMP="1", **(env or {}))
         wait_for(lambda: "Painting frame" in session.read_log(name), 15, f"{name} to paint")
-        time.sleep(1.0 * TIME_SCALE)
+        settled(session.log(name), 1.0)
         self.c = connect()
 
-    def key(self, code, ch="", shift=False, ctrl=False, alt=False):
+    def key(self, code, ch="", shift=False, ctrl=False, alt=False, held=0.06):
         mods = (1 if shift else 0) | (2 if ctrl else 0) | (4 if alt else 0)
         for state in (1, 0):
             payload = struct.pack(INPUT_FMT, 2, code, state, mods, ord(ch) if ch else 0)
             self.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, payload))
-            time.sleep(0.06 * TIME_SCALE)
+            time.sleep(held * TIME_SCALE)
 
     def type(self, text):
         for ch in text:
-            self.key(self.KEYCODE.get(ch.lower(), 30 if ch.isalpha() else 57), ch, shift=ch in "+*^")
+            self.key(self.KEYCODE.get(ch.lower(), 30 if ch.isalpha() else 57), ch, shift=ch in "+*^", held=0.02)
         time.sleep(0.3 * TIME_SCALE)
 
     def tab(self, shift=False): self.key(15, shift=shift)
@@ -614,12 +630,19 @@ class MouseDriver(AppDriver):
         super().__init__(session, name, *args, env=env)
         self.ptr = Pointer()
         # (The shell's is found on its taskbar: the bare desktop is the desktop icons', #39.)
-        self.locate(at or ((1200, 1040) if name == "xshell" else (960, 540)))
+        # Until it says the same twice (a window that's still opening moves), and has been
+        # told of the pointer at all: it says 0,0 before, which put the window at `at`.
+        at, was, until = at or ((1200, 1040) if name == "xshell" else (960, 540)), None, time.time() + 5 * TIME_SCALE
+        while True:
+            self.locate(at)
+            if ((self.ox, self.oy) == was and was != tuple(at)) or time.time() >= until:
+                break
+            was = (self.ox, self.oy)
 
     def locate(self, at):
         """Where the window is, from where it says a pointer at `at` (over it) is."""
         self.ptr.to(*at)
-        time.sleep(0.5 * TIME_SCALE)
+        time.sleep(0.2 * TIME_SCALE)
         self.screen()
         m = re.findall(r"\[ui-dump\] pointer (\d+),(\d+)", self.s.read_log(self.name))
         self.ox, self.oy = at[0] - int(m[-1][0]), at[1] - int(m[-1][1])
@@ -639,12 +662,19 @@ class MouseDriver(AppDriver):
     def reveal(self, what, side=0.6):
         """Turns the wheel until `what` is in the window, away from its edges."""
         _, h = self.size()
+        def at():
+            return next((y for _, y, t in self.screen() if t.strip() == what and 80 < y < h - 60), None)
         for _ in range(60):
-            if any(t.strip() == what and 80 < y < h - 60 for _, y, t in self.screen()):
-                return
+            y = at()
+            while y is not None:             # (there: once it's come to rest)
+                time.sleep(0.15 * TIME_SCALE)
+                was, y = y, at()
+                if y == was:
+                    return
             w, _ = self.size()
-            self.ptr.wheel(self.ox + int(w * side), self.oy + h // 2, WHEEL_NOTCH)
-            time.sleep(0.1 * TIME_SCALE)
+            self.ptr.to(self.ox + int(w * side), self.oy + h // 2)
+            self.ptr._inject(INPUT_MOUSE_WHEEL, 0, WHEEL_NOTCH)
+            time.sleep(0.15 * TIME_SCALE)
         raise Failed(f"{self.name}: {what} can't be brought into view")
 
     def size(self):

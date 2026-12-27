@@ -1,7 +1,37 @@
 """Every app laid out and readable."""
 
+import itertools
+
 from . import base
 from .base import *  # the plumbing, and the modules it imports
+
+
+# Draw their own way, without xkit's frames: nothing to audit.
+UNAUDITED = ("gpudemo", "scene3d")
+
+
+def audit_apps(s, problems, **env):
+    """Every app started with the audit on, four at a time, and ended once it's said the last
+    line of it. Gives their names, one by one; one that never says it is a problem."""
+    apps = built_apps()
+    for i in range(0, len(apps), 4):
+        began = [(name, s.start(name, [path], FBX_LAYOUT_AUDIT="1", **env)) for name, path in apps[i:i + 4]]
+        heard = []
+        for name, p in began:
+            try:
+                wait_for(lambda: no_margin(s.read_log(name)) is not None, 3 if name in UNAUDITED else 20, f"{name}'s layout audit")
+                heard.append(name)
+            except Failed as e:
+                if name not in UNAUDITED:
+                    problems.append(str(e))
+        for name, p in began:
+            try:
+                os.killpg(p.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        for name, p in began:
+            p.wait()
+        yield from heard
 
 
 def s_layout_audit(work):
@@ -49,19 +79,8 @@ def layout_problems(work, run, config=None, **env):
             detail = [l for l in s.read_log("xshell").splitlines() if "] collapsed " in l][:3]
             problems.append(f"shell: {c} collapsed ({'; '.join(detail)})")
         margins("xshell")
-        for name, path in built_apps():
-            p = s.start(name, [path], FBX_LAYOUT_AUDIT="1", **env)
-            try:
-                wait_for(lambda: audit_count(s.read_log(name)) is not None, 8, f"{name}'s layout audit")
-            except Failed:
-                pass   # an app that paints no frames (e.g. a GPU demo) has nothing to audit
-            else:
-                margins(name)
-            try:
-                os.killpg(p.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            p.wait()
+        for name in audit_apps(s, problems, **env):
+            margins(name)
             n = audit_count(s.read_log(name))
             if n and n > LAYOUT_ALLOW.get(name, 0):
                 detail = [l for l in s.read_log(name).splitlines() if "[layout-audit]" in l][:3]
@@ -89,20 +108,9 @@ def s_contrast(work):
             c.send(xbus_msg("com.freebsdx.Theme", THEME_SET, struct.pack("<II", dark, accent)))
             time.sleep(0.5)
             c.close()
-            targets = [("xshell", os.path.join(base.OUT, "xshell"))] + built_apps()
-            for name, path in targets:
-                p = s.start(name, [path], FBX_LAYOUT_AUDIT="1")
-                try:
-                    wait_for(lambda: audit_count(s.read_log(name)) is not None, 20 if name == "xshell" else 8,
-                             f"{name}'s layout audit")
-                except Failed:
-                    pass   # paints no frames (GPU demo): nothing to audit
-                if name != "xshell":   # the shell stays up: apps' audits are of their own windows
-                    try:
-                        os.killpg(p.pid, signal.SIGTERM)
-                    except ProcessLookupError:
-                        pass
-                    p.wait()
+            s.start("xshell", [os.path.join(base.OUT, "xshell")], FBX_LAYOUT_AUDIT="1")   # (it stays up)
+            wait_for(lambda: no_margin(s.read_log("xshell")) is not None, 20, "the shell's layout audit")
+            for name in itertools.chain(["xshell"], audit_apps(s, problems)):
                 n = low_contrast(s.read_log(name))
                 if n > CONTRAST_ALLOW.get((name, theme), 0):
                     detail = [l.split("] ", 1)[1] for l in s.read_log(name).splitlines() if "] low-contrast " in l][:2]

@@ -1558,20 +1558,26 @@ def s_apps_start(work):
     problems = []
     with Session(work, "apps-start", strict=True) as s:
         s.shell()
-        for name, path in built_apps():
-            before = s.read_log("compositor").count("DENIED")
-            p = s.start(name, [path])
-            time.sleep(4)
-            try:
-                os.killpg(p.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            p.wait()
-            app_log = s.read_log(name)
-            if "FreeBSD-X crash" in app_log or "Terminating due to uncaught exception" in app_log:
-                problems.append(f"{name} crashed")
-            if s.read_log("compositor").count("DENIED") > before:
-                problems.append(f"{name} was denied a call")
+        denied = lambda: [l for l in s.read_log("compositor").splitlines() if "DENIED" in l]
+        apps = built_apps()
+        for i in range(0, len(apps), 4):                     # (four at a time, six seconds for them)
+            some = apps[i:i + 4]
+            before = len(denied())
+            began = [s.start(name, [path]) for name, path in some]
+            time.sleep(6)
+            for p in began:
+                try:
+                    os.killpg(p.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+            for p in began:
+                p.wait()
+            for name, _ in some:
+                app_log = s.read_log(name)
+                if "FreeBSD-X crash" in app_log or "Terminating due to uncaught exception" in app_log:
+                    problems.append(f"{name} crashed")
+            for line in denied()[before:]:
+                problems.append(f"a call was denied while {', '.join(n for n, _ in some)} ran: {line.strip()[:200]}")
         if "DENIED" in s.read_log("xshell"):
             problems.append("the shell was denied a call")
     check(not problems, "; ".join(problems))
