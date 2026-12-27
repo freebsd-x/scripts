@@ -3058,7 +3058,8 @@ def s_web_tab(work):
     frame's too, in order, past what's hidden, inert or disabled, with a ring round each and
     scrolled into view; past the last to the Browser's own bars, and Shift+Tab back. Space ticks
     a box, the arrows go through radio buttons, Enter presses a button once however long it's
-    held and follows a link; a page's script can keep the Tab."""
+    held and follows a link; a page's script can keep the Tab, and give the keyboard to what
+    it likes. Up, Down, Home and End go by lines in a text area."""
     RING = (0, 95, 204)
     page = b"""<!doctype html><title>Tab</title><body style='margin:20px;background:rgb(240,240,240)'>
 <a id=one href=/one>one</a> <a id=nowhere>nowhere</a> <a id=gone href=/x style='display:none'>x</a>
@@ -3081,8 +3082,22 @@ document.getElementById('trap').addEventListener('keydown', (e) => { if (e.key =
 document.addEventListener('focusin', (e) => console.log('webtab: on ' + e.target.id));
 document.addEventListener('click', (e) => console.log('webtab: click ' + e.target.id));
 </script>"""
+    more = b"""<!doctype html><title>More</title><body style='margin:20px;background:rgb(240,240,240)'>
+<button id=open>Menu</button> <div id=item tabindex=-1>an item</div>
+<textarea id=area style='display:block;width:200px;height:80px'>abcd\nx\nwxyz</textarea>
+<script>
+const say = (t) => console.log('webtab: ' + t);
+const $ = (id) => document.getElementById(id);
+document.addEventListener('focusin', (e) => say('on ' + e.target.id));
+$('open').addEventListener('click', () => { say('click open'); $('item').focus(); });
+$('item').addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown') say('key item');
+  if (e.key === 'Enter') say('click item');
+});
+$('area').addEventListener('keydown', (e) => { if (e.key === 'F8') say('caret ' + $('area').selectionStart + ' ' + $('area').selectionEnd); });
+</script>"""
     done = b"<!doctype html><title>One</title><body style='margin:0;background:rgb(40,180,90)'><p>one"
-    site = FakeWebServer(extra={"/tab": ("text/html", page), "/frame": ("text/html", frame), "/one": ("text/html", done), "/last": ("text/html", done)})
+    site = FakeWebServer(extra={"/tab": ("text/html", page), "/frame": ("text/html", frame), "/more": ("text/html", more), "/one": ("text/html", done), "/last": ("text/html", done)})
     try:
         os.environ["FBX_TEST_WEB_LOCAL"] = "1"
         with Session(work, "web-tab") as s:
@@ -3139,6 +3154,33 @@ document.addEventListener('click', (e) => console.log('webtab: click ' + e.targe
                 says([f"on {want}"], lambda: b.tab(shift=True), "Shift+Tab back up")
             b.enter()
             wait_for(lambda: "/one" in site.requests, 10, f"Enter to follow the link: {site.requests}")
+
+            # What a script gives the keyboard to has it: a menu's item, by Enter on its button. And
+            # in a text area Up and Down go by lines, as far along as they began.
+            time.sleep(1.0 * base.TIME_SCALE)
+            b.key(32, alt=True)                                 # Alt+D
+            b.type(f"http://127.0.0.1:{site.port}/more")
+            b.enter()
+            wait_for(lambda: "/more" in site.requests, 15, "the second page")
+            time.sleep(1.5 * base.TIME_SCALE)
+            b.key(1)
+            says(["on open"], b.tab, "Tab to the menu's button")
+            says(["click open", "on item"], b.enter, "Enter on it, which opens the menu")
+            wait_for(lambda: on_screen(s, RING, "item") > 60, 5, "the ring round the menu's item")
+            says(["key item"], lambda: b.key(108), "a key, to the item")
+            says(["click item"], b.enter, "Enter on the item")
+            says(["on area"], b.tab, "Tab to the text area")
+
+            def caret(key, want, shift=False):
+                b.key(key, shift=shift)
+                says([f"caret {want}"], lambda: b.key(66), f"key {key}")   # F8: the page says where it is
+            b.key(107, ctrl=True)                               # Ctrl+End, of three lines: abcd, x, wxyz
+            caret(103, "6 6")                                   # Up: the short line's end
+            caret(103, "4 4")                                   # and as far along as it was
+            caret(102, "0 0")                                   # Home: this line's
+            caret(108, "5 5")
+            caret(108, "7 7")
+            caret(107, "7 11", shift=True)                      # Shift+End
     finally:
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
         site.close()
