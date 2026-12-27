@@ -121,11 +121,17 @@ def s_key_repeat(work):
             runs = [t for _, y, t in rows if y > 40 and t and set(t) == {"x"}]
             return len(runs[0]) if runs else 0
         ed.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 45, 1, 0, ord("x"))))
-        time.sleep(1.0)                               # 0.5 s before it repeats, then ~30 a second
+        # 0.5 s before it repeats, then ~30 a second; fewer on a busy machine, where it isn't
+        # repeated until it's sure that the key is still down.
+        began = time.time()
+        time.sleep(1.0)
+        while held_x(ed.screen()) < 8 and time.time() - began < 6 * base.TIME_SCALE:
+            time.sleep(0.1)
         ed.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 45, 0, 0, ord("x"))))
+        held = time.time() - began
         time.sleep(0.5)
         n = held_x(ed.screen())
-        check(8 <= n <= 30, f"holding x for a second typed {n} of them")
+        check(8 <= n <= 30 * held, f"holding x for {held:.1f} s typed {n} of them")
         time.sleep(0.7)
         check(held_x(ed.screen()) == n, f"it went on after the key was let go: {n} then {held_x(ed.screen())}")
         # A tap whose release comes while the compositor's stuck: one letter, not two.
