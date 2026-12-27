@@ -2963,6 +2963,97 @@ def s_websearch(work):
         site.close()
 
 
+def s_web_tab(work):
+    """A web page by the keyboard alone: Tab goes through its links, buttons, boxes and fields, a
+    frame's too, in order, past what's hidden, inert or disabled, with a ring round each and
+    scrolled into view; past the last to the Browser's own bars, and Shift+Tab back. Space ticks
+    a box, the arrows go through radio buttons, Enter presses a button once however long it's
+    held and follows a link; a page's script can keep the Tab."""
+    RING = (0, 95, 204)
+    page = b"""<!doctype html><title>Tab</title><body style='margin:20px;background:rgb(240,240,240)'>
+<a id=one href=/one>one</a> <a id=nowhere>nowhere</a> <a id=gone href=/x style='display:none'>x</a>
+<a id=unseen href=/x style='visibility:hidden'>x</a> <div inert><button id=inert>x</button></div>
+<button id=press>Press</button> <button id=off disabled>Off</button>
+<input type=checkbox id=box> <input type=radio name=r id=r1 value=1> <input type=radio name=r id=r2 value=2>
+<input id=field> <span id=trap tabindex=0>trap</span>
+<iframe src=/frame width=200 height=60 style='border:0;display:block'></iframe>
+<div style='height:3000px'></div><a id=last href=/last>last</a>
+<script>
+const say = (t) => console.log('webtab: ' + t);
+document.addEventListener('focusin', (e) => say('on ' + e.target.id));
+document.addEventListener('click', (e) => say('click ' + e.target.id));
+document.addEventListener('change', (e) => say(e.target.id + ' ' + e.target.checked));
+document.getElementById('field').addEventListener('input', (e) => say('field ' + e.target.value));
+let kept = 0;
+document.getElementById('trap').addEventListener('keydown', (e) => { if (e.key === 'Tab' && kept++ < 1) { e.preventDefault(); say('kept'); } });
+</script>"""
+    frame = b"""<!doctype html><body style='margin:0'><button id=inside>Inside</button><script>
+document.addEventListener('focusin', (e) => console.log('webtab: on ' + e.target.id));
+document.addEventListener('click', (e) => console.log('webtab: click ' + e.target.id));
+</script>"""
+    done = b"<!doctype html><title>One</title><body style='margin:0;background:rgb(40,180,90)'><p>one"
+    site = FakeWebServer(extra={"/tab": ("text/html", page), "/frame": ("text/html", frame), "/one": ("text/html", done), "/last": ("text/html", done)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-tab") as s:
+            s.shell()
+            b = MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/tab")
+            wait_for(lambda: "/frame" in site.requests, 25, f"the page and its frame: {site.requests}")
+            time.sleep(1.5 * base.TIME_SCALE)
+            said = lambda: re.findall(r"webtab: ([^\n]*)", s.read_log("browser"))
+
+            def says(what, do, why):
+                """`do`, and what the page says of it, just that."""
+                n = len(said())
+                do()
+                wait_for(lambda: len(said()) >= n + len(what), 5, f"{why}: said {said()[n:]}, not {what}")
+                time.sleep(0.2 * base.TIME_SCALE)
+                check(said()[n:] == what, f"{why}: said {said()[n:]}, not {what}")
+
+            space = lambda: b.key(57)
+            says(["on one"], b.tab, "Tab to the first link")
+            wait_for(lambda: on_screen(s, RING, "ring") > 60, 5, "a ring round the link")
+            says(["on press"], b.tab, "Tab past what can't be pressed")
+
+            def hold():
+                for down in (1, 0):
+                    b.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 28, down, 0, 0)))
+                    time.sleep(1.2)
+            says(["click press"], hold, "Enter, held down, on the button")
+            says(["click press"], space, "Space on the button")
+            says(["on box"], b.tab, "Tab to the box")
+            says(["click box", "box true"], space, "Space on the box")
+            says(["on r1"], b.tab, "Tab to the radio buttons")
+            says(["on r2", "click r2", "r2 true"], lambda: b.key(108), "Down in them")
+            says(["on field"], b.tab, "Tab past the rest of them")
+            check(on_screen(s, RING, "field") < 60, "the ring stayed when a field was come to")
+            says(["field a"], lambda: b.type("a"), "typing in the field")
+            says(["on trap"], b.tab, "Tab to what has a tabindex")
+            says(["kept"], b.tab, "Tab, which the page keeps")
+            says(["on inside"], b.tab, "Tab into the frame")
+            says(["click inside"], b.enter, "Enter in the frame")
+            says(["on last"], b.tab, "Tab out of the frame")
+            wait_for(lambda: on_screen(s, RING, "last") > 60, 5, "the last link scrolled into view, with its ring")
+            says([], b.tab, "Tab past the last")
+            wait_for(lambda: keyboard_on(b), 5, "the Browser's own bar to have the keyboard")
+            says(["on last"], lambda: b.tab(shift=True), "Shift+Tab back into the page")
+            says(["on inside"], lambda: b.tab(shift=True), "Shift+Tab into the frame")
+            for _ in range(2):
+                b.tab(shift=True)
+            check(said()[-1] == "on field", f"Shift+Tab to the field: {said()[-4:]}")
+
+            # Esc lets go, and Tab goes on from there; Enter follows a link.
+            b.key(1)                                            # (Esc: no field has the keyboard)
+            says(["on trap"], b.tab, "Tab after Esc, from where it was")
+            for want in ("field", "r2", "box", "press", "one"):
+                says([f"on {want}"], lambda: b.tab(shift=True), "Shift+Tab back up")
+            b.enter()
+            wait_for(lambda: "/one" in site.requests, 10, f"Enter to follow the link: {site.requests}")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_webframes(work):
     """Frames as reCAPTCHA uses them: one hidden away (visibility:hidden, far off the page)
     is loaded all the same and laid out at its size for its script to measure; it finds
