@@ -386,6 +386,7 @@ def side_by_side(names, args, times_file):
         return name, r.returncode == 0, said
 
     failed, alone = [], []
+    known = plan.known_alone(os.path.join(os.path.dirname(os.path.abspath(__file__)), "e2e", "BUSY.md"))
     busy, waiting = plan.lanes(names, args.jobs)
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool, concurrent.futures.ThreadPoolExecutor(1) as aside:
         runs = [aside.submit(one, n) for n in waiting] + [pool.submit(one, n) for n in busy]
@@ -402,6 +403,8 @@ def side_by_side(names, args, times_file):
             alone.append(name)
     for name in alone:
         print(f"  ALONE {name:18} failed beside others, passed by itself")
+        for line in known.get(name, []) or ["not in e2e/BUSY.md yet: find its cause (its logs are kept), and add it"]:
+            print(f"        {line}")
     bad = len(failed) + len(alone)
     print(f"{'PASS' if not bad else 'FAIL'}: {len(failed)} failure(s) in {len(names)} scenario(s)"
           + (f", {len(alone)} passed only alone" if alone else ""))

@@ -177,6 +177,21 @@ def read_times(*paths):
     return out
 
 
+def known_alone(path):
+    """{scenario: ["day: what was seen; cause (state)", …]} of BUSY.md's table."""
+    out = {}
+    try:
+        lines = open(path).read().splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        cells = [c.strip().replace("`", "") for c in line.strip().strip("|").split(" | ")]
+        if len(cells) == 6 and cells[0][:2] == "20":
+            for name in cells[1].split(", "):
+                out.setdefault(name, []).append(f"{cells[0]}: {cells[2]}; {cells[3]} ({cells[5]})")
+    return out
+
+
 def longest_first(names, times):
     """The order in which several workers finish soonest: the long ones begin first."""
     return sorted(names, key=lambda n: (-times.get(n, ASSUMED), n))
