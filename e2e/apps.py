@@ -970,6 +970,107 @@ def s_sticks(work):
             os.environ["FBX_TEST_STICKS"] = old
 
 
+def s_shares(work):
+    """A folder another computer shares, made up (xsmb_fake: a folder on disk): added in
+    Files, a wrong password said and asked again; it's shown and copied from and to; deleting
+    there says it's for good; opened again with its name kept and its password
+    not; a lost connection is told about; another window finds it open."""
+    fake = os.path.join(base.OUT, "xsmb_fake")
+    top = os.path.join(work, "shares-made-up")
+    there = os.path.join(top, "Papers")
+    os.makedirs(os.path.join(there, "Letters"), exist_ok=True)
+    open(os.path.join(there, "plan.txt"), "w").write("made up\n")
+    open(os.path.join(there, "old.txt"), "w").write("old\n")
+    open(there + ".password", "w").write("made-up-52")
+    old = {k: os.environ.get(k) for k in ("XSMB", "FBX_FAKE_SHARES")}
+    os.environ.update(XSMB=fake, FBX_FAKE_SHARES=top)
+    name = "Papers (nas.local)"
+    shows = lambda d, what, secs=10: wait_for(lambda: any(what in t for t in d.texts()), secs, f"{what!r} in {d.texts()[:40]}")
+
+    def pick(d, what):                                              # (Ctrl+click: picked, not opened)
+        x, y = d.where(what)
+        d.ptr.to(x, y)
+        time.sleep(0.2)
+        for down in (1, 0):
+            d.ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, INPUT_MOUSE_BUTTON, BTN_LEFT, down, 2, 0)))
+            time.sleep(0.1)
+        time.sleep(0.4 * base.TIME_SCALE)
+    try:
+        with Session(work, "shares") as s:
+            f = MouseDriver(s, "files")
+            f.press("Shared folder…")
+            shows(f, "A folder another computer shares")
+            for text in ("nas.local", "Papers", "sam", "wrong"):    # (Tab: on to the next field)
+                f.type(text)
+                f.tab()
+            f.press("Open")
+            shows(f, "The name or the password isn't right")
+            check("wrong" not in " ".join(f.texts()), "the password is shown")
+            f.type("made-up-52")                                    # (the rest is still there: the password has the keyboard)
+            f.enter()
+            shows(f, "plan.txt")
+            shows(f, name)
+            kept = [p for p, _, names in os.walk(s.home) for n in names if n == "shares" for p in [os.path.join(p, n)]]
+            check(len(kept) == 1 and "nas.local" in open(kept[0]).read(), f"the list isn't kept ({kept})")
+            check("made-up-52" not in open(kept[0]).read(), "the password is in the list")
+
+            # From it, and to it.
+            pick(f, "plan.txt")
+            f.key(46, "c", ctrl=True)
+            shows(f, "copied. Paste")
+            f.press("Home")
+            time.sleep(1 * base.TIME_SCALE)
+            f.key(47, "v", ctrl=True)
+            shows(f, "1 item copied.")
+            check(open(os.path.join(s.home, "plan.txt")).read() == "made up\n", "the copy isn't what's there")
+            open(os.path.join(s.home, "mine.txt"), "w").write("mine\n")
+            f.key(63)                                                # F5
+            shows(f, "mine.txt")
+            pick(f, "mine.txt")
+            f.key(46, "c", ctrl=True)
+            shows(f, "copied. Paste")
+            f.press(name)
+            shows(f, "Letters")
+            f.key(47, "v", ctrl=True)
+            wait_for(lambda: os.path.exists(os.path.join(there, "mine.txt")), 10, "the copy there")
+            check(open(os.path.join(there, "mine.txt")).read() == "mine\n", "what came there isn't the same")
+
+            # Deleted there: for good, and said so first.
+            shows(f, "1 item copied.")
+            pick(f, "old.txt")
+            f.key(111)
+            shows(f, "deleted for good")
+            check(os.path.exists(os.path.join(there, "old.txt")), "deleted before it was asked")
+            f.press("Delete")
+            wait_for(lambda: not os.path.exists(os.path.join(there, "old.txt")), 10, "it to be deleted there")
+
+            # The connection is lost: told, and it can be opened again; only the password is asked for.
+            open(there + ".lost", "w").close()
+            f.key(63)
+            shows(f, f"The connection to {name} was lost.", 15)
+            os.unlink(there + ".lost")
+            f.press(name)
+            shows(f, f"Open {name}")
+            check("nas.local" not in f.texts(), "the computer is asked for again")
+            f.type("made-up-52")
+            f.enter()
+            shows(f, "plan.txt")
+            f.close()
+
+            # Another window knows it's open.
+            f = MouseDriver(s, "files")
+            shows(f, name)
+            f.press(name)
+            shows(f, "plan.txt")
+            f.close()
+            check(sorted(os.listdir(there)) == ["Letters", "mine.txt", "plan.txt"], f"left there: {sorted(os.listdir(there))}")
+    finally:
+        for k, v in old.items():
+            os.environ.pop(k, None)
+            if v is not None:
+                os.environ[k] = v
+
+
 def s_phones(work):
     """Phones and cameras, made up (xmtp's fake: a folder served over MTP, packet by packet):
     a notice names one that's connected, saying to unlock a phone and choose File transfer;

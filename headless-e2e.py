@@ -131,6 +131,7 @@ SCENARIOS = {
     "scene3d": s_scene3d,
     "sticks": s_sticks,
     "phones": s_phones,
+    "shares": s_shares,
     "title-bar": s_title_bar,
     "taskbar": s_taskbar,
     "shell-crash": s_shell_crash,
