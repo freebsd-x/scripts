@@ -1841,6 +1841,23 @@ def s_app_keys(work):
         check(got == ["key 30 down mods 0", "key 30 up mods 0", "key 48 down mods 1", "shortcut 48", "key 48 up mods 1"],
               f"the keys, in order: {got}")
 
+        # A key held while another window comes to the front: let go, the app that heard it
+        # go down hears it come up (it went to the new window, and a game held it for ever).
+        c = base.connect()
+        try:
+            inject = lambda state: c.send(base.xbus_msg("com.freebsdx.Headless", base.HEADLESS_INJECT, struct.pack(base.INPUT_FMT, 2, 32, state, 0, 0)))
+            inject(1)
+            wait_for(lambda: "key 32 down mods 0" in said(), 10 * base.TIME_SCALE, f"D going down: {said()}")
+            s.start("other", [os.path.join(base.OUT, "calculator")])
+            wait_for(lambda: "Painting frame" in s.read_log("other"), 20 * base.TIME_SCALE, "another window")
+            time.sleep(1.5 * base.TIME_SCALE)
+            # (The compositor repeats a held key: the first repeat, the new window's, lets it
+            # go in the old one already. Without one, its being let go does.)
+            inject(0)
+            wait_for(lambda: "key 32 up mods 0" in said(), 10 * base.TIME_SCALE, f"D coming up again, in the app that had it: {said()}")
+        finally:
+            c.close()
+
 
 def s_named_driver_missing(work):
     """The desktop starts though the one graphics driver that was named isn't there.
