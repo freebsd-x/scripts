@@ -1568,3 +1568,27 @@ def s_socket_kept(work):
         check(call("com.freebsdx.Theme", 1) is not None, "the first desktop doesn't answer a new connection")
         check(len(d.texts()) > 0, "its shell shows nothing now")
         check("Removing" not in s.read_log("compositor"), "the first one's socket was taken as dead")
+
+
+def s_named_driver_missing(work):
+    """The desktop starts though the one graphics driver that was named isn't there.
+    VK_DRIVER_FILES (and the older VK_ICD_FILENAMES) make Vulkan's loader look at those
+    files alone: with a driver that is being tried named there and gone, or unusable, not
+    even software rendering was found, and the desktop didn't start. It forgets the names
+    then and draws in software, and so do the apps it is the desktop of."""
+    gone = os.path.join(work, "no-such-driver.json")
+    for names in ({"VK_DRIVER_FILES": gone, "VK_ICD_FILENAMES": gone}, {"VK_ICD_FILENAMES": gone},
+                  # Asked for software already (as after the GPU stopped), the name still there.
+                  {"VK_DRIVER_FILES": gone, "VK_LOADER_DRIVERS_SELECT": "lvp_icd*"}):
+        tag = "named-" + "-".join(sorted(k.split("_")[1].lower() for k in names))
+        with mock.patch.dict(os.environ, names):
+            with Session(work, tag) as s:
+                log = s.read_log("compositor")
+                check("None of the graphics drivers that were named can be used" in log,
+                      f"{tag}: the compositor doesn't say that it left the named drivers: {log[-400:]!r}")
+                ppm = os.path.join(s.logs, "screen.ppm")
+                r = subprocess.run([os.path.join(base.OUT, "freebsdx-headless-capture"), ppm], env=s.env(), capture_output=True, timeout=30 * base.TIME_SCALE)
+                check(r.returncode == 0 and os.path.exists(ppm) and os.path.getsize(ppm) > 1000, f"{tag}: nothing on the screen")
+    # (An app started by the desktop inherits what it was left with; one started by the test,
+    # as here, is given the test's own names, so that isn't tried here.)
+
