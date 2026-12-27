@@ -1074,6 +1074,85 @@ def s_shares(work):
                 os.environ[k] = v
 
 
+def s_shares_remembered(work):
+    """A shared folder's password, remembered if that's ticked: the keychain gets a password of
+    its own, typed twice; the folder opens without asking again; in the next session only
+    the keychain's is asked for, and a wrong one is said; neither is in any file as it is;
+    forgotten again, the folder asks for its own."""
+    top = os.path.join(work, "shares-remembered-made-up")
+    os.makedirs(os.path.join(top, "Papers"), exist_ok=True)
+    open(os.path.join(top, "Papers", "plan.txt"), "w").write("made up\n")
+    open(os.path.join(top, "Papers.password"), "w").write("made-up-52")
+    old = {k: os.environ.get(k) for k in ("XSMB", "FBX_FAKE_SHARES")}
+    os.environ.update(XSMB=os.path.join(base.OUT, "xsmb_fake"), FBX_FAKE_SHARES=top)
+    shows = lambda d, what, secs=10: wait_for(lambda: any(what in t for t in d.texts()), secs, f"{what!r} in {d.texts()[:50]}")
+    side = lambda d, sign: sign in [t.strip() for t in d.texts()]
+
+    def closed(d):
+        d.press("⏏")
+        wait_for(lambda: not side(d, "⏏"), 10, f"it to be closed: {d.texts()[:40]}")
+
+    try:
+        with Session(work, "shares-remembered") as s:
+            f = MouseDriver(s, "files")
+            f.press("Shared folder…")
+            shows(f, "A folder another computer shares")
+            for text in ("nas.local", "Papers", "sam", "made-up-52"):
+                f.type(text)
+                f.tab()
+            f.key(57)                                                # (Tab went on to "Remember the password": Space)
+            f.press("Open")
+            shows(f, "Choose a password for the keychain")
+            f.type("of-its-own")
+            f.enter()
+            shows(f, "Type it once more")
+            f.type("of-itsown")
+            f.enter()
+            shows(f, "The two aren't the same.")
+            f.key(30, ctrl=True)
+            f.type("of-its-own")
+            f.enter()
+            shows(f, "plan.txt")
+            closed(f)
+            f.press("Papers")
+            shows(f, "plan.txt")                                     # not asked for
+            check(not any("Password" in t for t in f.texts()), f"it asks: {f.texts()[:40]}")
+            closed(f)
+            f.close()
+            for p, _, names in os.walk(s.home):
+                for n in names:
+                    with open(os.path.join(p, n), "rb") as t:
+                        all_of_it = t.read()
+                    check(b"made-up-52" not in all_of_it and b"of-its-own" not in all_of_it, f"a password is in {n} as it is")
+            for log in ("compositor", "files"):
+                check("made-up-52" not in s.read_log(log) and "of-its-own" not in s.read_log(log), f"a password is in the log of {log}")
+        with Session(work, "shares-remembered") as s:                # as after logging in again
+            f = MouseDriver(s, "files")
+            f.press("Papers", 8)
+            shows(f, "The keychain is locked")
+            f.type("mistyped")
+            f.enter()
+            shows(f, "That isn't the keychain's password.")
+            f.type("of-its-own")
+            f.enter()
+            shows(f, "plan.txt")
+            closed(f)
+            x, y = f.where("Papers")
+            f.ptr.to(x, y)
+            f.ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT + 1, 1)
+            f.ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT + 1, 0)
+            f.press("Forget its password")
+            shows(f, "is forgotten")
+            f.press("Papers")
+            shows(f, "Open Papers (nas.local)")
+            f.close()
+    finally:
+        for k, v in old.items():
+            os.environ.pop(k, None)
+            if v is not None:
+                os.environ[k] = v
+
+
 def s_phones(work):
     """Phones and cameras, made up (xmtp's fake: a folder served over MTP, packet by packet):
     a notice names one that's connected, saying to unlock a phone and choose File transfer;
