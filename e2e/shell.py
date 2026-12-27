@@ -909,6 +909,20 @@ def s_emoji(work):
             sh.press("\U0001F347")       # grapes
             sh.press("\U0001F349")       # watermelon
             wait_for(lambda: any("\u2764\ufe0f\U0001F347\U0001F349" in t for t in ed.texts()), 8, f"the fruit in the editor: {ed.texts()}")
+        # The arrows light one, Tab goes on to a group: Enter shows the group and types nothing.
+        # The arrows again: the keyboard is the field's, so Enter would be theirs.
+        typed = ed.texts()
+        sh.key(108)
+        for _ in range(20):
+            if keyboard_on(sh) == "Travel":
+                break
+            sh.tab()
+        check(keyboard_on(sh) == "Travel", f"Tab doesn't reach the groups: {keyboard_on(sh)}")
+        sh.enter()
+        time.sleep(0.6 * base.TIME_SCALE)
+        check(ed.texts() == typed, f"Enter on a group typed an emoji: {ed.texts()}")
+        sh.key(108)
+        check(keyboard_on(sh) != "Travel", "the arrows and Tab each have one lit")
         sh.key(1)
         time.sleep(0.5 * base.TIME_SCALE)
         check(not any(t.startswith("Search emoji") for t in sh.texts()), "Esc doesn't close it")
@@ -1258,6 +1272,15 @@ def s_widgets(work):
         # The taskbar's button opens it too.
         press("Widgets")
         has("Add widgets")
+
+        # Down picks one; Tab goes on to a button, and the picked one isn't any more: one thing
+        # is lit, and the Menu key has nothing to open.
+        sh.key(108)
+        sh.tab()
+        wait_for(lambda: keyboard_on(sh), 5, "Tab to reach a button")
+        sh.key(127)
+        time.sleep(0.6 * base.TIME_SCALE)
+        hasnt("Remove widget")
 
         # From the keyboard: Down picks the first (Weather), Menu its menu: removed, and kept.
         weathers = count("Weather")

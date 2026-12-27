@@ -1609,6 +1609,10 @@ def s_players(work):
         x = [x for x, _, t in v.screen() if t == "Leave"][0]
         check(x > 1600, f"as wide as the screen: {x}")
         wait_for(lambda: "Leave" not in v.texts(), 10, "the controls to go by themselves")
+        v.tab()
+        shows(v, "Leave", "Tab to bring the controls back", 3)
+        wait_for(lambda: keyboard_on(v), 3, "the keyboard to be on one of them")
+        wait_for(lambda: "Leave" not in v.texts(), 10, "the controls to go again")
         v.key(1)                                                  # Esc
         shows(v, "Full Screen", "the window again")
         v.key(49)                                                 # N
@@ -1693,6 +1697,21 @@ def s_viewers(work):
         shows(v, "Save a Copy", "what can be done")
         v.press("⟳")
         time.sleep(0.5 * base.TIME_SCALE)
+        # The keyboard on Cancel: Enter is Cancel's, not the crop's.
+        v.press("Crop…")
+        shows(v, "1:1", "the crop's shapes")
+        for _ in range(40):
+            if keyboard_on(v) == "Cancel":
+                break
+            v.tab()
+        check(keyboard_on(v) == "Cancel", f"Tab doesn't reach Cancel: {keyboard_on(v)}")
+        v.enter()
+        shows(v, "Brightness", "the crop left")
+        # Esc closes the question about the size, and only that.
+        v.press("Resize…")
+        shows(v, "Keep its shape", "the size to give it")
+        v.key(1)
+        wait_for(lambda: "Keep its shape" not in v.texts(), 5, "Esc to close the question")
         v.press("Crop…")
         v.press("1:1")
         v.key(28)                                                 # Enter
@@ -1738,6 +1757,24 @@ def s_viewers(work):
         p.close()
         p = MouseDriver(s, "pdfviewer", "--open", pdf)
         shows(p, "from page 3", "where it was left")
+        # Esc closes the question about the page; in full screen Tab brings the bar, and
+        # Enter presses what it's on.
+        p.key(34, ctrl=True)                                      # Ctrl+G
+        shows(p, "Go to a Page", "the question")
+        p.key(1)
+        wait_for(lambda: "Go to a Page" not in p.texts(), 5, "Esc to close the question")
+        p.ptr.to(p.ox + p.size()[0] // 2, p.oy + p.size()[1] // 2)
+        p.key(87)                                                 # F11
+        wait_for(lambda: not any("/ 4" in t for t in p.texts()), 8, "the bar to go in full screen")
+        p.tab()
+        shows(p, "/ 4", "Tab to bring the bar", 3)
+        for _ in range(30):
+            if keyboard_on(p) == "Leave":
+                break
+            p.tab()
+        check(keyboard_on(p) == "Leave", f"Tab doesn't reach Leave: {keyboard_on(p)}")
+        p.enter()
+        shows(p, "Full Screen", "Enter to leave full screen")
         p.close()
         desk.close()
 
@@ -5465,6 +5502,7 @@ def s_app_system(work):
         st.close()
 
         # Start: the person's app has Uninstall… on its right-click menu, a built-in doesn't.
+        behind = MouseDriver(s, "calculator")
         d = MouseDriver(s, "xshell")
 
         def controls():
@@ -5511,12 +5549,20 @@ def s_app_system(work):
         wait_for(lambda: "Uninstall…" in d.texts(), 5, f"Uninstall… in the menu: {d.texts()[:40]}")
         d.press("Uninstall…")
         wait_for(lambda: "Uninstall Acorn?" in d.texts(), 5, f"the question: {d.texts()[:40]}")
-        d.press("Uninstall, delete its data")
+        # By the keyboard, nothing clicked, though a window is open behind it.
+        for _ in range(6):
+            if keyboard_on(d) == "Uninstall, delete its data":
+                break
+            d.tab()
+        check(keyboard_on(d) == "Uninstall, delete its data", f"the question doesn't have the keyboard: {keyboard_on(d)}")
+        check(os.path.exists(acorn), "uninstalled without an answer")
+        d.enter()
         wait_for(lambda: not os.path.exists(acorn), 8, "Acorn uninstalled")
         wait_for(lambda: not os.path.exists(data_of(home, "org.example.acorn")), 8, "Acorn's data deleted")
         tap("Start")
         time.sleep(0.8 * base.TIME_SCALE)
         check("Acorn" not in [t.strip() for t in d.texts()], "Acorn is still in Start")
+        behind.close()
         d.close()
         log = s.read_log("compositor")
         check("Uninstalled Acorn, its data too" in log and "Uninstalled Pebble, its data kept" in log, "the uninstalls aren't in the log")

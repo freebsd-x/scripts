@@ -1246,6 +1246,27 @@ def s_keyboard_panels(work):
         wait_for(start, 8, f"Start: {d.texts()[:40]}")
         menu = lambda: any(t in ("Pin to Taskbar", "Unpin from Taskbar") for t in d.texts())
 
+        # The arrows light an app, Tab goes on to All apps: Enter is that one's, and opens no app.
+        # The arrows again take the keyboard from it.
+        n = launched()
+        d.key(108)
+        for _ in range(20):
+            if (keyboard_on(d) or "").startswith("All apps"):
+                break
+            d.tab()
+        check((keyboard_on(d) or "").startswith("All apps"), f"Tab doesn't reach All apps: {keyboard_on(d)}")
+        d.key(108)
+        check(not (keyboard_on(d) or "").startswith("All apps"), "the arrows and Tab each have one lit")
+        for _ in range(20):
+            if (keyboard_on(d) or "").startswith("All apps"):
+                break
+            d.tab()
+        d.enter()
+        wait_for(lambda: any(t.endswith("Back") for t in d.texts()), 5, f"Enter to show all the apps: {d.texts()[:40]}")
+        check(launched() == n, "Enter on All apps opened an app")
+        d.press(next(t for t in d.texts() if t.endswith("Back")))
+        wait_for(start, 5, "Start's first page again")
+
         def right():
             x, y = d.where("Calculator")
             d.ptr.to(x, y)
