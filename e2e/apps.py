@@ -1146,6 +1146,159 @@ say installed
                 os.environ[k] = v
 
 
+class NearbyComputers:
+    """A made-up network disk and a made-up Windows computer, for Files' searches (nearby.h), at
+    ports of this computer's own. The disk's address is 127.0.0.1, and so is the other's: one
+    or the other answers, as `disk` and `pc` say."""
+    def __init__(self, disk=None, pc=None):
+        self.disk, self.pc, self.stop, self.asked = disk, pc, False, 0
+        self.u = [socket.socket(socket.AF_INET, socket.SOCK_DGRAM) for _ in range(2)]
+        self.web = socket.socket()
+        for x in (*self.u, self.web):
+            x.bind(("127.0.0.1", 0))
+            x.settimeout(0.2)
+        self.web.listen(4)
+        self.env = ",".join(str(x.getsockname()[1]) for x in self.u)
+        self.threads = [threading.Thread(target=t, daemon=True) for t in (self._disk, self._pc, self._web)]
+        for t in self.threads:
+            t.start()
+
+    def close(self):
+        self.stop = True
+        for t in self.threads:
+            t.join()
+        for x in (*self.u, self.web):
+            x.close()
+
+    def _heard(self, x):
+        while not self.stop:
+            try:
+                q, who = x.recvfrom(4096)
+            except TimeoutError:
+                continue
+            self.asked += 1
+            yield q, who
+
+    def _disk(self):
+        name = lambda *parts: b"".join(bytes([len(p.encode())]) + p.encode() for p in parts) + b"\0"
+        for q, who in self._heard(self.u[0]):
+            if self.disk is None:
+                continue
+            service, host = name("_smb", "_tcp", "local"), name("nas", "local")
+            it = name(self.disk, "_smb", "_tcp", "local")
+            srv = struct.pack(">HHH", 0, 0, 445) + host
+            self.u[0].sendto(q[:2] + struct.pack(">HHHHH", 0x8400, 0, 2, 0, 0)
+                             + service + struct.pack(">HHIH", 12, 1, 10, len(it)) + it
+                             + it + struct.pack(">HHIH", 33, 1, 10, len(srv)) + srv, who)
+
+    def _pc(self):
+        for q, who in self._heard(self.u[1]):
+            check(b"Probe" in q, "not a question of WS-Discovery")
+            if self.pc is not None:
+                self.u[1].sendto((f"<e><d:ProbeMatch><a:Address>urn:uuid:made-up</a:Address><d:Types>wsdp:Device pub:Computer</d:Types>"
+                                  f"<d:XAddrs>http://127.0.0.1:{self.web.getsockname()[1]}/it</d:XAddrs></d:ProbeMatch></e>").encode(), who)
+
+    def _web(self):
+        while not self.stop:
+            try:
+                c, _ = self.web.accept()
+            except TimeoutError:
+                continue
+            with c:
+                c.recv(8192)
+                body = f"<e><pub:Computer>{self.pc}/Workgroup:HOME</pub:Computer></e>".encode()
+                c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+
+
+def s_shares_nearby(work):
+    """"Shared folder…" lists the computers nearby that share folders: a network disk found by
+    Bonjour, a Windows computer by WS-Discovery; one that's chosen is opened at its address,
+    also the next time. When it answers at another, the remembered password goes there only
+    after a yes. None found: said, with the firewall if that's on."""
+    top = os.path.join(work, "shares-nearby-made-up")
+    os.makedirs(os.path.join(top, "Papers"), exist_ok=True)
+    open(os.path.join(top, "Papers", "plan.txt"), "w").write("made up\n")
+    open(os.path.join(top, "Papers.password"), "w").write("made-up-52")
+    at = lambda a: open(os.path.join(top, ".at"), "w").write(a + "\n")
+    at("127.0.0.1")
+    shows = lambda d, what, secs=10: wait_for(lambda: any(what in t for t in d.texts()), secs, f"{what!r} in {d.texts()[:50]}")
+    near = NearbyComputers(disk="Papers' \u202eDisk")
+    extra = {"XSMB": os.path.join(base.OUT, "xsmb_fake"), "FBX_FAKE_SHARES": top, "FBX_NEARBY": near.env}
+    old = {k: os.environ.get(k) for k in extra}
+    os.environ.update(extra)
+    try:
+        with Session(work, "shares-nearby") as s:
+            f = MouseDriver(s, "files")
+            time.sleep(1 * base.TIME_SCALE)
+            check(near.asked == 0, "the network's asked before the window is open")
+            f.press("Shared folder…")
+            shows(f, "Papers' Disk")                                 # (without what turns it round)
+            f.press("Papers' Disk")
+            shows(f, "nas.local")
+            for text in ("Papers", "sam", "made-up-52"):             # (the keyboard went on to the folder)
+                f.type(text)
+                f.tab()
+            f.key(57)                                                # (Remember the password)
+            f.press("Open")
+            shows(f, "Choose a password for the keychain")
+            f.type("of-its-own")
+            f.tab()
+            f.type("of-its-own")
+            f.enter()
+            shows(f, "plan.txt")
+            time.sleep(5 * base.TIME_SCALE)
+            before = near.asked
+            check(before == 4, f"asked {before} times, not twice each way")
+            f.press("⏏")
+            shows(f, "is closed.")
+            f.press("Papers")
+            shows(f, "plan.txt")                                     # (at its address, and not asked for)
+            check(near.asked == before, "looked for although it's where it was")
+            f.press("⏏")
+            shows(f, "is closed.")
+
+            # It was somewhere else: the kept list says so, and now it answers here.
+            kept = [os.path.join(p, "shares") for p, _, names in os.walk(s.home) if "shares" in names]
+            text = open(kept[0]).read()
+            check("address=127.0.0.1" in text, f"its address isn't kept: {text}")
+            open(kept[0], "w").write(text.replace("address=127.0.0.1", "address=192.0.2.9"))
+            f.press("Papers")
+            shows(f, "Use the remembered password for nas.local?", 20)
+            check("plan.txt" not in f.texts(), "opened before it was asked")
+            f.press("Cancel")
+            time.sleep(1 * base.TIME_SCALE)
+            check("plan.txt" not in f.texts(), "opened although it was cancelled")
+            f.press("Papers")
+            shows(f, "Use the remembered password for nas.local?", 20)
+            f.press("Use the Password")
+            shows(f, "plan.txt")
+            check("address=127.0.0.1" in open(kept[0]).read(), "its new address isn't kept")
+            f.press("⏏")
+            shows(f, "is closed.")
+
+            near.disk, near.pc = None, "OFFICE-PC"
+            f.press("Shared folder…")
+            shows(f, "OFFICE-PC")
+            f.key(1)
+            wait_for(lambda: "A folder another computer shares" not in f.texts(), 5, "Esc to close the window")
+            near.pc = None
+            f.press("Shared folder…")
+            shows(f, "No computers were found. You can type the name.", 12)
+            f.close()
+        os.environ["FBX_NEARBY"] = near.env + ",firewall"
+        with Session(work, "shares-nearby") as s:
+            f = MouseDriver(s, "files")
+            f.press("Shared folder…")
+            shows(f, "The firewall is on", 12)
+            f.close()
+    finally:
+        near.close()
+        for k, v in old.items():
+            os.environ.pop(k, None)
+            if v is not None:
+                os.environ[k] = v
+
+
 def s_shares_remembered(work):
     """A shared folder's password, remembered if that's ticked: the keychain gets a password of
     its own, typed twice; the folder opens without asking again; in the next session only

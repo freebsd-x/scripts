@@ -139,6 +139,7 @@ SCENARIOS = {
     "shares": s_shares,
     "shares-remembered": s_shares_remembered,
     "shares-install": s_shares_install,
+    "shares-nearby": s_shares_nearby,
     "title-bar": s_title_bar,
     "taskbar": s_taskbar,
     "shell-crash": s_shell_crash,
