@@ -88,6 +88,7 @@ SCENARIOS = {
     "wifi-all": s_wifi_all,
     "look-elsewhere": s_look_elsewhere,
     "settings-live": s_settings_live,
+    "refresh-rate": s_refresh_rate,
     "settings-korean": s_settings_korean,
     "chime": s_chime,
     "update-notice": s_update_notice,

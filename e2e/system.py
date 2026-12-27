@@ -650,6 +650,48 @@ def s_settings_live(work):
         clock.close()
 
 
+def s_refresh_rate(work):
+    """Settings' refresh rate: only where the screen can go faster than 60 Hz. A new one goes back by
+    itself unless it's kept; kept, it's there at the next start; no other app may change it."""
+    row, RATE = "Refresh rate", "com.freebsdx.RefreshRate"
+    def shown(d):
+        return next((t.strip() for _, _, t in d.screen() if re.fullmatch(r"\d+ Hz", t.strip())), None)
+    def pick(d, hz):
+        d.press(shown(d))
+        time.sleep(0.4 * base.TIME_SCALE)
+        d.press(f"{hz} Hz")
+    asks = lambda d: any(t.startswith("Keep ") and "goes back to 60 Hz" in t for t in d.texts())
+
+    with mock.patch.dict(os.environ, FBX_TEST_REFRESH="50 60"), Session(work, "refresh-rate-60") as s:
+        d = MouseDriver(s, "settings_app", "--open", "display")
+        wait_for(lambda: "Night Shift" in d.texts(), 8, "the Display page")
+        time.sleep(1.0 * base.TIME_SCALE)
+        check(row not in d.texts(), "a choice of rates on a screen of 60 Hz at most")
+        d.close()
+
+    with mock.patch.dict(os.environ, FBX_TEST_REFRESH="60 144 165"), Session(work, "refresh-rate") as s:
+        d = MouseDriver(s, "settings_app", "--open", "refresh")
+        wait_for(lambda: row in d.texts() and shown(d) == "60 Hz", 8, f"the row, at 60 Hz: {d.texts()}")
+        pick(d, 144)
+        wait_for(lambda: asks(d), 5, "to be asked whether to keep it")
+        wait_for(lambda: not asks(d) and shown(d) == "60 Hz", 25, "it to go back when nobody answers")
+        pick(d, 165)
+        wait_for(lambda: asks(d), 5, "to be asked again")
+        d.press("Go back")
+        wait_for(lambda: not asks(d) and shown(d) == "60 Hz", 5, "60 Hz, at once")
+        pick(d, 144)
+        wait_for(lambda: asks(d), 5, "to be asked once more")
+        d.press("Keep")
+        wait_for(lambda: not asks(d) and shown(d) == "144 Hz", 5, "144 Hz, kept")
+        with contextlib.closing(connect()) as app:                             # (not Settings)
+            app.send(xbus_msg(RATE, 0x02, struct.pack("<I", 165).ljust(256, b"\0"), 77), socket.MSG_EOR)
+        time.sleep(17 * base.TIME_SCALE)
+        check(shown(d) == "144 Hz" and not asks(d), f"it didn't stay: {d.texts()}")
+        with open(os.path.join(s.home, ".config/freebsd-x/config")) as f:
+            check(re.search(r"^display\.refresh_hz\s*=\s*144$", f.read(), re.M), "it isn't saved")
+        d.close()
+
+
 def s_settings_korean(work):
     """Settings on a Korean desktop: what it puts together itself (the battery's line, the day,
     the question before a restart, what's wrong with a new account) is in Korean too."""
