@@ -1009,7 +1009,8 @@ def s_shares(work):
             f.type("made-up-52")                                    # (the rest is still there: the password has the keyboard)
             f.enter()
             shows(f, "plan.txt")
-            shows(f, name)
+            wait_for(lambda: any(t.strip() == "Papers" for t in f.texts()), 5, f"it at the side: {f.texts()[:40]}")
+            check(sum(t.strip() == "⋯" for x, _, t in f.screen() if x < 210) == 0, "a \"⋯\" at a place with no menu")
             kept = [p for p, _, names in os.walk(s.home) for n in names if n == "shares" for p in [os.path.join(p, n)]]
             check(len(kept) == 1 and "nas.local" in open(kept[0]).read(), f"the list isn't kept ({kept})")
             check("made-up-52" not in open(kept[0]).read(), "the password is in the list")
@@ -1029,7 +1030,7 @@ def s_shares(work):
             pick(f, "mine.txt")
             f.key(46, "c", ctrl=True)
             shows(f, "copied. Paste")
-            f.press(name)
+            f.press("Papers")
             shows(f, "Letters")
             f.key(47, "v", ctrl=True)
             wait_for(lambda: os.path.exists(os.path.join(there, "mine.txt")), 10, "the copy there")
@@ -1049,7 +1050,7 @@ def s_shares(work):
             f.key(63)
             shows(f, f"The connection to {name} was lost.", 15)
             os.unlink(there + ".lost")
-            f.press(name)
+            f.press("Papers")
             shows(f, f"Open {name}")
             check("nas.local" not in f.texts(), "the computer is asked for again")
             f.type("made-up-52")
@@ -1059,9 +1060,11 @@ def s_shares(work):
 
             # Another window knows it's open.
             f = MouseDriver(s, "files")
-            shows(f, name)
-            f.press(name)
+            f.press("Papers", 8)
             shows(f, "plan.txt")
+            f.press("⏏")                                             # (at its place at the side)
+            shows(f, f"{name} is closed.")
+            wait_for(lambda: "⏏" not in [t.strip() for t in f.texts()], 5, f"it to be closed: {f.texts()[:40]}")
             f.close()
             check(sorted(os.listdir(there)) == ["Letters", "mine.txt", "plan.txt"], f"left there: {sorted(os.listdir(there))}")
     finally:
