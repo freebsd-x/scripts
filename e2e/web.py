@@ -1142,6 +1142,57 @@ def run_video_sound(work, site, GREY):
         ptr.close()
 
 
+def s_webaudio(work):
+    """A page's sound with no pictures plays: an <audio> element the page's button plays is
+    heard, its time moves on and it ends; and one a script makes (new Audio) is heard too.
+    (Both stayed silent: the player wanted a file with pictures.)"""
+    tone, song = os.path.join(work, "tone.mp3"), os.path.join(work, "song.m4a")
+    for out, codec, seconds in ((tone, "libmp3lame", 2), (song, "aac", 3)):
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", f"sine=frequency=440:duration={seconds}",
+                        "-c:a", codec, out], check=True, timeout=60)
+    GREY, TAN = (200, 190, 180), (180, 160, 120)
+    page = (f"""<!doctype html><title>Sound</title><body style="margin:0">
+            <audio id=a src=tone.mp3></audio>
+            <div style="width:300px;height:120px;background:rgb{GREY}" onclick="a.play(); console.log('asked;')"></div>
+            <div style="width:300px;height:120px;background:rgb{TAN}" onclick="made = new Audio('song.m4a');
+                made.onplaying = () => console.log('made playing;'); made.onerror = () => console.log('made FAILED;'); made.play()"></div>
+            <script>var made;
+            a.onloadedmetadata = () => console.log('length ' + a.duration.toFixed(1) + ';');
+            a.onplaying = () => console.log('playing;');
+            a.ontimeupdate = () => {{ if (a.currentTime > 0.5) console.log('moved on;'); }};
+            a.onended = () => console.log('ended at ' + a.currentTime.toFixed(1) + ';');
+            a.onerror = () => console.log('FAILED;');</script>""")
+    site = FakeWebServer(extra={"/sound": ("text/html", page.encode()), "/tone.mp3": ("audio/mpeg", open(tone, "rb").read()),
+                                "/song.m4a": ("audio/mp4", open(song, "rb").read())})
+    os.environ["FBX_TEST_WEB_LOCAL"] = "1"   # (a page on this machine may be fetched)
+    try:
+        with Session(work, "webaudio") as s:
+            s.shell()
+            opened = lambda: len(re.findall(r"\[AudioService\] Stream \d+ opened by ", s.read_log("compositor")))
+            said = lambda text: text in s.read_log("browser")
+            before = opened()
+            s.start("browser", [os.path.join(base.OUT, "browser"), f"http://127.0.0.1:{site.port}/sound"])
+            wait_for(lambda: on_screen(s, GREY, "audio0") > 2000, 20, "the page")
+            ptr, OX, OY = Pointer(), 360, 186        # where a window's page is (under its tab row and toolbar)
+            ptr.click(OX + 150, OY + 60)
+            wait_for(lambda: said("asked;"), 10, "the page's play button")
+            wait_for(lambda: said("playing;") or said("FAILED;"), 20, "the sound to start")
+            check(not said("FAILED;"), "a file with sound alone didn't open")
+            check(said("length 2.0;") or said("length 2.1;"), "how long the sound is wasn't told to the page")
+            wait_for(lambda: opened() > before, 10, "the sound to be heard")
+            wait_for(lambda: said("moved on;"), 10, "its time to move on")
+            wait_for(lambda: said("ended at 2."), 15, "it to end, at its length")
+            heard = opened()
+            ptr.click(OX + 150, OY + 180)
+            wait_for(lambda: said("made playing;") or said("made FAILED;"), 20, "a sound a script made (new Audio)")
+            check(not said("made FAILED;"), "new Audio()'s file didn't open")
+            wait_for(lambda: opened() > heard, 10, "that one to be heard")
+            ptr.close()
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_webbusy(work):
     """A page whose script is busy still scrolls, and its clicks wait their turn."""
     GREEN, BLUE = (40, 180, 60), (40, 40, 220)
