@@ -319,9 +319,15 @@ def s_clock(work):
         wait_for(lambda: s.read_log("compositor").count("rings") == 1, 15, "the timer to ring with the app closed")
         shows(desk, "Tea", "what rings, over the desktop")
         shows(desk, "Snooze", "its buttons")
-        hits = [(y, x) for x, y, t in desk.screen() if t == "Stop"]
-        check(hits, f"no Stop button: {desk.texts()[:40]}")
-        desk.ptr.click(desk.ox + hits[0][1] + 5, desk.oy + hits[0][0] + 6)
+        desk.type("Hello")                                 # meant for what was there before: does nothing
+        desk.enter()
+        time.sleep(1.0 * base.TIME_SCALE)
+        check(any(t == "Stop" for t in desk.texts()), "Enter with nothing chosen ended the alarm")
+        desk.tab()                                         # Snooze
+        time.sleep(0.2 * base.TIME_SCALE)
+        desk.tab()                                         # Stop
+        time.sleep(0.2 * base.TIME_SCALE)
+        desk.enter()
         wait_for(lambda: not any(t == "Stop" for t in desk.texts()), 5, "it to stop")
 
         # Another app can't make, read or end one.
@@ -1273,6 +1279,21 @@ def s_printing(work):
             gone("from Text Editor")
             time.sleep(1.0 * base.TIME_SCALE)
             check(not os.path.exists(args), "Esc printed it")
+
+            # By the keyboard: what's typed goes nowhere, Shift+Tab is on the last button, Print.
+            ctrl_p(ed)
+            shows("from Text Editor")
+            time.sleep(1.0 * base.TIME_SCALE)
+            ed.type("Hello")
+            ed.enter()
+            time.sleep(1.0 * base.TIME_SCALE)
+            check(not os.path.exists(args) and any("from Text Editor" in t for t in d.texts()), "Enter with nothing chosen did something")
+            check("660x560@" not in s.read_log("compositor"), "typing at the print window opened the search")
+            ed.tab(shift=True)
+            time.sleep(0.3 * base.TIME_SCALE)
+            ed.enter()
+            printed()
+            gone("from Text Editor")
 
             ctrl_p(ed)
             shows("The desk one")
