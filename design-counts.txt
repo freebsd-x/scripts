@@ -9,6 +9,7 @@ Calculator 0 0 0
 Calendar 2 0 0
 Camera 0 0 0
 Clock 0 0 0
+Code 0 0 0
 ColorPicker 1 0 0
 Contacts 0 0 0
 DemoApp 0 0 0
