@@ -785,6 +785,10 @@ def s_code(work):
         f.write("hello: src/main.c\n\tcc -o hello src/main.c\n")
     with open(os.path.join(home, ".config", "freebsd-x", "media-folders"), "w") as f:
         f.write(f"code\t{project}\n")
+    os.makedirs(os.path.join(project, "Hello.xapp"))
+    with open(os.path.join(project, "bundle.sh"), "w") as f:
+        f.write("#!/bin/sh\n[ -x hello ] && echo put > Hello.xapp/there\n")
+    os.chmod(f.name, 0o755)
     # What's run stays until it's ended; its length is this test's own, to be found by.
     stays = f"sleep {80000 + os.getpid() % 9999}"
     left = lambda: subprocess.run(["pgrep", "-f", f"^{stays}$"], capture_output=True, text=True).stdout.split()
@@ -827,6 +831,11 @@ def s_code(work):
         d.type("mak")
         d.enter()
         shows(d, "cc -o hello", "the file opened by a part of its name")
+
+        d.press("Install")                                        # (built first, then its own script)
+        shows(d, "Installed.", "that it's installed", 20)
+        check(os.path.exists(os.path.join(project, "Hello.xapp", "there")), "its script didn't run")
+        os.remove(os.path.join(project, "hello"))
 
         # The command that runs it: the field after the lower "Run".
         x, y = max(((x, y) for x, y, t in d.screen() if t.strip() == "Run"), key=lambda at: at[1])
