@@ -3433,6 +3433,11 @@ def s_assistant_keep(work):
             # Deleted: gone from the list, the screen and the disk.
             app.press("Chats")
             wait_for(lambda: shown("Delete"), 10, "the list")
+            app.press("Delete all chats")                       # (asked first)
+            wait_for(lambda: shown("Delete all chats?"), 5, f"the question before all go ({app.texts()[-8:]})")
+            app.press("Cancel")
+            wait_for(lambda: not shown("Delete all chats?"), 5, "the question to go")
+            check(len(json.load(open(kept))["chats"]) == 1, "all chats deleted after Cancel")
             app.press("Delete")
             wait_for(lambda: any("No chats yet" in t for t in app.texts()), 10, f"the chat to go ({app.texts()[:20]})")
             check(json.load(open(kept))["chats"] == [], f"still on the disk: {open(kept).read()[:200]}")
@@ -3861,6 +3866,11 @@ def s_assistant_memory(work):
             # Chats: each with its own Forget.
             app.press("Chats")
             wait_for(lambda: "Remembered" in app.texts(), 8, f"the Remembered list ({app.texts()[:20]})")
+            app.press("Forget everything")                      # (asked first)
+            wait_for(lambda: "Forget everything?" in app.texts(), 5, f"the question before all go ({app.texts()[-8:]})")
+            app.press("Cancel")
+            wait_for(lambda: "Forget everything?" not in app.texts(), 5, "the question to go")
+            check(len(kept()) == 2, f"forgotten after Cancel: {kept()}")
             row = [y for x, y, t in app.screen() if t == "내 차는 B2에 있어"]
             forgets = [(x, y) for x, y, t in app.screen() if t == "Forget"]
             check(row and forgets, f"no note with Forget: {app.texts()[:20]}")

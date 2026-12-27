@@ -1245,6 +1245,58 @@ def s_keyboard(work):
         wait_for(lambda: speed() == was, 5, f"and to take from it: {speed()}")
 
 
+def s_keyboard_place(work):
+    """A list made anew keeps the keyboard's place: Enter on a contact leaves it on that contact,
+    and Tab goes on to the next; after a row's Remove, held down, only that row goes, and Tab
+    goes on from there and not from the top; pressed with the mouse, Tab goes on from it."""
+    home = os.path.join(work, "keyboard-place", "home")
+    os.makedirs(home, exist_ok=True)
+    with open(os.path.join(home, ".freebsdx-contacts"), "w") as f:
+        for i, name in enumerate(("Ann", "Bob", "Cid", "Dee"), 1):
+            f.write(f"{i}|{name}|Example|{name.lower()}@example.org|555 010{i}|Example|note\n")
+    with Session(work, "keyboard-place") as s:
+        c = MouseDriver(s, "contacts")
+        names = lambda: [x[6] for x in controls(c)]
+        on = lambda: keyboard_on(c) or ""
+        wait_for(lambda: any("Bob" in n for n in names()), 10, f"the contacts: {names()}")
+
+        def tab_to(part):
+            for _ in range(40):
+                if part in on():
+                    return
+                c.tab()
+            check(False, f"Tab doesn't come to {part}: {names()}")
+        tab_to("Bob")
+        c.enter()
+        wait_for(lambda: any("555 0102" in t for t in c.texts()), 6, f"Bob's page: {c.texts()[:30]}")
+        wait_for(lambda: "Bob" in on(), 3, f"the keyboard to stay on Bob: {on()!r}")
+        c.tab()
+        check("Cid" in on(), f"Tab after Bob went to {on()!r}")
+
+        c.press("Dee Example")
+        wait_for(lambda: any("555 0104" in t for t in c.texts()), 6, f"Dee's page: {c.texts()[:30]}")
+        c.tab(shift=True)
+        check("Cid" in on(), f"Shift+Tab after pressing Dee went to {on()!r}")
+
+        c.press("Edit")
+        for _ in range(3):
+            c.press("+ Phone number")
+            time.sleep(0.3 * base.TIME_SCALE)
+        removes = lambda: names().count("Remove")
+        n = removes()
+        check(n >= 4, f"no rows to remove: {names()}")
+        tab_to("Remove")
+        held = lambda down: c.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 28, down, 0, 0)))
+        held(1)                                                 # Enter, held long enough to repeat
+        time.sleep(1.5)
+        held(0)
+        wait_for(lambda: removes() < n, 5, f"the row to go: {names()}")
+        time.sleep(0.5 * base.TIME_SCALE)
+        check(removes() == n - 1, f"Enter once removed {n - removes()} rows")
+        c.tab()
+        check(on() and "Search" not in on() and "Example" not in on(), f"Tab after Remove began at the top: {on()!r}")
+
+
 def s_keyboard_panels(work):
     """The desktop's own panels by the keyboard: Enter on an app of the taskbar opens it; in Quick
     Settings Tab stays in the panel; a right-click menu over Start has the arrows, Enter and
