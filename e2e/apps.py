@@ -1787,6 +1787,12 @@ def s_viewers(work):
         wait_for(lambda: not any("/ 4" in t for t in p.texts()), 8, "the bar to go in full screen")
         p.tab()
         shows(p, "/ 4", "Tab to bring the bar", 3)
+        # So does typing in the find field, when the bar has gone from over it.
+        p.key(33, ctrl=True)
+        wait_for(lambda: not any("/ 4" in t for t in p.texts()), 8, "the bar to go again")
+        p.type("g")
+        shows(p, "/ 4", "typing to bring the bar", 3)
+        p.key(14)                                                 # (Backspace)
         for _ in range(30):
             if keyboard_on(p) == "Leave":
                 break
