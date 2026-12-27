@@ -18,6 +18,10 @@ PLUMBING = ("scripts/headless-e2e.py", "scripts/e2e/base.py", "scripts/e2e/fakes
 # names: a change to one runs everything, but for those listed here, whose users are known.
 STARTED_BY = {"xwebview": ("xwebview", "browser")}            # the Browser's pages
 ASSUMED = 60.0        # seconds, for a scenario never timed
+# Those that mostly wait, because time itself is what they test (a reminder in two minutes, a
+# switch that stays on for one, what was long enough ago not to count): a worker of their own,
+# beside the others, as they leave the processor alone. Not to be shortened.
+WAITING = ("assistant-reminders", "assistant-repeating", "shell-crash", "shell-freeze", "dnd-stays")
 
 
 def repos(root):
@@ -178,10 +182,18 @@ def longest_first(names, times):
     return sorted(names, key=lambda n: (-times.get(n, ASSUMED), n))
 
 
+def lanes(names, jobs):
+    """(those the `jobs` workers share, those for the one that waits)."""
+    if jobs < 2:
+        return list(names), []
+    return [n for n in names if n not in WAITING], [n for n in names if n in WAITING]
+
+
 def expected(names, times, jobs):
     """Seconds a run of `names` by `jobs` workers takes, by the times known."""
+    busy, waiting = lanes(names, jobs)
     ends = [0.0] * max(1, jobs)
-    for n in longest_first(names, times):
+    for n in longest_first(busy, times):
         i = ends.index(min(ends))
         ends[i] += times.get(n, ASSUMED)
-    return max(ends)
+    return max(max(ends), sum(times.get(n, ASSUMED) for n in waiting))

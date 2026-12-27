@@ -368,7 +368,8 @@ def scenarios_for(since):
 
 
 def side_by_side(names, args, times_file):
-    """Several at a time, each a run of this program with one scenario and a socket of its own."""
+    """Several at a time, each a run of this program with one scenario and a socket of its own;
+    beside them those that mostly wait, one after another (plan.WAITING)."""
     import concurrent.futures
     env = {k: v for k, v in os.environ.items() if k not in ("FBX_E2E_SOCK", "XBUS_SOCKET")}
     own = [sys.executable, "-B", os.path.abspath(__file__), "--out", base.OUT] + (["--keep"] if args.keep else [])
@@ -381,8 +382,11 @@ def side_by_side(names, args, times_file):
         return name, r.returncode == 0, said
 
     failed, alone = [], []
-    with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-        for name, ok, said in pool.map(one, names):
+    busy, waiting = plan.lanes(names, args.jobs)
+    with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool, concurrent.futures.ThreadPoolExecutor(1) as aside:
+        runs = [aside.submit(one, n) for n in waiting] + [pool.submit(one, n) for n in busy]
+        for run in concurrent.futures.as_completed(runs):
+            name, ok, said = run.result()
             print("\n".join(said), flush=True)
             if not ok:
                 failed.append(name)
@@ -414,7 +418,8 @@ def main():
                     help="run the binaries of this build folder (default: out/), e.g. builddir, "
                          "so a test run doesn't need the out/ the desktop or another session uses")
     ap.add_argument("--jobs", type=int, default=1, metavar="N",
-                    help="run N scenarios at a time, the long ones first, each with a compositor of its own. "
+                    help="run N scenarios at a time, the long ones first, each with a compositor of its own (and, beside "
+                         "them, one of those that mostly wait). "
                          "One that fails is run once more alone, and said to be so")
     ap.add_argument("--changed", nargs="?", const="origin/main", metavar="SINCE",
                     help="a short run: only the scenarios for what differs from SINCE (default origin/main) "
