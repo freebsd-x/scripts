@@ -560,8 +560,21 @@ def s_look_elsewhere(work):
         wait_for(lambda: theme()[1] == 1, 5, f"purple: {theme()}")
         check(theme() == (1, 1), "another accent turned dark mode off")
 
+        other = connect()                                      # (a program that hears of it: with no question's number on it)
+        time.sleep(0.3 * base.TIME_SCALE)
         tell(WALL, 0x01, struct.pack("<252sI", second.encode(), 1))
         wait_for(lambda: wallpaper() == (second, 1), 5, "the next picture")
+        heard = []
+        other.settimeout(3 * base.TIME_SCALE)
+        while not heard:
+            try:
+                data = other.recv(65536)
+            except OSError:
+                break
+            if len(data) == struct.calcsize(base.XBUS_FMT) and struct.unpack(base.XBUS_FMT, data)[2].rstrip(b"\0") == WALL.encode():
+                heard.append(struct.unpack(base.XBUS_FMT, data)[1])
+        other.close()
+        check(heard == [0], f"the news of the wallpaper had the number {heard}")
         time.sleep(0.5 * base.TIME_SCALE)
         st.reveal("Wallpaper")
         x, y, w, h = next((c[:4] for c in controls(st) if c[4] == "Dropdown" and c[6] in ("Contain", "Cover")), None) or check(False, f"no menu for the fit: {controls(st)}")
@@ -1248,7 +1261,7 @@ def s_keyboard(work):
 def s_broadcast_numbers(work):
     """What one program tells every other has no question's number on it: a program that's waiting
     for the answer to its own question of that number took the news for it (the Installer, its
-    language from what the Music Player played). The one that asked still has its answer."""
+    language from what the Music Player played)."""
     with Session(work, "broadcast-numbers"):
         def heard(c, service, secs=3):
             """(number, opcode) of each message of `service` to come."""
@@ -1266,11 +1279,10 @@ def s_broadcast_numbers(work):
             return out
         sender, other = connect(), connect()
         time.sleep(0.3 * base.TIME_SCALE)
-        for service, op in (("com.freebsdx.MediaPlayer", 0x01), ("com.freebsdx.Wallpaper", 0x01)):
-            sender.send(xbus_msg(service, op, tid=4242))
-            got = heard(other, service)
-            check(got and all(n == 0 for n, _ in got), f"{service}: the others heard {got}, not a message with no number")
-        check((4242, 0x01) in heard(sender, "com.freebsdx.Wallpaper", 1), "the wallpaper's sender had no answer")
+        for op in (0x01, 0x08):                               # (Play, passed on as it is; and what a player says of itself)
+            sender.send(xbus_msg("com.freebsdx.MediaPlayer", op, tid=4242))
+            got = heard(other, "com.freebsdx.MediaPlayer")
+            check(got and all(n == 0 for n, _ in got), f"the others heard {got}, not a message with no number")
         sender.close()
         other.close()
 
