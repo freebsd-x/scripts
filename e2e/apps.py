@@ -769,6 +769,88 @@ def glb_box(color=(0.9, 0.1, 0.1, 1.0)):
             struct.pack("<I4s", len(data), b"BIN\0") + data)
 
 
+def s_code(work):
+    """Code: a folder's files open in tabs, are edited and saved; a build is started only
+    after the question about trust, its mistakes lead to their lines; what it runs ends with
+    its window, and with the folder taken back in Settings."""
+    home = os.path.join(work, "code", "home")
+    project = os.path.join(home, "Hello")
+    os.makedirs(os.path.join(project, "src"), exist_ok=True)
+    os.makedirs(os.path.join(home, ".config", "freebsd-x"), exist_ok=True)
+    main = os.path.join(project, "src", "main.c")
+    with open(main, "w") as f:
+        f.write("int main(void)\n{\n    return missing;\n}\n")
+    with open(os.path.join(project, "Makefile"), "w") as f:
+        f.write("hello: src/main.c\n\tcc -o hello src/main.c\n")
+    with open(os.path.join(home, ".config", "freebsd-x", "media-folders"), "w") as f:
+        f.write(f"code\t{project}\n")
+    # What's run stays until it's ended; its length is this test's own, to be found by.
+    stays = f"sleep {80000 + os.getpid() % 9999}"
+    left = lambda: subprocess.run(["pgrep", "-f", f"^{stays}$"], capture_output=True, text=True).stdout.split()
+
+    def shows(d, part, what, secs=8):
+        wait_for(lambda: any(part in t for t in d.texts()), secs, f"{what} ({part!r} in {d.texts()[:40]})")
+
+    with Session(work, "code") as s:
+        d = MouseDriver(s, "code")
+        shows(d, "Makefile", "the folder's files")
+        d.press(lambda t: t.endswith("src") and "\u25b8" in t)
+        d.press("main.c")
+        shows(d, "return missing;", "the file")
+        shows(d, "Ln 1, Col 1", "where the caret is")
+
+        d.press("Build")
+        shows(d, "Do you trust", "the question before anything runs")
+        dialog_cancel(d)
+        time.sleep(0.5 * base.TIME_SCALE)
+        check(not any("error" in t for t in d.texts()), f"it was built after Cancel: {d.texts()}")
+        d.press("Build")
+        d.press("Trust and Go On")
+        shows(d, "Failed: 1 errors", "the build that fails", 20)
+        d.press(lambda t: "undeclared" in t)
+        shows(d, "Ln 3, Col 12", "the mistake's place")
+
+        d.key(30, "a", ctrl=True)
+        d.type("int main(void) { return 0; }")
+        shows(d, "* main.c", "the tab of a changed file")
+        d.key(17, "w", ctrl=True)
+        shows(d, "Save changes to main.c?", "the question before it's closed")
+        dialog_cancel(d)
+        d.key(31, "s", ctrl=True)
+        shows(d, "Saved main.c", "the file saved")
+        check(open(main).read() == "int main(void) { return 0; }", f"what's in the file: {open(main).read()!r}")
+        check(sorted(os.listdir(os.path.join(project, "src"))) == ["main.c"], "something was left beside it")
+
+        d.key(25, "p", ctrl=True)
+        d.type("mak")
+        d.enter()
+        shows(d, "cc -o hello", "the file opened by a part of its name")
+
+        # The command that runs it: the field after the lower "Run".
+        x, y = max(((x, y) for x, y, t in d.screen() if t.strip() == "Run"), key=lambda at: at[1])
+        d.ptr.click(d.ox + x + 80, d.oy + y + 6)
+        d.type("./hello && " + stays)
+        d.key(63)                                                 # F5
+        wait_for(left, 20, "what it runs to be there")
+        check(os.path.exists(os.path.join(project, "hello")), "it wasn't built first")
+        d.close()
+        wait_for(lambda: not left(), 8, "what it ran to end with its window")
+
+        d = MouseDriver(s, "code")
+        shows(d, "hello", "the built program among the files")
+        d.key(63)
+        wait_for(left, 20, "it to run again, with no question")
+        st = MouseDriver(s, "settings_app", "--open", "folders")
+        shows(st, "may read and change", "that Code may change the files")
+        st.reveal("Take Back")
+        st.press("Take Back")
+        shows(d, "taken back in Settings", "Code told of it")
+        wait_for(lambda: not left(), 8, "what it ran to end with the folder")
+        check(not any("Makefile" in t for t in d.texts()), f"the files are still shown: {d.texts()}")
+        st.close()
+        d.close()
+
+
 def s_scene3d(work):
     """The 3D demo: its scene moves while it's told to and stands still when it isn't; a drag
     turns it, the wheel zooms, a click names what's there, and there's another scene."""

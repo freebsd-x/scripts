@@ -139,6 +139,7 @@ SCENARIOS = {
     "editor-selection": s_editor_selection,
     "capture": s_capture,
     "scene3d": s_scene3d,
+    "code": s_code,
     "named-driver-missing": s_named_driver_missing,
     "frame-pace": s_frame_pace,
     "app-keys": s_app_keys,
