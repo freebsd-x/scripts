@@ -2744,7 +2744,7 @@ def s_installer(work):
             shows("FreeBSD-X is running from this one")
             shows("Serial number FBX0001")               # (two alike: this tells them apart)
             shows("Serial number FBX0002")
-            a.press("Back")                              # and forward again: nothing is lost on the way
+            a.key(1)                                     # Esc: back; and forward again: nothing is lost on the way
             shows("Step 1 of 5")
             a.press("Next")
             shows("Made-up Disk 256")

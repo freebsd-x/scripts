@@ -2957,7 +2957,15 @@ def s_mail(work):
             check(not any(x in on() for x in ("A file", "Hello from IMAP")) and on(), f"Tab goes on in the list: {on()!r}")
             d.press("A file")
             wait_text(d, "토요일 here", "the other again")
-            d.press("Delete")
+            d.key(49, ctrl=True)                                      # Ctrl+N
+            wait_text(d, "New Message", "Ctrl+N to begin a message")
+            d.key(28, ctrl=True)                                      # Ctrl+Enter, to no one yet
+            wait_text(d, "Who is it for? Fill in “To”.", "Ctrl+Enter to try to send it")
+            d.press("Discard")
+            time.sleep(0.5 * base.TIME_SCALE)
+            d.press("A file")
+            wait_text(d, "토요일 here", "the message open")
+            d.key(111)                                                # Delete
             wait_server("a deleted message to be in the Trash", lambda: list(box("INBOX")) == [7] and len(box("Deleted Messages")) == 1)
             d.press("Trash")
             wait_text(d, "Empty Trash", "the Trash")
@@ -3621,7 +3629,12 @@ def s_assistant_actions(work):
             ask("set the volume to thirty")
             wait_for(lambda: shows("Let the Assistant set the volume to 30%?"), 15, f"the question ({app.texts()[-10:]})")
             check(volume() == (55, 0), f"the volume changed before Allow: {volume()}")
-            app.press("Allow")
+            app.enter()                                              # (meant for the text box: it allows nothing)
+            time.sleep(0.4 * base.TIME_SCALE)
+            check(volume() == (55, 0), f"an Enter in the text box allowed it: {volume()}")
+            app.tab()
+            check(keyboard_on(app) == "Allow", f"Tab goes to {keyboard_on(app)!r}, not to the question")
+            app.enter()
             check("The volume is 30%" in result(2, "set_volume"), f"set_volume said {server.tool_results[1]!r}")
             check(volume() == (30, 0), f"the volume is {volume()}, not (30, 0)")
             wait_for(lambda: not shows("Let the Assistant"), 5, "the question to go")
@@ -6146,6 +6159,41 @@ def form_kept(work, name, app, add, typed, leave, saved=None):
         wait_for(lambda: ask in d.texts(), 5, f"{app}: the question on closing")
         d.press("Discard")
         wait_for(lambda: d.p.poll() is not None, 8, f"{app}: to end")
+
+
+def s_contacts_form_keys(work):
+    """Contacts' form by the keyboard: Enter in a field saves, once however often it's pressed;
+    Esc closes a form nothing was typed in, and asks before it drops what was."""
+    ask = "Discard your changes?"
+    with Session(work, "contacts-form-keys") as s:
+        s.shell()
+        d = MouseDriver(s, "contacts")
+        wait_for(lambda: "+ Add Contact" in d.texts(), 8, "Contacts: its window")
+        def saved():
+            try:
+                return open(data_of(s.home, "com.freebsdx.contacts", "contacts")).read()
+            except OSError:
+                return ""
+        def form():
+            d.press("+ Add Contact")
+            wait_for(lambda: "Save" in d.texts(), 5, "the form")
+            time.sleep(0.4 * base.TIME_SCALE)
+        form()
+        d.key(1)
+        wait_for(lambda: "Save" not in d.texts(), 5, "Esc to close an empty form")
+        check(ask not in d.texts(), "asked about an empty form")
+        form()
+        d.type("Bob")
+        d.key(1)
+        wait_for(lambda: ask in d.texts(), 5, f"Esc to ask first: {d.texts()[-12:]}")
+        dialog_cancel(d)
+        wait_for(lambda: ask not in d.texts() and "Bob" in d.texts(), 5, "the form, still there")
+        d.press("Bob")
+        for _ in range(3):
+            d.enter()
+        wait_for(lambda: "Bob" in saved() and "Save" not in d.texts(), 8, f"Enter to save: {d.texts()[-12:]}")
+        time.sleep(0.5 * base.TIME_SCALE)
+        check(saved().count("Bob") == 1, f"saved more than once: {saved()}")
 
 
 def s_contacts_form_kept(work):
