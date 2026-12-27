@@ -91,6 +91,7 @@ SCENARIOS = {
     "look-elsewhere": s_look_elsewhere,
     "settings-live": s_settings_live,
     "refresh-rate": s_refresh_rate,
+    "notes-helper": s_notes_helper,
     "settings-korean": s_settings_korean,
     "chime": s_chime,
     "update-notice": s_update_notice,

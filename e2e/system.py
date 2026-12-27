@@ -693,6 +693,43 @@ def s_refresh_rate(work):
         d.close()
 
 
+def s_notes_helper(work):
+    """Notes are kept by a program of its own (xdata): killed, it takes nothing with it. The desktop
+    goes on, Notes keeps showing its list, and the next question starts it again; it ends with the
+    desktop."""
+    NOTES, LIST, PIN = "com.freebsdx.Notes", 0x05, 0x07
+    helper = lambda: session_pids("xdata", exact=True)
+    answer = lambda d: struct.unpack(XBUS_FMT, d[:struct.calcsize(XBUS_FMT)])[4] if d else b""
+    home = os.path.join(work, "notes-helper", "home")
+    os.makedirs(home, exist_ok=True)
+    with open(os.path.join(home, ".freebsdx-notes"), "w") as f:
+        f.write("# FreeBSD-X Notes v1\n3|100|200|0|2|Quokka facts|they smile\n4|100|300|0|1|Shopping|oat milk\n")
+    with Session(work, "notes-helper") as s:
+        check(not helper(), "it runs before anyone asked for a note")
+        d = MouseDriver(s, "notes")
+        both = lambda: {"Quokka facts", "Shopping"} <= set(d.texts())
+        wait_for(both, 10, f"the two notes: {d.texts()}")
+        first = helper()
+        check(len(first) == 1, f"one helper, not {first}")
+        rss = lambda pid: int(subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout or 0) // 1024
+        print(f"        (memory: helper {rss(first[0])} MB, server {rss(s.procs[0].pid)} MB)")
+        kill_session("xdata", signal.SIGKILL, exact=True)
+        wait_for(lambda: helper() and helper() != first, 10, "it to be started again")
+        for _ in range(5):
+            check(both(), f"Notes lost its list: {d.texts()}")
+            time.sleep(0.3 * base.TIME_SCALE)
+        check(s.procs[0].poll() is None, "the desktop ended with it")
+        page = answer(call(NOTES, LIST, struct.pack("<I", 0).ljust(256, b"\0"), timeout=5))
+        check(page[:4] + page[8:12] == struct.pack("<II", 0, 2), f"not two notes: {page[:16]}")
+        ok = answer(call(NOTES, PIN, struct.pack("<I", 3).ljust(256, b"\0"), timeout=5))
+        check(ok[:4] == struct.pack("<I", 1), "it couldn't be pinned")
+        with open(data_of(s.home, "com.freebsdx.notes", "notes", "3.note")) as f:     # (answered once it's on the disk)
+            check(re.search(r"^pinned=1$", f.read(), re.M), "the pin isn't in the file")
+        d.close()
+        last = helper()
+    wait_for(lambda: not any(started_at(p) != "gone" for p in last), 12, "it to end with the desktop")
+
+
 def s_settings_korean(work):
     """Settings on a Korean desktop: what it puts together itself (the battery's line, the day,
     the question before a restart, what's wrong with a new account) is in Korean too."""
