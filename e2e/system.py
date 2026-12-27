@@ -654,10 +654,11 @@ def s_refresh_rate(work):
     """Settings' refresh rate: only where the screen can go faster than 60 Hz. A new one goes back by
     itself unless it's kept; kept, it's there at the next start; no other app may change it."""
     row, RATE = "Refresh rate", "com.freebsdx.RefreshRate"
-    def shown(d):
-        return next((t.strip() for _, _, t in d.screen() if re.fullmatch(r"\d+ Hz", t.strip())), None)
+    def chosen(d):                                                             # (its drop-down: "60 Hz   ▾")
+        return next((t for _, _, t in d.screen() if re.fullmatch(r"\d+ Hz\s*▾", t.strip())), "")
+    shown = lambda d: chosen(d).replace("▾", "").strip()
     def pick(d, hz):
-        d.press(shown(d))
+        d.press(chosen(d))
         time.sleep(0.4 * base.TIME_SCALE)
         d.press(f"{hz} Hz")
     asks = lambda d: any(t.startswith("Keep ") and "goes back to 60 Hz" in t for t in d.texts())
