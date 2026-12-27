@@ -1565,6 +1565,14 @@ say checking; sleep 2; say available "Security updates for FreeBSD can be instal
             h = st.size()[1]
             seen = {t.strip(): y for _, y, t in st.screen()}
             check(0 < seen.get("Look for updates every day", -1) < h and 0 < seen.get("Install", -1) < h, f"the updates aren't in view ({h} high): {seen}")
+            # Scrolled away from there, it stays where it was left.
+            at = lambda: next(y for _, y, t in st.screen() if t.strip() == "Look for updates every day")
+            was = at()
+            st.ptr.to(st.ox + st.size()[0] * 2 // 3, st.oy + h // 2)
+            st.key(104)                                              # Page Up
+            wait_for(lambda: at() > was + 100, 5, "the page to scroll up")
+            time.sleep(1 * base.TIME_SCALE)
+            check(at() > was + 100, f"the page went back to the updates: {was}, {at()}")
         check(login() == 0, "looked again the same day")
         old = time.time() - 30 * 3600
         os.utime(log, (old, old))
