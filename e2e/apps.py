@@ -5809,8 +5809,9 @@ def s_removals_asked(work):
 
         def named(d, name):
             def press():
-                wait_for(lambda: control_at(s, d, name), 8, f"{name}: {[c[6] for c in controls(d)]}")
-                x, y = control_at(s, d, name)
+                at = lambda: [(x + w // 2, y + h // 2) for x, y, w, h, _, _, label in controls(d) if label == name]
+                wait_for(at, 8, f"{name}: {[c[6] for c in controls(d)]}")
+                x, y = at()[0]
                 d.ptr.click(d.ox + x, d.oy + y)
             return press
         m = MouseDriver(s, "appmanager")
