@@ -1280,9 +1280,30 @@ def s_shares_nearby(work):
             f.press("Papers")
             shows(f, "Use the password for nas.local there?", 20)
             f.press("Cancel")
+            # A Windows computer, and which folder is chosen from what it shares.
             near.pc = "OFFICE-PC"
+            for name in ("Music", "secret$"):
+                os.makedirs(os.path.join(top, name))
+            open(os.path.join(top, "Music", "song.txt"), "w").write("la\n")
+            open(os.path.join(top, ".password"), "w").write("made-up-52")
             f.press("Shared folder…")
-            shows(f, "OFFICE-PC")
+            f.press("OFFICE-PC", 8)
+            f.tab()                                                  # (no folder named)
+            for text in ("sam", "wrong"):
+                f.type(text)
+                f.tab()
+            f.press("Open")
+            shows(f, "The name or the password isn't right")
+            f.type("made-up-52")
+            f.enter()
+            shows(f, "Folders on OFFICE-PC")
+            check("secret$" not in f.texts() and "IPC$" not in f.texts(), f"hidden ones are shown: {f.texts()[:50]}")
+            f.enter()                                                # (the first has the keyboard)
+            shows(f, "song.txt")
+            check("computer=OFFICE-PC" in open(kept[0]).read(), "it isn't in the list")
+            f.press("⏏")
+            shows(f, "is closed.")
+            f.press("Shared folder…")
             f.key(1)
             wait_for(lambda: "A folder another computer shares" not in f.texts(), 5, "Esc to close the window")
             near.pc = None
