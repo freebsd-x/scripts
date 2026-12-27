@@ -47,6 +47,7 @@ import zlib
 # The scenarios and their plumbing are in scripts/e2e/, a file per area.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from e2e import base  # noqa: E402
+from e2e import plan  # noqa: E402
 from e2e.base import *  # noqa: E402,F401,F403
 from e2e.trust import *  # noqa: E402,F401,F403
 from e2e.system import *  # noqa: E402,F401,F403
@@ -320,6 +321,77 @@ def take_shots(work, dest):
     print(f"  shots: {len(thumbs)} apps → {dest} (contact-sheet.png)")
 
 
+def keep_time(path, name, seconds):
+    """How long a scenario took, for the order of the next run (one short line: whole or not at all)."""
+    try:
+        with open(path, "a") as f:
+            f.write(f"{name} {seconds:.1f}\n")
+    except OSError:
+        pass
+
+
+def scenarios_for(since):
+    """The scenarios for what differs from `since`, and why."""
+    import inspect
+    here = os.path.dirname(os.path.abspath(__file__))
+    module = lambda fn: "scripts/" + os.path.relpath(inspect.getsourcefile(fn), here)
+    helpers = {}                                    # the scenarios' own functions, by name
+    for m in {sys.modules[fn.__module__] for fn in SCENARIOS.values()}:
+        for n, f in vars(m).items():
+            if inspect.isfunction(f) and f.__module__.startswith("e2e.") and f.__module__ != "e2e.base":
+                helpers.setdefault(n, inspect.getsource(f))
+    sources = {}
+    for name, fn in SCENARIOS.items():              # its text, with that of what it calls
+        text, seen, todo = "", set(), [fn.__name__]
+        while todo:
+            n = todo.pop()
+            if n in seen or n not in helpers:
+                continue
+            seen.add(n)
+            text += helpers[n]
+            todo += re.findall(r"\b([A-Za-z_]\w*)\(", helpers[n])
+        sources[name] = text
+    every_app = {n for n, t in sources.items() if re.search(r"built_apps\(|launch_with_file\(|SHELL_LAUNCH", t)}
+    changed = plan.changed_files(ROOT, since)
+    if not changed:
+        return [], ["nothing differs"]
+    chosen, why = plan.choose(changed, plan.programs(base.OUT, ROOT), sources, {n: module(f) for n, f in SCENARIOS.items()}, every_app, ROOT)
+    return [n for n in SCENARIOS if n in chosen], why
+
+
+def side_by_side(names, args, times_file):
+    """Several at a time, each a run of this program with one scenario and a socket of its own."""
+    import concurrent.futures
+    env = {k: v for k, v in os.environ.items() if k not in ("FBX_E2E_SOCK", "XBUS_SOCKET")}
+    own = [sys.executable, "-B", os.path.abspath(__file__), "--out", base.OUT] + (["--keep"] if args.keep else [])
+    if args.asan:
+        own = [sys.executable, "-B", os.path.abspath(__file__), "--asan"] + (["--keep"] if args.keep else [])
+
+    def one(name):
+        r = subprocess.run(own + [name], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        said = [l for l in (r.stdout + r.stderr).splitlines() if l.strip() and not re.match(r"(PASS|FAIL): \d+ failure", l)]
+        return name, r.returncode == 0, said
+
+    failed, alone = [], []
+    with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
+        for name, ok, said in pool.map(one, names):
+            print("\n".join(said), flush=True)
+            if not ok:
+                failed.append(name)
+    for name in list(failed):                       # was it the others? Once more, by itself
+        _, ok, said = one(name)
+        print("  alone:\n" + "\n".join(said), flush=True)
+        if ok:
+            failed.remove(name)
+            alone.append(name)
+    for name in alone:
+        print(f"  ALONE {name:18} failed beside others, passed by itself")
+    bad = len(failed) + len(alone)
+    print(f"{'PASS' if not bad else 'FAIL'}: {len(failed)} failure(s) in {len(names)} scenario(s)"
+          + (f", {len(alone)} passed only alone" if alone else ""))
+    return 1 if bad else 0
+
+
 def main():
     ap = argparse.ArgumentParser(description="Headless end-to-end checks for FreeBSD-X.")
     ap.add_argument("scenarios", nargs="*", help="scenarios to run (default: all)")
@@ -333,6 +405,13 @@ def main():
     ap.add_argument("--out", metavar="DIR",
                     help="run the binaries of this build folder (default: out/), e.g. builddir, "
                          "so a test run doesn't need the out/ the desktop or another session uses")
+    ap.add_argument("--jobs", type=int, default=1, metavar="N",
+                    help="run N scenarios at a time, the long ones first, each with a compositor of its own. "
+                         "One that fails is run once more alone, and said to be so")
+    ap.add_argument("--changed", nargs="?", const="origin/main", metavar="SINCE",
+                    help="a short run: only the scenarios for what differs from SINCE (default origin/main) "
+                         "in each repository, by what the build folder says each program is made from")
+    ap.add_argument("--plan", action="store_true", help="say what would run, why and for how long; run nothing")
     args = ap.parse_args()
     if args.out:
         base.OUT = os.path.abspath(os.path.join(ROOT, args.out))
@@ -370,6 +449,30 @@ def main():
     loop_scanned = set()
     failed = 0
     names = args.scenarios or (ASAN_DEFAULT if args.asan and not args.all else list(SCENARIOS))
+    times_file = os.path.join(base.OUT, "e2e-times.txt")
+    times = plan.read_times(os.path.join(os.path.dirname(os.path.abspath(__file__)), "e2e", "times.txt"), times_file)
+    if args.changed:
+        try:
+            names, why = scenarios_for(args.changed)
+        except (RuntimeError, OSError) as e:
+            print(f"  what changed can't be placed ({e}): everything runs")
+            why = []
+        for line in why:
+            print(f"  {line}")
+        print(f"  {len(names)} of {len(SCENARIOS)} scenarios")
+    if args.plan or args.jobs > 1:
+        took = plan.expected(names, times, args.jobs)
+        print(f"  about {took / 60:.0f} minutes with {args.jobs} at a time")
+    if args.plan:
+        shutil.rmtree(work, ignore_errors=True)
+        print(" ".join(plan.longest_first(names, times)))
+        return 0
+    if args.jobs > 1:
+        shutil.rmtree(work, ignore_errors=True)
+        if args.shots:
+            print("--shots goes with one at a time", file=sys.stderr)
+            return 2
+        return side_by_side(plan.longest_first(names, times), args, times_file)
     for name in names:
         t0 = time.time()
         try:
@@ -379,7 +482,9 @@ def main():
             if args.asan:
                 reports = sanitizer_reports(work, scanned)
                 check(not reports, f"{len(reports)} sanitizer report(s): " + "; ".join(reports[:3]))
-            print(f"  PASS  {name:18} {time.time() - t0:5.1f}s")
+            print(f"  PASS  {name:18} {time.time() - t0:5.1f}s", flush=True)
+            if not args.asan:
+                keep_time(times_file, name, time.time() - t0)
         except Failed as e:
             failed += 1
             print(f"  FAIL  {name:18} {time.time() - t0:5.1f}s  {e}")
