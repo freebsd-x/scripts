@@ -183,6 +183,7 @@ SCENARIOS = {
     "shell-keyboard": s_shell_keyboard,
     "fetch": s_fetch,
     "apps-start": s_apps_start,
+    "idle-load": s_idle_load,
     "layout-audit": s_layout_audit,
     "layout-audit-200": s_layout_audit_200,
     "contrast": s_contrast,
