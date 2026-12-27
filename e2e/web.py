@@ -686,7 +686,7 @@ def s_webfont(work):
 
             # The next page using it doesn't fetch it again, and has it from its first frame.
             def aim():
-                on_screen(s, TEAL, "aim")
+                wait_for(lambda: on_screen(s, TEAL, "aim") > 0, 15, "the link")   # (a busy machine can miss a picture)
                 parts = open(os.path.join(s.logs, "aim.ppm"), "rb").read().split(b"\n", 3)
                 w, h = map(int, parts[1].split())
                 xs, ys = [], []
