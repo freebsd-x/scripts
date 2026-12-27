@@ -1016,7 +1016,8 @@ def s_settings_korean(work):
 
 
 def s_wifi_all(work):
-    """Settings lists every network the scan found, each once: it showed the first alone.
+    """Settings lists every network the scan found, each once: it showed the first alone. The
+    arrows go through them, and Tab goes past them.
     Against a fake wpa_supplicant (FBX_TEST_WPA), as in quick-wifi."""
     names = ["Harbour", "Library", "Meadow", "Station"]
     found = "bssid / frequency / signal level / flags / ssid\n" + "".join(
@@ -1043,6 +1044,16 @@ def s_wifi_all(work):
             st.press("Scan")                            # (and again: each once still)
             time.sleep(4.0 * base.TIME_SCALE)
             wait_for(lambda: sorted(listed()) == names, 5, f"each once after another scan, not {listed()}")
+            # One stop for Tab, with the arrows in it.
+            order, on, seen = listed(), lambda: keyboard_on(st) or "", []
+            while len(seen) < 60 and not (seen and seen[-1].startswith(tuple(names))):
+                st.key(15)
+                seen.append(on())
+            check(seen[-1].startswith(order[0]), f"Tab doesn't come to {order[0]}: {seen}")
+            st.key(108); st.key(108); st.key(103)       # Down, Down, Up
+            wait_for(lambda: on().startswith(order[1]), 5, f"the keyboard on {order[1]}, by the arrows, not {on()!r}")
+            st.key(15)
+            wait_for(lambda: on() and not on().startswith(tuple(names)), 5, f"Tab to leave the networks, not {on()!r}")
             st.close()
     finally:
         stop.set()

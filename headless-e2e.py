@@ -133,6 +133,7 @@ SCENARIOS = {
     "clipboard-history": s_clipboard_history,
     "contacts-form-kept": s_contacts_form_kept,
     "contacts-form-keys": s_contacts_form_keys,
+    "lists-keys": s_lists_keys,
     "calendar-form-kept": s_calendar_form_kept,
     "picture-replaced": s_picture_replaced,
     "korean-last-syllable": s_korean_last_syllable,

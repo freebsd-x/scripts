@@ -6388,6 +6388,23 @@ def s_contacts_form_kept(work):
     form_kept(work, "contacts-form-kept", "contacts", "+ Add Contact", "Bob", "Ann", saved="Ann")
 
 
+def s_lists_keys(work):
+    """The notes are one stop for Tab: the arrows go through them and Enter opens one."""
+    with Session(work, "lists-keys") as s:
+        s.shell()
+        with open(os.path.join(s.home, ".freebsdx-notes"), "w") as f:
+            f.write("# FreeBSD-X Notes v1\n3|100|300|0|2|Quokka|they smile\n4|100|200|0|1|Shopping|oat milk\n5|100|100|0|1|Zebra|stripes\n")
+        n = MouseDriver(s, "notes")
+        wait_for(lambda: {"Quokka", "Shopping", "Zebra"} <= set(n.texts()), 10, f"the notes: {n.texts()}")
+        is_open = lambda title: sum(t.strip() == title for t in n.texts()) == 2       # in the list, and beside it
+        n.press("Quokka")
+        wait_for(lambda: is_open("Quokka"), 6, f"the first note, clicked: {n.texts()}")
+        n.key(108); n.key(108); n.key(103)                 # Down, Down, Up
+        n.enter()
+        wait_for(lambda: is_open("Shopping") and not is_open("Quokka"), 6, f"the second note, by the arrows: {keyboard_on(n)}, {n.texts()}")
+        n.close()
+
+
 def s_calendar_form_kept(work):
     """Calendar asks before it drops what's typed in its form."""
     form_kept(work, "calendar-form-kept", "calendar", "+ Event", "Dentist", "Week")
