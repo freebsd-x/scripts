@@ -580,7 +580,12 @@ class AppDriver:
         self.s, self.name = session, name
         self.p = session.start(name, [os.path.join(OUT, name), *args], FBX_UI_DUMP="1", **(env or {}))
         wait_for(lambda: "Painting frame" in session.read_log(name), 15, f"{name} to paint")
-        settled(session.log(name), 1.0)
+        # (With the keys alone nothing tells when the window has been given them: a second.
+        # A MouseDriver finds the window's real place next, which takes as long as it takes.)
+        if type(self) is AppDriver:
+            time.sleep(1.0 * TIME_SCALE)
+        else:
+            settled(session.log(name), 1.0)
         self.c = connect()
 
     def key(self, code, ch="", shift=False, ctrl=False, alt=False, held=0.06):
