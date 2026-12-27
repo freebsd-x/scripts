@@ -1282,6 +1282,20 @@ def s_shares_nearby(work):
             f.press("Cancel")
             # A Windows computer, and which folder is chosen from what it shares.
             near.pc = "OFFICE-PC"
+            os.makedirs(os.path.join(s.home, "inbox"), exist_ok=True)
+            for name in ("note.txt", "inbox/note.txt"):
+                open(os.path.join(s.home, name), "w").write(name)
+            f.press("Home")
+            f.key(63)                                                # (F5)
+            shows(f, "note.txt")
+            f.ptr.to(*f.where("note.txt"))
+            time.sleep(0.2)
+            for down in (1, 0):                                      # (the right button)
+                f.ptr._inject(INPUT_MOUSE_BUTTON, 273, down)
+                time.sleep(0.1)
+            f.press("Copy")
+            f.open("inbox")
+            shows(f, "1 item")
             for name in ("Music", "secret$"):
                 os.makedirs(os.path.join(top, name))
             open(os.path.join(top, "Music", "song.txt"), "w").write("la\n")
@@ -1294,9 +1308,21 @@ def s_shares_nearby(work):
                 f.tab()
             f.press("Open")
             shows(f, "The name or the password isn't right")
+            # It's slow to say, and Files asks something else meanwhile: that stays, and the
+            # list comes after it.
+            slow = os.path.join(top, ".slow")
+            open(slow, "w").close()
             f.type("made-up-52")
             f.enter()
+            shows(f, "Connecting to OFFICE-PC")
+            f.press("Paste")
+            shows(f, "That name is taken")
+            os.remove(slow)
+            time.sleep(2 * base.TIME_SCALE)
+            check("That name is taken" in f.texts() and "Folders on OFFICE-PC" not in f.texts(), f"the question was taken away: {f.texts()[:50]}")
+            f.press("Skip")
             shows(f, "Folders on OFFICE-PC")
+            check(open(os.path.join(s.home, "inbox/note.txt")).read() == "inbox/note.txt", "it was replaced")
             check("secret$" not in f.texts() and "IPC$" not in f.texts(), f"hidden ones are shown: {f.texts()[:50]}")
             f.enter()                                                # (the first has the keyboard)
             shows(f, "song.txt")
