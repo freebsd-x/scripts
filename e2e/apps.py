@@ -2932,6 +2932,26 @@ def s_mail(work):
             wait_text(d, "A file", "the list")
             d.press("A file")
             wait_text(d, "토요일 here", "it to open from what was kept")
+
+            # The arrows go through the messages; Enter opens one, and the keyboard's still on it.
+            rows = lambda: [c[6] for c in controls(d) if "A file" in c[6] or "Hello from IMAP" in c[6]]
+            on = lambda: keyboard_on(d) or ""
+            subject = lambda name: "A file" if "A file" in name else "Hello from IMAP"
+            first, second = map(subject, rows()[:2])
+            d.key(103 if first == "Hello from IMAP" else 108)     # Up or Down, from the one that was pressed
+            wait_for(lambda: "Hello from IMAP" in on(), 3, f"an arrow to go to the other message: {on()!r}")
+            d.enter()
+            wait_text(d, "The body of the message.", "Enter to open it")
+            time.sleep(0.5 * base.TIME_SCALE)
+            check("Hello from IMAP" in on(), f"the keyboard went from the opened message to {on()!r}")
+            d.key(102)
+            check(first in on(), f"Home went to {on()!r}")
+            d.key(107)
+            check(second in on(), f"End went to {on()!r}")
+            d.tab()
+            check(not any(x in on() for x in ("A file", "Hello from IMAP")) and on(), f"Tab goes on in the list: {on()!r}")
+            d.press("A file")
+            wait_text(d, "토요일 here", "the other again")
             d.press("Delete")
             wait_server("a deleted message to be in the Trash", lambda: list(box("INBOX")) == [7] and len(box("Deleted Messages")) == 1)
             d.press("Trash")

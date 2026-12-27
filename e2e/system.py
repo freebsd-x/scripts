@@ -1246,9 +1246,9 @@ def s_keyboard(work):
 
 
 def s_keyboard_place(work):
-    """A list made anew keeps the keyboard's place: Enter on a contact leaves it on that contact,
-    and Tab goes on to the next; after a row's Remove, held down, only that row goes, and Tab
-    goes on from there and not from the top; pressed with the mouse, Tab goes on from it."""
+    """The arrows go through the contacts, which Tab comes to once. A list made anew keeps the
+    keyboard's place: Enter on a contact leaves it on that contact; after a row's Remove, held down, only that row goes, and Tab
+    goes on from there and not from the top; pressed with the mouse, the arrows go on from it."""
     home = os.path.join(work, "keyboard-place", "home")
     os.makedirs(home, exist_ok=True)
     with open(os.path.join(home, ".freebsdx-contacts"), "w") as f:
@@ -1266,17 +1266,27 @@ def s_keyboard_place(work):
                     return
                 c.tab()
             check(False, f"Tab doesn't come to {part}: {names()}")
-        tab_to("Bob")
+        tab_to("Ann")                                           # (the first of them)
+        c.tab()
+        check("Add Contact" in on(), f"Tab goes from Ann to {on()!r}, not past the contacts")
+        c.tab(shift=True)
+        check("Ann" in on(), f"Shift+Tab goes back to {on()!r}")
+        for key, who in ((103, "Ann"), (107, "Dee"), (108, "Dee"), (102, "Ann"), (108, "Bob")):     # Up, End, Down, Home, Down
+            c.key(key)
+            check(who in on(), f"key {key} went to {on()!r}, not {who}")
         c.enter()
         wait_for(lambda: any("555 0102" in t for t in c.texts()), 6, f"Bob's page: {c.texts()[:30]}")
         wait_for(lambda: "Bob" in on(), 3, f"the keyboard to stay on Bob: {on()!r}")
+        c.key(108)
+        check("Cid" in on(), f"Down after Bob went to {on()!r}")
         c.tab()
-        check("Cid" in on(), f"Tab after Bob went to {on()!r}")
+        c.tab(shift=True)
+        check("Cid" in on(), f"Tab and back lost the row it was on: {on()!r}")
 
         c.press("Dee Example")
         wait_for(lambda: any("555 0104" in t for t in c.texts()), 6, f"Dee's page: {c.texts()[:30]}")
-        c.tab(shift=True)
-        check("Cid" in on(), f"Shift+Tab after pressing Dee went to {on()!r}")
+        c.key(103)
+        check("Cid" in on(), f"Up after pressing Dee went to {on()!r}")
 
         c.press("Edit")
         for _ in range(3):
