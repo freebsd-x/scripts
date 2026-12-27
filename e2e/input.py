@@ -113,7 +113,8 @@ def s_touch(work):
 
 def s_key_repeat(work):
     """A key held down types again and again (libinput only reports press and
-    release: the compositor repeats it), and stops when let go."""
+    release: the compositor repeats it), and stops when let go. A tap
+    is one letter, also when the compositor is stuck for a moment."""
     with Session(work, "key-repeat") as s:
         ed = AppDriver(s, "texteditor")
         def held_x(rows):
@@ -127,6 +128,20 @@ def s_key_repeat(work):
         check(8 <= n <= 30, f"holding x for a second typed {n} of them")
         time.sleep(0.7)
         check(held_x(ed.screen()) == n, f"it went on after the key was let go: {n} then {held_x(ed.screen())}")
+        # A tap whose release comes while the compositor's stuck: one letter, not two.
+        for _ in range(3):
+            before = held_x(ed.screen())
+            ed.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 45, 1, 0, ord("x"))))
+            time.sleep(0.07)
+            os.kill(s.procs[0].pid, signal.SIGSTOP)
+            try:
+                ed.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 45, 0, 0, ord("x"))))
+                time.sleep(0.7)
+            finally:
+                os.kill(s.procs[0].pid, signal.SIGCONT)
+            time.sleep(0.4)
+            now = held_x(ed.screen())
+            check(now == before + 1, f"a tap during a pause typed {now - before} letters")
         ed.close()
 
 
