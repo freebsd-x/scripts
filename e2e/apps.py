@@ -5924,7 +5924,7 @@ def s_removals_asked(work):
         asked(m, named(m, "Remove Oak"), "Remove this key?", "Remove", key)
 
         f = MouseDriver(s, "fontmanager")
-        wait_for(lambda: any("DejaVu Serif" in t for t in f.texts()), 15, f"the fonts: {f.texts()[:30]}")
+        wait_for(lambda: any(t.endswith("fonts installed") for t in f.texts()), 20, "the fonts")   # (only the rows in view are there)
         f.press("Search fonts…")
         f.type("dejavu serif")
         rows = lambda: [(x, y) for x, y, t in f.screen() if t.strip() == "DejaVu Serif" and x < 200]
