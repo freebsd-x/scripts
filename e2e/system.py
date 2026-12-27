@@ -1819,6 +1819,29 @@ def s_frame_pace(work):
         check(all(r >= 3 for r in seen), f"hardly drawn: {[round(r) for r in seen]} a second")
 
 
+def s_app_keys(work):
+    """An app hears every key going down and coming up again (XApplication::setOnKey), as
+    a game must to know what is held: before, an app's own handler heard presses only. A
+    key it takes goes no further; one it leaves is a shortcut's as ever."""
+    with Session(work, "app-keys") as s:
+        s.shell()
+        s.start("probe", [os.path.join(base.OUT, "sdk", "xkit", "xkit_key_probe")],
+                FREEBSDX_SHADER_DIR=os.path.join(base.OUT, "freebsdx.p"))
+        wait_for(lambda: "key-probe: ready" in s.read_log("probe"), 20 * base.TIME_SCALE, "the app")
+        time.sleep(1.5 * base.TIME_SCALE)
+        keys = base.Keys()
+        try:
+            keys.press(30)                                   # A: the app's own
+            keys.press(48, shift=True)                       # B, with Shift: left to the others
+        finally:
+            keys.close()
+        said = lambda: [l.split("key-probe: ", 1)[1] for l in s.read_log("probe").splitlines() if "key-probe: " in l]
+        wait_for(lambda: "key 48 up mods 1" in said(), 10 * base.TIME_SCALE, f"the keys: {said()}")
+        got = [l for l in said() if l != "ready"]
+        check(got == ["key 30 down mods 0", "key 30 up mods 0", "key 48 down mods 1", "shortcut 48", "key 48 up mods 1"],
+              f"the keys, in order: {got}")
+
+
 def s_named_driver_missing(work):
     """The desktop starts though the one graphics driver that was named isn't there.
     VK_DRIVER_FILES (and the older VK_ICD_FILENAMES) make Vulkan's loader look at those
