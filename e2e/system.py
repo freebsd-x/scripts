@@ -1800,6 +1800,25 @@ def s_socket_kept(work):
         check("Removing" not in s.read_log("compositor"), "the first one's socket was taken as dead")
 
 
+def s_frame_pace(work):
+    """An app that draws again from every frame is drawn 60 times a second, not as fast as
+    the compositor gives its buffers back. Each frame drawn brings a buffer back, which wakes
+    the app's loop at once: the pass for that ran the app's onFrame, which asked for the next
+    frame, which was drawn there and then; the template's board was drawn some 250 times a
+    second on a laptop, for a third of a processor."""
+    with Session(work, "frame-pace") as s:
+        s.shell()
+        # (Built beside xkit, not with the apps: told where the desktop's shaders are.)
+        s.start("pace", [os.path.join(base.OUT, "sdk", "xkit", "xkit_frame_pace")],
+                FREEBSDX_SHADER_DIR=os.path.join(base.OUT, "freebsdx.p"))
+        rates = lambda: [int(n) / float(t) for n, t in re.findall(r"frame-pace: (\d+) drawn in ([\d.]+) s", s.read_log("pace"))]
+        wait_for(lambda: len(rates()) >= 5, 30 * base.TIME_SCALE, "five seconds of frames")
+        seen = rates()[1:5]                                  # (the first second has the start in it)
+        check(all(r <= 75 for r in seen), f"drawn faster than the screen shows: {[round(r) for r in seen]} a second")
+        # (Drawn by the processor on a busy machine it's 15 to 30 a second: only that it goes on.)
+        check(all(r >= 3 for r in seen), f"hardly drawn: {[round(r) for r in seen]} a second")
+
+
 def s_named_driver_missing(work):
     """The desktop starts though the one graphics driver that was named isn't there.
     VK_DRIVER_FILES (and the older VK_ICD_FILENAMES) make Vulkan's loader look at those

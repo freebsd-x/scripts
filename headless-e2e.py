@@ -135,6 +135,7 @@ SCENARIOS = {
     "capture": s_capture,
     "scene3d": s_scene3d,
     "named-driver-missing": s_named_driver_missing,
+    "frame-pace": s_frame_pace,
     "sticks": s_sticks,
     "phones": s_phones,
     "shares": s_shares,

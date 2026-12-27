@@ -423,6 +423,7 @@ def s_webcache(work):
             wait_for(lambda: on_screen(s, GREEN, "b0") > 1000, 20, "the page in the Browser")
             time.sleep(1.0 * base.TIME_SCALE)
             check(len(files()) == 3, f"before clearing: {files()}")
+            b.press("⋮")  # the main menu, then its Favourites
             b.press("Favourites")
             says("Favourites")
             b.press("Settings")
@@ -1003,7 +1004,12 @@ addEventListener("mousedown", e => document.body.style.background =
         top = min(rows)
         xs = [x for x in range(ow) if near(x, top + 4)]
         mouse = Pointer()
-        mouse.click(max(xs) - 74, top - 22)                 # "Open in Chromium", at the toolbar's right end (the window's buttons are in the tab row above)
+        # "Open in Chromium": the last row of the main menu (⋮, at the toolbar's right end; the
+        # window's buttons are in the tab row above). Rows of 42 with three lines between: the
+        # eleventh row's middle is 455 below the page's top.
+        mouse.click(max(xs) - 24, top - 22)
+        time.sleep(1.0 * base.TIME_SCALE)
+        mouse.click(max(xs) - 73, top + 455)
         mouse.close()
         wait_for(lambda: chrome(), 60, "Open in Chromium to start Chromium")
         # Ours closed, the page still shows: Chromium has it.
@@ -1222,12 +1228,12 @@ def s_webhistory(work):
             wait_for(lambda: "Video Two" in texts(), 10, f"the tab's title to follow: {texts()[:12]}")
             check(not any("elsewhere.example" in t for t in texts()), f"another site's address shown: {texts()[:12]}")
             wait_for(lambda: re.findall(r"AT (\d+)", log())[-1] == "0", 5, "the second place at its top")
-            b.press("Back")                                    # (one entry: the replace didn't add)
+            b.press("←")                                      # (one entry: the replace didn't add)
             wait_for(lambda: "POP null /spa\n" in log(), 10, "the page told of Back")
             wait_for(lambda: on_screen(s, GREEN, "spa2") > 20000, 10, "the first place again")
             wait_for(lambda: first in texts() and "Video One" in texts(), 10, f"its address and title: {texts()[:12]}")
             wait_for(lambda: re.findall(r"AT (\d+)", log())[-1] == was, 5, f"it scrolled to {was}, as it was")
-            b.press("Forward")
+            b.press("→")
             wait_for(lambda: 'POP {"v":2} /spa/two\n' in log(), 10, "the page told of Forward")
             wait_for(lambda: on_screen(s, BLUE, "spa3") > 20000 and first + "/two?t=5" in texts(), 10, "the second place again")
             b.ptr.click(960, 600)                              # (its own history.back())
@@ -1235,7 +1241,7 @@ def s_webhistory(work):
             check(site.requests.count("/spa") == 1 and not any("two" in r for r in site.requests), f"the moves loaded something: {site.requests}")
             b.ptr.click(960, 600)                              # (to a page that sends on at once)
             wait_for(lambda: on_screen(s, PINK, "landing") > 20000, 20, "where the page between sends")
-            b.press("Back")
+            b.press("←")  
             wait_for(lambda: site.requests.count("/spa") == 2, 15, f"Back past the page between: {site.requests}")
             wait_for(lambda: on_screen(s, GREEN, "spa5") > 20000 and first in texts(), 20, "the first page, loaded again")
             time.sleep(1)
@@ -1260,7 +1266,7 @@ def s_webhistory(work):
             wait_for(lambda: first + "/two?t=5" in texts(), 10, f"its address: {texts()[:12]}")
             time.sleep(1)
             loads = site.requests.count("/spa")
-            b.press("Back")
+            b.press("←")  
             wait_for(lambda: site.requests.count("/spa") == loads + 1, 15, f"Back to load the first place: {site.requests}")
             wait_for(lambda: first in texts(), 10, f"its address: {texts()[:12]}")
 
@@ -1276,7 +1282,7 @@ def s_webhistory(work):
             time.sleep(1)
             check(on_screen(s, TEAL, "auto1") > 20000, "the page went away for its download")
             check(at("/auto") in texts(), f"the page's own address: {texts()[:12]}")
-            b.press("Back")
+            b.press("←")  
             wait_for(lambda: site.requests.count("/spa") == loads + 2, 15, f"Back to the page before: {site.requests}")
             wait_for(lambda: first in texts(), 10, f"its address: {texts()[:12]}")
             go("/autofar")                                     # (a new process: only what it asks for is seen)
@@ -2740,6 +2746,7 @@ def s_websettings(work):
             at_100 = on_screen(s, GREEN, "st1")
 
             def settings():
+                b.press("⋮")  # the main menu, then its Favourites
                 b.press("Favourites")
                 says("Favourites")
                 b.press("Settings")
@@ -2932,6 +2939,7 @@ def s_websearch(work):
                 wait_for(lambda: address() == want, 8, f"{typed!r} to go to {want}, not {address()!r}")
 
             goes("freebsd handbook", "https://search.naver.com/search.naver?query=freebsd+handbook")
+            b.press("⋮")  # the main menu, then its Favourites
             b.press("Favourites")
             b.press("Settings")
             wait_for(lambda: "Search engine" in [t.strip() for t in b.texts()], 5, "the settings")
