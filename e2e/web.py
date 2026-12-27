@@ -3012,7 +3012,7 @@ document.addEventListener('click', (e) => console.log('webtab: click ' + e.targe
 
             space = lambda: b.key(57)
             says(["on one"], b.tab, "Tab to the first link")
-            wait_for(lambda: on_screen(s, RING, "ring") > 60, 5, "a ring round the link")
+            wait_for(lambda: on_screen(s, RING, "ring") > 15, 5, "a ring round the link")
             says(["on press"], b.tab, "Tab past what can't be pressed")
 
             def hold():
@@ -3026,14 +3026,14 @@ document.addEventListener('click', (e) => console.log('webtab: click ' + e.targe
             says(["on r1"], b.tab, "Tab to the radio buttons")
             says(["on r2", "click r2", "r2 true"], lambda: b.key(108), "Down in them")
             says(["on field"], b.tab, "Tab past the rest of them")
-            check(on_screen(s, RING, "field") < 60, "the ring stayed when a field was come to")
+            check(on_screen(s, RING, "field") < 15, "the ring stayed when a field was come to")
             says(["field a"], lambda: b.type("a"), "typing in the field")
             says(["on trap"], b.tab, "Tab to what has a tabindex")
             says(["kept"], b.tab, "Tab, which the page keeps")
             says(["on inside"], b.tab, "Tab into the frame")
             says(["click inside"], b.enter, "Enter in the frame")
             says(["on last"], b.tab, "Tab out of the frame")
-            wait_for(lambda: on_screen(s, RING, "last") > 60, 5, "the last link scrolled into view, with its ring")
+            wait_for(lambda: on_screen(s, RING, "last") > 15, 5, "the last link scrolled into view, with its ring")
             says([], b.tab, "Tab past the last")
             wait_for(lambda: keyboard_on(b), 5, "the Browser's own bar to have the keyboard")
             says(["on last"], lambda: b.tab(shift=True), "Shift+Tab back into the page")

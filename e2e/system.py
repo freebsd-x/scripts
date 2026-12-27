@@ -1245,6 +1245,36 @@ def s_keyboard(work):
         wait_for(lambda: speed() == was, 5, f"and to take from it: {speed()}")
 
 
+def s_broadcast_numbers(work):
+    """What one program tells every other has no question's number on it: a program that's waiting
+    for the answer to its own question of that number took the news for it (the Installer, its
+    language from what the Music Player played). The one that asked still has its answer."""
+    with Session(work, "broadcast-numbers"):
+        def heard(c, service, secs=3):
+            """(number, opcode) of each message of `service` to come."""
+            out, until = [], time.time() + secs * base.TIME_SCALE
+            while time.time() < until:
+                c.settimeout(max(0.05, until - time.time()))
+                try:
+                    data = c.recv(65536)
+                except OSError:
+                    break
+                if len(data) == struct.calcsize(base.XBUS_FMT):
+                    _, number, name, op, _ = struct.unpack(base.XBUS_FMT, data)
+                    if name.rstrip(b"\0").decode() == service:
+                        out.append((number, op))
+            return out
+        sender, other = connect(), connect()
+        time.sleep(0.3 * base.TIME_SCALE)
+        for service, op in (("com.freebsdx.MediaPlayer", 0x01), ("com.freebsdx.Wallpaper", 0x01)):
+            sender.send(xbus_msg(service, op, tid=4242))
+            got = heard(other, service)
+            check(got and all(n == 0 for n, _ in got), f"{service}: the others heard {got}, not a message with no number")
+        check((4242, 0x01) in heard(sender, "com.freebsdx.Wallpaper", 1), "the wallpaper's sender had no answer")
+        sender.close()
+        other.close()
+
+
 def s_keyboard_place(work):
     """The arrows go through the contacts, which Tab comes to once. A list made anew keeps the
     keyboard's place: Enter on a contact leaves it on that contact; after a row's Remove, held down, only that row goes, and Tab
@@ -1258,6 +1288,10 @@ def s_keyboard_place(work):
         c = MouseDriver(s, "contacts")
         names = lambda: [x[6] for x in controls(c)]
         on = lambda: keyboard_on(c) or ""
+
+        def comes(who, why):
+            """The keyboard comes to `who` (on a busy computer a key takes a moment to show)."""
+            wait_for(lambda: who in on(), 4, f"{why} to go to {who}: it's on {on()!r}")
         wait_for(lambda: any("Bob" in n for n in names()), 10, f"the contacts: {names()}")
 
         def tab_to(part):
@@ -1268,25 +1302,25 @@ def s_keyboard_place(work):
             check(False, f"Tab doesn't come to {part}: {names()}")
         tab_to("Ann")                                           # (the first of them)
         c.tab()
-        check("Add Contact" in on(), f"Tab goes from Ann to {on()!r}, not past the contacts")
+        comes("Add Contact", "Tab")
         c.tab(shift=True)
-        check("Ann" in on(), f"Shift+Tab goes back to {on()!r}")
+        comes("Ann", "Shift+Tab")
         for key, who in ((103, "Ann"), (107, "Dee"), (108, "Dee"), (102, "Ann"), (108, "Bob")):     # Up, End, Down, Home, Down
             c.key(key)
-            check(who in on(), f"key {key} went to {on()!r}, not {who}")
+            comes(who, f"key {key}")
         c.enter()
         wait_for(lambda: any("555 0102" in t for t in c.texts()), 6, f"Bob's page: {c.texts()[:30]}")
         wait_for(lambda: "Bob" in on(), 3, f"the keyboard to stay on Bob: {on()!r}")
         c.key(108)
-        check("Cid" in on(), f"Down after Bob went to {on()!r}")
+        comes("Cid", "Down after Bob")
         c.tab()
         c.tab(shift=True)
-        check("Cid" in on(), f"Tab and back lost the row it was on: {on()!r}")
+        comes("Cid", "Tab and back")
 
         c.press("Dee Example")
         wait_for(lambda: any("555 0104" in t for t in c.texts()), 6, f"Dee's page: {c.texts()[:30]}")
         c.key(103)
-        check("Cid" in on(), f"Up after pressing Dee went to {on()!r}")
+        comes("Cid", "Up after pressing Dee")
 
         c.press("Edit")
         for _ in range(3):

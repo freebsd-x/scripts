@@ -86,6 +86,7 @@ SCENARIOS = {
     "keyboard": s_keyboard,
     "keyboard-panels": s_keyboard_panels,
     "keyboard-place": s_keyboard_place,
+    "broadcast-numbers": s_broadcast_numbers,
     "notices-korean": s_notices_korean,
     "power-saver-lent": s_power_saver_lent,
     "wifi-all": s_wifi_all,

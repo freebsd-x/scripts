@@ -2315,6 +2315,10 @@ def s_app_tasks(work):
     with Session(work, "app-tasks") as s:
         calc = AppDriver(s, "calculator")
         calc.type("12+30")
+        try:
+            wait_for(lambda: "42" in calc.texts(), 5, "the live result")
+        except Failed:
+            pass                                          # (told below, with what's there)
         t = calc.texts()
         if "42" not in t:
             problems.append(f"calculator: no live result for 12+30 ({t[:6]})")

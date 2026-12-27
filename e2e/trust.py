@@ -620,17 +620,18 @@ def s_sandbox_audit(work):
                     pass
             return [(name, trace) for name, trace, _ in began]
         for name, trace in itertools.chain.from_iterable(run(apps[i:i + 4]) for i in range(0, len(apps), 4)):
-            dump = subprocess.run(["kdump", "-f", trace, "-t", "cnp"], capture_output=True, text=True, errors="replace").stdout
+            dump = subprocess.run(["kdump", "-H", "-f", trace, "-t", "cnp"], capture_output=True, text=True, errors="replace").stdout
             os.unlink(trace)
-            inside, last = False, ""
+            inside, last = False, {}                       # (the file each thread named last: they take turns)
             for line in dump.splitlines():
                 if "CALL" in line and "cap_enter" in line:
                     inside = True
+                thread = (line.split(None, 2) + ["", ""])[1]
                 m = re.search(r'NAMI\s+"(.*)"', line)
                 if m:
-                    last = m.group(1)
-                elif inside and " CAP " in line and last not in probes and not any(h in last for h in harmless):
-                    denied.append(f"{name}: {last or line.strip()}")
+                    last[thread] = m.group(1)
+                elif inside and " CAP " in line and (file := last.get(thread, "")) not in probes and not any(h in file for h in harmless):
+                    denied.append(f"{name}: {file or line.strip()}")
             audited += 1
         check(audited >= 20, f"only {audited} apps audited")
         check(not denied, f"refused by the sandbox: {sorted(set(denied))[:12]}")
