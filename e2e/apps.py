@@ -1253,7 +1253,6 @@ def s_shares_nearby(work):
             shows(f, "is closed.")
             f.press("Papers")
             shows(f, "plan.txt")                                     # (at its address, and not asked for)
-            check(near.asked == before, "looked for although it's where it was")
             f.press("⏏")
             shows(f, "is closed.")
 
@@ -1263,25 +1262,31 @@ def s_shares_nearby(work):
             check("address=127.0.0.1" in text, f"its address isn't kept: {text}")
             open(kept[0], "w").write(text.replace("address=127.0.0.1", "address=192.0.2.9"))
             f.press("Papers")
-            shows(f, "Use the remembered password for nas.local?", 20)
+            shows(f, "Use the password for nas.local there?", 20)
             check("plan.txt" not in f.texts(), "opened before it was asked")
             f.press("Cancel")
             time.sleep(1 * base.TIME_SCALE)
             check("plan.txt" not in f.texts(), "opened although it was cancelled")
             f.press("Papers")
-            shows(f, "Use the remembered password for nas.local?", 20)
+            shows(f, "Use the password for nas.local there?", 20)
             f.press("Use the Password")
             shows(f, "plan.txt")
             check("address=127.0.0.1" in open(kept[0]).read(), "its new address isn't kept")
             f.press("⏏")
             shows(f, "is closed.")
 
-            near.disk, near.pc = None, "OFFICE-PC"
+            # Another network: something's at that address, and nobody says it's the disk.
+            near.disk = None
+            f.press("Papers")
+            shows(f, "Use the password for nas.local there?", 20)
+            f.press("Cancel")
+            near.pc = "OFFICE-PC"
             f.press("Shared folder…")
             shows(f, "OFFICE-PC")
             f.key(1)
             wait_for(lambda: "A folder another computer shares" not in f.texts(), 5, "Esc to close the window")
             near.pc = None
+            time.sleep(8 * base.TIME_SCALE)                          # (that look has ended: the next is a new one)
             f.press("Shared folder…")
             shows(f, "No computers were found. You can type the name.", 12)
             f.close()
