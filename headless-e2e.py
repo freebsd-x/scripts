@@ -224,6 +224,7 @@ SCENARIOS = {
     "leaving-programs": s_leaving_programs,
     "leaving-copies": s_leaving_copies,
     "calculator": s_calculator,
+    "font-search": s_font_search,
     "maps": s_maps,
     "printing": s_printing,
     "smoke-tools": s_smoke_tools,

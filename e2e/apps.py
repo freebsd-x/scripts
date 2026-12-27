@@ -6313,3 +6313,27 @@ def s_bluetooth(work):
             st.close()
     finally:
         fake.close()
+
+
+def s_font_search(work):
+    """Font Manager's list: a search leaves the fonts of that name, a click picks the one it's
+    on: the search's third isn't the third of all."""
+    with Session(work, "font-search") as s:
+        s.shell()
+        f = MouseDriver(s, "fontmanager")
+        def rows():
+            """[(y, family, style)] of the list."""
+            here = [(x, y, t) for x, y, t in f.screen() if x < 280 and 76 < y < 760]
+            return [(y, t, next((s for sx, sy, s in here if sy == y and sx > 100), "")) for x, y, t in here if x < 100]
+
+        wait_for(lambda: any(t.endswith("fonts installed") for t in f.texts()) and rows(), 20, "the fonts")
+        f.ptr.click(f.ox + 500, f.oy + 22)
+        f.type("dejavu sans mono")
+        wait_for(lambda: (r := rows()) and all(family == "DejaVu Sans Mono" for _, family, _ in r), 10, "only DejaVu Sans Mono")
+        found = rows()
+        check(len(found) >= 3, f"not three of DejaVu Sans Mono: {found}")
+        y, family, style = found[2]
+        f.ptr.click(f.ox + 40, f.oy + y + 6)
+        wait_for(lambda: f"Family: {family}" in f.texts(), 5, f"{family} to be picked")
+        check(f"Style: {style}" in f.texts(), f"pressed {style}: {[t for t in f.texts() if t.startswith('Style')]}")
+        f.close()
