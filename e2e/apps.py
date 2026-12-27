@@ -1,5 +1,6 @@
 """The built-in apps."""
 
+import contextlib
 import zlib
 from . import base
 from .base import *  # the plumbing, and the modules it imports
