@@ -1987,6 +1987,26 @@ def s_frame_pace(work):
         check(all(r >= 3 for r in seen), f"hardly drawn: {[round(r) for r in seen]} a second")
 
 
+def s_canvas_exit(work):
+    """An app with a canvas on the graphics card ends as any program: 0 when its window is
+    closed, 1 when the toolkit can't start (its shaders not found). Both ended with a crash:
+    the canvas's device was closed from an exit handler, which unloaded the graphics driver
+    while the program was still running the driver's own exit handlers."""
+    with Session(work, "canvas-exit") as s:
+        s.shell()
+        exe = os.path.join(base.OUT, "sdk", "xkit", "xkit_card_probe")
+        for shaders, want in ((os.path.join(base.OUT, "freebsdx.p"), 0), ("/nonexistent", 1)):
+            p = subprocess.Popen([exe], env=s.env(FREEBSDX_SHADER_DIR=shaders), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+            try:
+                err = p.communicate(timeout=40 * base.TIME_SCALE)[1]
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.communicate()
+                raise Failed(f"the app didn't end (shaders in {shaders})")
+            check("probe: card 1" in err, f"the canvas's device wasn't opened: {err[-300:]!r}")
+            check(p.returncode == want, f"ended with {p.returncode}, not {want} (shaders in {shaders}): {err[-300:]!r}")
+
+
 def s_app_keys(work):
     """An app hears every key going down and coming up again (XApplication::setOnKey), as
     a game must to know what is held: before, an app's own handler heard presses only. A
