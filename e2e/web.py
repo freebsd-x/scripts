@@ -3181,6 +3181,10 @@ $('area').addEventListener('keydown', (e) => { if (e.key === 'F8') say('caret ' 
             caret(108, "5 5")
             caret(108, "7 7")
             caret(107, "7 11", shift=True)                      # Shift+End
+            b.type("no")                                        # in its place; and back, and again
+            for key, want in ((44, "7 11"), (21, "9 9"), (44, "7 11")):     # Ctrl+Z, Ctrl+Y
+                b.key(key, ctrl=True)
+                says([f"caret {want}"], lambda: b.key(66), f"Ctrl and key {key}")
     finally:
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
         site.close()
