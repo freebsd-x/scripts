@@ -2372,6 +2372,74 @@ def s_web_unseen(work):
         site.close()
 
 
+def s_homepage(work):
+    """The Home button opens the New tab page, or the page picked in Settings ("This page");
+    the Browser starts with the tabs it had, or with the home page if that's picked. Both
+    are kept for the next start."""
+    RED, GREEN = (200, 40, 40), (40, 180, 90)
+    page = lambda c: f"<!doctype html><title>P</title><body style='margin:0;background:rgb({c})'>".encode()
+    site = FakeWebServer(extra={"/red": ("text/html", page("200,40,40")), "/green": ("text/html", page("40,180,90"))})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "homepage") as s:
+            s.start("xshell", [os.path.join(base.OUT, "xshell")])
+            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            time.sleep(2.0 * base.TIME_SCALE)
+            u = lambda p: f"http://127.0.0.1:{site.port}{p}"
+            exe = os.path.join(base.OUT, "browser")
+            shows = lambda c, what: wait_for(lambda: on_screen(s, c, "hp") > 20000, 20, what)
+
+            def goes(b, path):
+                b.key(32, alt=True)                             # Alt+D: the address field
+                b.type(u(path))
+                b.enter()
+
+            def settings(b):
+                b.press("⋮")
+                b.press("Favourites")
+                b.press("Settings")
+                wait_for(lambda: "When the Browser starts" in [t.strip() for t in b.texts()], 5, "the settings")
+
+            def ends(b):
+                time.sleep(1.0 * base.TIME_SCALE)               # (a setting is kept within half a second)
+                kill_session(exe)
+                wait_for(lambda: not session_pids(exe), 15, "the Browser's processes to end")
+                b.c.close()
+
+            b = MouseDriver(s, "browser", u("/red"))
+            shows(RED, "the first page")
+            b.key(102, alt=True)                                # Alt+Home, nothing picked
+            wait_for(lambda: "New tab" in [t.strip() for t in b.texts()], 15, "the New tab page")
+            goes(b, "/green")
+            shows(GREEN, "the page to pick")
+            settings(b)
+            b.press("This page")
+            b.key(1)
+            goes(b, "/red")
+            shows(RED, "another page")
+            b.key(102, alt=True)
+            shows(GREEN, "the home page picked")
+
+            # The next start: the tabs it had, until the home page is picked for that.
+            goes(b, "/red")
+            shows(RED, "another page again")
+            ends(b)
+            b = MouseDriver(s, "browser")
+            shows(RED, "the tab from last time")
+            settings(b)
+            b.press("The home page")
+            b.key(1)
+            ends(b)
+            b = MouseDriver(s, "browser")
+            shows(GREEN, "the home page at the start")
+            time.sleep(2.0 * base.TIME_SCALE)
+            check(len(session_pids(exe)) == 1, "only the home page's tab")
+            ends(b)
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_tab_session(work):
     """The Browser's tabs kept for later, as in Edge: a tab closed with Ctrl+W comes back
     with Ctrl+Shift+T, its history too; the tabs open when the Browser ends come back
