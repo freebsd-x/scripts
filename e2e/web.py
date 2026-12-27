@@ -2231,6 +2231,96 @@ def s_tab_crash(work):
         site.close()
 
 
+def s_web_unseen(work):
+    """A page nobody can see isn't drawn, and it's told so: its window minimized, all behind
+    another, the screen locked. Seen again, it's drawn as it is by then; its sound goes on
+    all the while."""
+    clip = os.path.join(work, "tone.mp4")
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=gray:s=64x48:r=5:d=90", "-f", "lavfi", "-i", "sine=frequency=440:duration=90",
+                    "-c:v", "mpeg4", "-c:a", "aac", "-movflags", "+faststart", clip], check=True, timeout=60)
+    GREEN = (40, 180, 60)
+    page = ("""<!doctype html><title>Unseen</title><body style="margin:0;background:rgb(40,180,60)">
+            <div id=n style="width:200px;height:40px;background:white"></div>
+            <video id=a src=/tone.mp4 width=64 height=48></video>
+            <script>let i = 0, t = 0;
+            setInterval(() => { n.style.width = 100 + ++i % 100 + 'px'; }, 40);
+            document.addEventListener('visibilitychange', () => console.log('now ' + document.visibilityState + ';'));
+            document.onclick = () => a.play().then(() => console.log('playing;'));
+            setInterval(() => { if (a.currentTime > t + 1) { t = a.currentTime; console.log('heard;'); } }, 500);</script>""")
+    site = FakeWebServer(extra={"/unseen": ("text/html", page.encode()), "/tone.mp4": ("video/mp4", open(clip, "rb").read())})
+    browser = os.path.join(base.OUT, "browser")
+    os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+    try:
+        with Session(work, "web-unseen") as s:
+            s.start("xshell", [os.path.join(base.OUT, "xshell")], FBX_UI_DUMP="1")
+            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            time.sleep(2.0 * base.TIME_SCALE)
+            shell = s.procs[-1]
+            s.start("browser", [browser, f"http://127.0.0.1:{site.port}/unseen"], XWEB_DEBUG_PERF="1")
+            log = lambda: s.read_log("browser")
+            wait_for(lambda: on_screen(s, GREEN, "un0") > 20000, 20, "the page")
+
+            def paints(secs=6):
+                """How often the page is painted in the 5 seconds after these."""
+                time.sleep(secs)                                # (the count that's begun, and what's still to settle)
+                at = len(log())
+                time.sleep(secs)
+                return sum(int(n) for n in re.findall(r"\[perf\] 5s: (\d+) paints", log()[at:]))
+
+            def told(what, how):
+                n = log().count(f"now {what};")
+                how()
+                wait_for(lambda: log().count(f"now {what};") > n, 8, f"the page to be told it's {what}")
+
+            def button():
+                """The middle of the Browser's button on the taskbar."""
+                before = s.read_log("xshell").count("[ui-dump] end")
+                os.kill(shell.pid, signal.SIGUSR1)
+                wait_for(lambda: s.read_log("xshell").count("[ui-dump] end") > before, 5, "the shell's screen")
+                block = s.read_log("xshell").rsplit("[ui-dump] begin", 1)[1].split("[ui-dump] end")[0]
+                at = [(int(x) + int(w) // 2, int(y) + int(h) // 2) for x, y, w, h in
+                      re.findall(r"\[ui-dump\] control (\d+),(\d+),(\d+)x(\d+) in Button\|[^\n]*Web Browser", block) if int(y) > 1000]
+                return at and at[0]
+
+            ptr = Pointer()
+            ptr.click(900, 600)                                 # its sound
+            wait_for(lambda: "playing;" in log(), 10, "the page's sound")
+            shown = paints()
+            check(shown > 10, f"the page in sight is painted: {shown} times in 5 s")
+
+            told("hidden", lambda: ptr.click(1560 - 23 - 2 * 46, 102 + 20))      # minimized
+            check(on_screen(s, GREEN, "un1") < 1000, "the window is minimized")
+            heard = log().count("heard;")
+            unseen = paints()
+            check(unseen <= 1, f"a minimized page is painted {unseen} times in 5 s")
+            check(log().count("heard;") > heard + 3, "a minimized page's sound goes on")
+            at = wait_for(button, 5, "its button on the taskbar")
+            told("visible", lambda: ptr.click(*at))
+            wait_for(lambda: on_screen(s, GREEN, "un2") > 20000, 5, "the window back")
+            again = paints()
+            check(again > 10, f"back, it's painted again: {again} times in 5 s")
+
+            app = MouseDriver(s, "calculator")
+            told("hidden", lambda: app.ptr.click(app.ox + 1200 - 69, app.oy - 14))   # that one maximized, over it
+            unseen = paints()
+            check(unseen <= 1, f"a page behind another window is painted {unseen} times in 5 s")
+            told("visible", lambda: app.p.kill())
+            wait_for(lambda: on_screen(s, GREEN, "un3") > 20000, 5, "the page, what was over it gone")
+            again = paints()
+            check(again > 10, f"uncovered, it's painted again: {again} times in 5 s")
+
+            def lock():
+                for down in (1, 0):
+                    ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 38, down, 8 if down else 0, 0)))
+            told("hidden", lock)
+            unseen = paints()
+            check(unseen <= 1, f"with the screen locked the page is painted {unseen} times in 5 s")
+            ptr.close()
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_tab_session(work):
     """The Browser's tabs kept for later, as in Edge: a tab closed with Ctrl+W comes back
     with Ctrl+Shift+T, its history too; the tabs open when the Browser ends come back

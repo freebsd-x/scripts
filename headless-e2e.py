@@ -245,6 +245,7 @@ SCENARIOS = {
     "web-cursor": s_web_cursor,
     "canvas-anim": s_canvas_anim,
     "tab-close": s_tab_close,
+    "web-unseen": s_web_unseen,
     "tab-crash": s_tab_crash,
     "tab-keys": s_tab_keys,
     "tab-session": s_tab_session,
