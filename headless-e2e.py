@@ -99,6 +99,7 @@ SCENARIOS = {
     "reminder-helper": s_reminder_helper,
     "settings-korean": s_settings_korean,
     "licences": s_licences,
+    "printers": s_printers,
     "chime": s_chime,
     "update-notice": s_update_notice,
     "update-daily": s_update_daily,

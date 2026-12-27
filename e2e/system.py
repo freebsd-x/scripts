@@ -2,6 +2,7 @@
 
 import array
 import contextlib
+import errno
 from unittest import mock
 from . import base
 from .base import *  # the plumbing, and the modules it imports
@@ -835,6 +836,150 @@ def s_reminder_helper(work):
         time.sleep(1.5 * base.TIME_SCALE)
         listed = ask(504, REM, 0x01, struct.pack("<I", 0))
         check(b"Tea" not in listed, "done, and in the list again")
+
+
+class NearbyPrinters:
+    """Made-up printers (mDNS, at a port of this computer's own), and a made-up root service that
+    does nothing but write down what it's asked: what `says` holds is its answer."""
+    def __init__(self, printers):
+        self.printers, self.stop, self.asked, self.ops, self.says, self.slow = printers, False, 0, [], 0, 0
+        self.u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.u.bind(("127.0.0.1", 0))
+        self.u.settimeout(0.2)
+        self.env = f"{self.u.getsockname()[1]},1"
+        self.root = None
+        self.threads = [threading.Thread(target=self._network, daemon=True)]
+        self.threads[0].start()
+
+    def serve_root(self, path):
+        self.root = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        self.root.bind(path)
+        self.root.listen(8)
+        self.root.settimeout(0.2)
+        self.threads.append(threading.Thread(target=self._root, daemon=True))
+        self.threads[-1].start()
+
+    def close(self):
+        self.stop = True
+        for t in self.threads:
+            t.join()
+        self.u.close()
+        if self.root:
+            self.root.close()
+
+    def _network(self):
+        def name(*parts):
+            return b"".join(bytes([len(p.encode())]) + p.encode() for p in parts) + b"\0"
+        def record(n, kind, data):
+            return n + struct.pack(">HHIH", kind, 1, 10, len(data)) + data
+        while not self.stop:
+            try:
+                q, who = self.u.recvfrom(4096)
+            except socket.timeout:
+                continue
+            self.asked += 1
+            for label, host, txt in self.printers:
+                service = ("_ipp", "_tcp", "local")
+                keys = b"".join(bytes([len(t.encode())]) + t.encode() for t in txt)
+                a = (q[:2] + struct.pack(">HHHHH", 0x8400, 0, 3, 0, 0) + record(name(*service), 12, name(label, *service)) +
+                     record(name(label, *service), 33, struct.pack(">HHH", 0, 0, 631) + name(host, "local")) +
+                     record(name(label, *service), 16, keys))
+                self.u.sendto(a, who)
+
+    def _root(self):
+        while not self.stop:
+            try:
+                c, _ = self.root.accept()
+            except socket.timeout:
+                continue
+            with c:
+                c.settimeout(5)
+                try:
+                    m = c.recv(4096)
+                    magic, version, op, serial, n1, n2 = struct.unpack("<IHHIII", m[:20])
+                    verb, arg = m[20:20 + n1].decode(), m[20 + n1:20 + n1 + n2].decode()
+                    result = 0
+                    if verb == "printer.add":
+                        self.ops.append(arg)
+                        time.sleep(self.slow)
+                        result = self.says
+                    c.sendmsg([struct.pack("<IHHIi", magic, version, 8, serial, result)], [], socket.MSG_EOR)
+                except (OSError, struct.error):
+                    pass
+
+
+def s_printers(work):
+    """Settings > Printers: nothing's asked of the network until the button is pressed; what
+    needs a driver isn't shown; one that's added goes to the root service as it was found, and
+    says how that went. Made-up printers, print system and root service."""
+    tools = os.path.join(work, "printer-tools")
+    os.makedirs(tools, exist_ok=True)
+    with open(os.path.join(tools, "lpstat"), "w") as f:
+        f.write("#!/bin/sh\necho 'scheduler is not running'\n")
+    os.chmod(os.path.join(tools, "lpstat"), 0o755)
+    near = NearbyPrinters([
+        ("Office Laser", "laser", ["rp=ipp/print", "ty=Example Laser 2350", "note=2nd floor", "pdl=image/urf,image/pwg-raster", "Color=F", "Duplex=T"]),
+        ("거실 프린터", "photo", ["rp=ipp/print", "ty=Example Photo 90", "pdl=application/pdf", "Color=T"]),
+        ("Old Printer", "old", ["rp=ipp/print", "ty=Example Old", "pdl=application/vnd.hp-PCL"])])
+    try:
+        for korean in (False, True):
+            tag = "printers-korean" if korean else "printers"
+            home = os.path.join(work, tag, "home")
+            os.makedirs(home, exist_ok=True)
+            env = {"FBX_NEARBY": near.env, "PATH": tools + ":" + os.environ["PATH"]}
+            if korean:
+                env["FBX_LOCALE"] = "ko_KR.UTF-8"
+                with open(os.path.join(home, ".freebsdx-locale"), "w") as f:
+                    f.write("ko_KR.UTF-8\n")
+            near.printers = near.printers[:3]
+            with mock.patch.dict(os.environ, env), Session(work, tag) as s:
+                near.serve_root(os.path.join(s.runtime, "no-xsessiond"))
+                s.shell()
+                st = MouseDriver(s, "settings_app", "--open", "printers")
+                def shows(what, wait=8):
+                    wait_for(lambda: any(what in t for t in st.texts()), wait, f"{what!r} in {st.texts()[:60]}")
+                def shot(name):
+                    time.sleep(0.4)
+                    subprocess.run([os.path.join(base.OUT, "freebsdx-headless-capture"), os.path.join(s.logs, name + ".ppm")], env=s.env(), check=True,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+                before = near.asked
+                shows("프린터 찾기" if korean else "Look for Printers")
+                shows("아직 프린터가 없습니다" if korean else "No printers yet")
+                shot("1-before")
+                time.sleep(1)
+                check(near.asked == before, "the network was asked before the button was pressed")
+                st.press("프린터 찾기" if korean else "Look for Printers")
+                shows("Office Laser")
+                shows("거실 프린터")
+                check(not any("Old Printer" in t for t in st.texts()), "one that needs a driver is shown")
+                shows("인쇄 시스템이 꺼져 있습니다" if korean else "The print system is off")
+                shot("2-found")
+                if korean:
+                    st.close()
+                    continue
+                near.slow = 3
+                st.press("Add")                                  # (the first: Office Laser)
+                shows("Adding…")
+                shot("3-adding")
+                shows("Office Laser is added", 12)
+                gone = "The print system is off" not in " ".join(st.texts())
+                check(gone, "a printer is added, and the print system is still said to be off")
+                shot("4-added")
+                check(near.ops == ["Office_Laser\nipp://127.0.0.1:631/ipp/print\nOffice Laser\n2nd floor"], f"the root service was asked {near.ops}")
+                near.slow, near.says = 0, -errno.EHOSTUNREACH
+                st.press("Add")                                  # (the other one)
+                shows("The printer didn't answer")
+                check(len(near.ops) == 2, f"asked {len(near.ops)} times")
+                near.printers = []
+                st.press("Look Again")
+                shows("No printer answered")
+                shot("5-none")
+                near.printers = [("Office Laser", "laser", ["rp=ipp/print", "ty=Example Laser 2350", "note=2nd floor", "pdl=image/urf", "Duplex=T"]),
+                                 ("거실 프린터", "photo", ["rp=ipp/print", "ty=Example Photo 90", "pdl=application/pdf", "Color=T"])]
+                near.says = 0
+                st.close()
+    finally:
+        near.close()
 
 
 def s_settings_korean(work):
