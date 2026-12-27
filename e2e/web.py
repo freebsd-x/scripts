@@ -2725,11 +2725,16 @@ def s_web_selection(work):
             f"<button id=quote style='display:block;border:0;width:200px;height:60px;margin:20px 40px;background:rgb{QUOTE}'></button>"
             f"<button id=pick style='display:block;border:0;width:200px;height:60px;margin:20px 40px;background:rgb{PICK}'></button>"
             "<iframe src=/in style='display:block;border:0;width:700px;height:60px;margin:20px 40px'></iframe>"
+            "<iframe id=blank style='display:block;border:0;width:700px;height:60px;margin:20px 40px'></iframe>"
             "<script>const s = getSelection(), $ = (id) => document.getElementById(id);"
             "const say = (w) => console.log('websel: ' + w + ' ' + [JSON.stringify(String(s)), s.type, s.anchorOffset, s.focusOffset, s.direction].join(' '));"
             "document.addEventListener('selectionchange', () => say('now'));"
             "$('quote').onclick = () => { const d = document.createElement('div'); d.append(s.getRangeAt(0).cloneContents()); say('quote ' + d.textContent + ' ' + d.children.length); };"
-            "$('pick').onclick = () => s.selectAllChildren($('caps'));</script>").encode()
+            "$('pick').onclick = () => s.selectAllChildren($('caps'));"
+            # (Nothing's loaded in this one: the page writes it.)
+            "const w = $('blank').contentWindow, d = w.document; d.body.style.cssText = 'margin:0;font:32px \"DejaVu Sans Mono\",monospace'; d.body.innerHTML = '<div>india juliet</div>';"
+            "d.addEventListener('selectionchange', () => { const s = w.getSelection(); console.log('websel: blank ' + [JSON.stringify(String(s)), s.type, s.anchorOffset, s.focusOffset, s.direction].join(' ')); });"
+            "</script>").encode()
     inner = (b"<!doctype html><body style='margin:0;font:32px \"DejaVu Sans Mono\",monospace'><div>golf hotel</div><script>const s = getSelection();"
              b"document.addEventListener('selectionchange', () => console.log('websel: frame ' + [JSON.stringify(String(s)), s.type, s.anchorOffset, s.focusOffset, s.direction].join(' ')));</script>")
     site = FakeWebServer(extra={"/sel": ("text/html", page), "/in": ("text/html", inner)})
@@ -2784,8 +2789,11 @@ def s_web_selection(work):
             says('frame "golf hotel" Range 10 0 backward', "a drag out of the frame, up over the page")
             b.key(30, ctrl=True)
             says('frame "golf hotel" Range 0 10 forward', "Ctrl+A in the frame")
+            b.ptr.drag(at(6) + 2, line3 + 80, int(ch * 6), 0)
+            says('blank "juliet" Range 6 12 forward', "a word in the frame the page filled")
+            check('frame "" None 0 0 none' in said()[-8:], f"the other frame isn't told its text isn't selected now: {said()[-8:]}")
             b.ptr.click(at(40), pick[1])
-            says('frame "" None 0 0 none', "a press in the page")
+            says('blank "" None 0 0 none', "a press in the page")
             b.key(30, ctrl=True)
             says('now "alpha bravo charlie\\nDELTA ECHO" Range 0 17 forward', "Ctrl+A in the page: not the frame's")
     finally:
