@@ -182,34 +182,37 @@ def recv_render_reply(s, timeout=2.0):
 
 class Pointer:
     """Injected mouse input on one connection (many short ones overflow the
-    compositor's accept backlog). Motion is relative; it clamps at the edges."""
+    compositor's accept backlog). Motion is relative; it clamps at the edges.
+    The compositor takes them in order, all there are at each frame: a pause between
+    two is for what's under the pointer, to be told of the one before the next."""
+    BETWEEN = 0.04
 
     def __init__(self):
         self.s = connect()
 
-    def _inject(self, typ, a, b):
+    def _inject(self, typ, a, b, pause=BETWEEN):
         payload = struct.pack(INPUT_FMT, typ, a, b, 0, 0)
         self.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, payload))
-        time.sleep(0.1)
+        time.sleep(pause * TIME_SCALE)
 
     def click(self, x, y):
-        self._inject(INPUT_MOUSE_MOVE, -10000, -10000)
+        self._inject(INPUT_MOUSE_MOVE, -10000, -10000, 0)
         self._inject(INPUT_MOUSE_MOVE, x, y)
-        time.sleep(0.2)
+        time.sleep(0.05 * TIME_SCALE)
         self._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 1)
         self._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 0)
-        time.sleep(0.3)
+        time.sleep(0.15 * TIME_SCALE)
 
     def double_click(self, x, y):
-        self._inject(INPUT_MOUSE_MOVE, -10000, -10000)
+        self._inject(INPUT_MOUSE_MOVE, -10000, -10000, 0)
         self._inject(INPUT_MOUSE_MOVE, x, y)
-        time.sleep(0.2)
-        for down in (1, 0, 1, 0):                         # (0.2 s apart: 0.45 at most is a double click)
+        time.sleep(0.05 * TIME_SCALE)
+        for down in (1, 0, 1, 0):                         # (0.45 s apart at most is a double click)
             self._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, down)
-        time.sleep(0.3)
+        time.sleep(0.15 * TIME_SCALE)
 
     def to(self, x, y):
-        self._inject(INPUT_MOUSE_MOVE, -10000, -10000)
+        self._inject(INPUT_MOUSE_MOVE, -10000, -10000, 0)
         self._inject(INPUT_MOUSE_MOVE, x, y)
 
     def drag(self, x, y, dx, dy, steps=10):
@@ -517,8 +520,8 @@ class Keys:
         for state in (1, 0):
             payload = struct.pack(INPUT_FMT, 2, code, state, 1 if shift else 0, 0)
             self.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, payload))
-            time.sleep(0.15 * TIME_SCALE)
-        time.sleep(0.5 * TIME_SCALE)
+            time.sleep(0.05 * TIME_SCALE)
+        time.sleep(0.25 * TIME_SCALE)
 
     def close(self):
         self.s.close()
