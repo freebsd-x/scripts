@@ -1971,7 +1971,7 @@ def s_viewers(work):
         before = {n: open(os.path.join(pictures, n), "rb").read() for n in os.listdir(pictures)}
         v = MouseDriver(s, "imageviewer")
         titled("Beach 1.png")
-        check(on_screen(s, RED, "first") > 2500, "the folder's first picture isn't on screen")
+        wait_for(lambda: on_screen(s, RED, "first") > 2500, 10, "the folder's first picture on screen")
         v.key(106)                                                # Right
         titled("Beach 2.png")
         v.key(106)
@@ -2765,6 +2765,9 @@ def s_media(work):
                         "-f", "lavfi", "-i", "color=c=0x28C828:s=160x240:d=0.1", "-filter_complex", "hstack", "-frames:v", "1", two], check=True)
         d = AppDriver(s, "imageviewer", "--open", two)
         seen = lambda tag: (on_screen(s, RED, tag + "-r"), on_screen(s, GREEN, tag + "-g"))
+        shown = time.time() + 10 * base.TIME_SCALE
+        while min(seen("two")) < 1000 and time.time() < shown:       # (read on a thread of its own)
+            time.sleep(0.2)
         r0, g0 = seen("two")
         mouse = Pointer()
         mouse.wheel(960, 520, -WHEEL_NOTCH, 4)
