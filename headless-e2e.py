@@ -84,6 +84,7 @@ SCENARIOS = {
     "advanced-page": s_advanced_page,
     "advanced-lists": s_advanced_lists,
     "keyboard": s_keyboard,
+    "keyboard-panels": s_keyboard_panels,
     "notices-korean": s_notices_korean,
     "power-saver-lent": s_power_saver_lent,
     "wifi-all": s_wifi_all,

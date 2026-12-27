@@ -1110,8 +1110,9 @@ def s_advanced_lists(work):
 
 
 def s_keyboard(work):
-    """By the keyboard alone: the arrows move a slider and Enter doesn't; in the welcome, Esc
-    closes a list that's open, and only then the welcome."""
+    """By the keyboard alone: the arrows move a slider and Enter doesn't; in the welcome, the
+    arrows and Enter choose from a list, and Esc closes one that's open, and only then the
+    welcome; Enter on a number's + adds to it, in Settings."""
     with Session(work, "keyboard") as s:
         cp = MouseDriver(s, "colorpicker")
         value = lambda: next((t.strip() for t in cp.texts() if t.strip().startswith("V: ")), "")
@@ -1139,6 +1140,14 @@ def s_keyboard(work):
         check(lists, f"no list: {controls(w)}")
         x, y, cw, ch = lists[0][:4]
         before = len(w.texts())
+        chosen = lambda: next(c[5] for c in controls(w) if c[4] == "Dropdown")
+        was = chosen()
+        w.ptr.click(w.ox + x + cw // 2, w.oy + y + ch // 2)
+        wait_for(lambda: len(w.texts()) > before, 5, "the list to open")
+        w.key(108)                                              # Down: the one after what's chosen
+        w.enter()
+        wait_for(lambda: len(w.texts()) == before and chosen() != was, 5, f"another to be chosen than {was}: {chosen()}")
+        x, y, cw, ch = next(c for c in controls(w) if c[4] == "Dropdown")[:4]
         w.ptr.click(w.ox + x + cw // 2, w.oy + y + ch // 2)
         wait_for(lambda: len(w.texts()) > before, 5, "the list to open")
         w.key(1)
@@ -1147,6 +1156,75 @@ def s_keyboard(work):
         check(w.p.poll() is None, "Esc in a list ended the setup")
         w.key(1)
         wait_for(lambda: w.p.poll() is not None, 10, "Esc to skip the setup")
+
+        st = MouseDriver(s, "settings_app", "--open", "mouse")
+        wait_for(lambda: "Pointer Speed" in {t.strip() for t in st.texts()}, 10, f"the page: {st.texts()[:40]}")
+        speed = lambda: [t.strip() for t in st.texts() if re.fullmatch(r"\d+", t.strip())]
+        was = speed()
+        check(len(was) == 1, f"which is the speed? {was}")
+        for _ in range(60):
+            if keyboard_on(st) == "+":
+                break
+            st.tab()
+        check(keyboard_on(st) == "+", f"Tab doesn't come to the +: {controls(st)}")
+        st.enter()
+        wait_for(lambda: speed() == [str(int(was[0]) + 1)], 5, f"Enter to add to {was}: {speed()}")
+        st.tab(shift=True)                                      # the −
+        st.enter()
+        wait_for(lambda: speed() == was, 5, f"and to take from it: {speed()}")
+
+
+def s_keyboard_panels(work):
+    """The desktop's own panels by the keyboard: Enter on an app of the taskbar opens it; in Quick
+    Settings Tab stays in the panel; a right-click menu over Start has the arrows, Enter and
+    Esc, and Start stays."""
+    with Session(work, "keyboard-panels") as s:
+        d = MouseDriver(s, "xshell")
+        names = lambda: [c[6] for c in controls(d)]
+        wait_for(lambda: any(n.startswith("Calculator") or n.startswith("Files") for n in names()), 15, f"the taskbar: {names()}")
+        app = next(i for i, n in enumerate(names()) if n.startswith("Calculator") or n.startswith("Files"))
+        name = names()[app]
+        launched = lambda: s.read_log("xshell").count("Launching: ")
+        n = launched()
+        for _ in range(app + 1):                                # (nothing's been clicked: from the first)
+            d.tab()
+        d.enter()
+        wait_for(lambda: launched() > n, 8, f"Enter to open {name}")
+        time.sleep(1.5 * base.TIME_SCALE)
+
+        quick_tiles(s, d)
+        inside = lambda: "Choose the tiles" in names()
+        seen = []
+        while len(seen) < 60 and (not seen or seen[-1] != seen[0] or len(seen) == 1):      # round, back to its first
+            d.tab()
+            seen.append(keyboard_on(d))
+        check("Choose the tiles" in seen and "Brightness" in seen, f"Tab doesn't go through Quick Settings: {seen}")
+        check(len(seen) < 60 and "Start" not in seen, f"Tab left Quick Settings: {seen}")
+        d.key(1)
+        wait_for(lambda: not inside(), 5, "Esc to close Quick Settings")
+
+        start = lambda: any(t.startswith("All apps") for t in d.texts())
+        x, y, w, h = next(c for c in controls(d) if c[6] == "Start")[:4]
+        d.ptr.click(d.ox + x + w // 2, d.oy + y + h // 2)
+        wait_for(start, 8, f"Start: {d.texts()[:40]}")
+        menu = lambda: any(t in ("Pin to Taskbar", "Unpin from Taskbar") for t in d.texts())
+
+        def right():
+            x, y = d.where("Calculator")
+            d.ptr.to(x, y)
+            d.ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT + 1, 1)
+            d.ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT + 1, 0)
+            wait_for(menu, 5, "the menu")
+
+        right()
+        d.key(1)
+        wait_for(lambda: not menu(), 5, "Esc to close the menu")
+        check(start(), "Esc closed Start with the menu")
+        right()
+        n = launched()
+        d.key(102)                                              # Home: Open
+        d.enter()
+        wait_for(lambda: launched() > n, 8, "Enter to choose Open")
 
 
 def s_notices_korean(work):
