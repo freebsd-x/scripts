@@ -796,7 +796,7 @@ def s_code(work):
     with Session(work, "code") as s:
         d = MouseDriver(s, "code", env=sdk)
         shows(d, "Makefile", "the folder's files")
-        d.press(lambda t: t.endswith("src") and "\u25b8" in t)
+        d.press(lambda t: t.endswith("src") and "\u25b6" in t)
         d.press("main.c")
         shows(d, "return missing;", "the file")
         shows(d, "Ln 1, Col 1", "where the caret is")
