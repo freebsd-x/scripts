@@ -15,6 +15,7 @@ class FakeWebServer:
         by_cookie = by_cookie or {}       # path -> (cookie, page if sent, page if not)
         self.posts = []   # (path, content type, body) of each form sent
         self.redirects = {}   # path -> where a 302 sends it
+        self.unchanged = []   # paths answered 304: the one kept is still good (by their ETag in `headers`)
         delays = delays or {}
         headers = headers or {}   # path -> [(name, value)] more headers it's answered with
         trickle = trickle or {}   # path -> bytes sent each tenth of a second (a slow download)
@@ -72,6 +73,14 @@ class FakeWebServer:
                     self.path = self.path.split("?")[0]   # a form's query: the page all the same
                 if self.path in pages:
                     kind, body = pages[self.path]
+                    tag = dict(headers.get(self.path, [])).get("ETag")
+                    if tag and self.headers.get("If-None-Match") == tag:
+                        outer.unchanged.append(self.path)
+                        self.send_response(304)
+                        for name, value in headers[self.path]:
+                            self.send_header(name, value)
+                        self.end_headers()
+                        return
                     self.send_response(200)
                     for c in set_cookies.get(self.path, []):
                         self.send_header("Set-Cookie", c)

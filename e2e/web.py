@@ -367,6 +367,79 @@ def s_webcookies(work):
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
 
 
+def s_webcache(work):
+    """A page's files kept between visits, as their server allows: one good for an hour
+    isn't asked for again; one to be checked is, and its 304 is enough; a private one and
+    the page itself come anew each time. Another site's page doesn't find them, and the
+    Browser's settings clear them."""
+    GREEN, BLUE = (40, 180, 90), (40, 40, 220)
+    box = lambda c: f"document.body.insertAdjacentHTML('beforeend','<div style=\"width:300px;height:100px;background:rgb({c})\"></div>')".encode()
+    page = b"<!doctype html><title>Kept</title><link rel=stylesheet href=/check.css><body style=margin:0><div id=c></div><script src=/hour.js></script><script src=/mine.js></script>"
+    site = FakeWebServer(
+        extra={"/page": ("text/html", page), "/hour.js": ("text/javascript", box("40,180,90")),
+               "/check.css": ("text/css", b"#c{width:300px;height:100px;background:rgb(40,40,220)}"), "/mine.js": ("text/javascript", box("230,200,40"))},
+        headers={"/page": [("Cache-Control", "max-age=3600")], "/hour.js": [("Cache-Control", "public, max-age=3600")],
+                 "/check.css": [("Cache-Control", "no-cache"), ("ETag", '"v1"')], "/mine.js": [("Cache-Control", "private, max-age=3600")]})
+    local = f"http://localhost:{site.port}"
+    site.pages["/elsewhere"] = ("text/html", f"<!doctype html><title>Other</title><body style=margin:0><script src='{local}/hour.js'></script>".encode())
+    YELLOW = (230, 200, 40)
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "webcache") as s:
+            s.shell()
+            kept = os.path.join(s.home, ".cache", "freebsdx", "web")
+            files = lambda: [f for f in os.listdir(kept) if not f.endswith(".part")] if os.path.isdir(kept) else []
+            view = lambda url: s.start("xwebview", [os.path.join(base.OUT, "xwebview"), url])
+            def visit(url, tag, colours):
+                # What was asked for, once the page is all there; then its window closed.
+                # (The tab open when the last one ended would come back behind it.)
+                for f in glob.glob(s.home + "/.local/share/**/session", recursive=True):
+                    os.unlink(f)
+                asked = len(site.requests)
+                p = view(url)
+                for i, c in enumerate(colours):
+                    wait_for(lambda: on_screen(s, c, f"{tag}{i}") > 1000, 30, f"{tag}: colour {c}")
+                p.terminate()
+                wait_for(lambda: on_screen(s, colours[0], f"{tag}-gone") < 100, 10, f"{tag}: the window to close")
+                return site.requests[asked:]
+            all_three = (GREEN, BLUE, YELLOW)
+            first = visit(local + "/page", "first", all_three)
+            check(all(first.count(p) == 1 for p in ("/page", "/hour.js", "/check.css", "/mine.js")), f"the first visit asked for {first}")
+            wait_for(lambda: len(files()) == 2, 10, f"two files kept: {files()}")
+            check(oct(os.stat(kept).st_mode & 0o777) == "0o700", "others can read the folder")
+            again = visit(local + "/page", "again", all_three)
+            check("/hour.js" not in again, f"asked for again: {again}")
+            check(all(again.count(p) == 1 for p in ("/page", "/check.css", "/mine.js")), f"the second visit asked for {again}")
+            check(site.unchanged == ["/check.css"], f"answered 304: {site.unchanged}")
+            # Another site's page (127.0.0.1's) with the first's file: not told it's here.
+            other = visit(f"http://127.0.0.1:{site.port}/elsewhere", "other", (GREEN,))
+            check("/hour.js" in other, f"another site's page found the kept one: {other}")
+            wait_for(lambda: len(files()) == 3, 10, f"its own copy: {files()}")
+
+            # Cleared from the Browser's settings.
+            b = MouseDriver(s, "browser", local + "/page")
+            shown = lambda: [t.strip() for t in b.texts()]
+            says = lambda what: wait_for(lambda: any(what in x for x in shown()), 8, f"{what!r} shown: {shown()[-24:]}")
+            wait_for(lambda: on_screen(s, GREEN, "b0") > 1000, 20, "the page in the Browser")
+            time.sleep(1.0 * base.TIME_SCALE)
+            check(len(files()) == 3, f"before clearing: {files()}")
+            b.press("Favourites")
+            says("Favourites")
+            b.press("Settings")
+            says("Clear saved files")
+            b.press("Clear saved files")
+            says("Saved files cleared")
+            on_screen(s, GREEN, "settings")                     # (a picture, to look at)
+            wait_for(lambda: not files(), 5, f"none left: {files()}")
+            b.c.close()
+            check(kill_session(os.path.join(base.OUT, "browser")) >= 1, "the Browser's process")
+            wait_for(lambda: on_screen(s, GREEN, "b-gone") < 100, 15, "the Browser to close")
+            check("/hour.js" in visit(local + "/page", "after", all_three), "not asked for after clearing")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_webscript(work):
     """A page's own JavaScript runs on our engine, sandboxed: a module (through an import
     map, with an async generator and await) builds part of the page as a custom element
