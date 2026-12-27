@@ -1041,9 +1041,21 @@ def s_advanced_lists(work):
         press("Show Keys for remote login")
         rows = lambda: [c for c in controls(st) if c[6] == "Remove same@name"]
         wait_for(lambda: len(rows()) == 2, 5, f"both keys: {controls(st)[:60]}")
-        press("Remove same@name")
+        st.tab()                                                # (from Show: the first's Remove)
+        st.enter()
         wait_for(lambda: has("Remove this key?"), 5, "the question")
-        st.tab()                                                # (among its answers, not in the window behind)
+        # What's behind it hears nothing: Enter isn't its Remove again, nor is anything typed there.
+        st.enter()
+        st.type("abc")
+        check([t.strip() for t in st.texts()].count("Remove this key?") == 1, "asked twice: Enter pressed what's behind the question")
+        check(not any("abc" in t for t in st.texts()), f"typed behind the question: {st.texts()[:20]}")
+        check(len(rows()) == 2, "removed without an answer")
+        st.tab()                                                # among its answers, not in the window behind
+        st.enter()                                              # Cancel
+        wait_for(lambda: not has("Remove this key?"), 5, "Cancel to close it")
+        st.enter()                                              # the keyboard's where it was
+        wait_for(lambda: has("Remove this key?"), 5, "the question again, by Enter alone")
+        st.tab()
         st.tab()                                                # Cancel, Remove
         st.enter()
         wait_for(lambda: len(rows()) == 1, 5, f"one key left: {controls(st)[:60]}")
@@ -1095,6 +1107,46 @@ def s_advanced_lists(work):
         kb.enter()
         wait_for(lambda: not there("bbb"), 5, f"Enter to remove the one the keyboard was on: {kb.texts()[:80]}")
         check(there("ccc"), f"another was removed: {kb.texts()[:80]}")
+
+
+def s_keyboard(work):
+    """By the keyboard alone: the arrows move a slider and Enter doesn't; in the welcome, Esc
+    closes a list that's open, and only then the welcome."""
+    with Session(work, "keyboard") as s:
+        cp = MouseDriver(s, "colorpicker")
+        value = lambda: next((t.strip() for t in cp.texts() if t.strip().startswith("V: ")), "")
+        sliders = lambda: [c for c in controls(cp) if c[4] == "Slider"]
+        wait_for(lambda: len(sliders()) == 3 and value(), 10, f"the sliders: {controls(cp)}")
+        x, y, w, h = sliders()[2][:4]
+        cp.ptr.click(cp.ox + x + w // 2, cp.oy + y + h // 2)
+        time.sleep(0.3 * base.TIME_SCALE)
+        cp.tab()
+        cp.tab(shift=True)                                      # on it
+        number = lambda: int(re.sub(r"\D", "", value()))
+        was = number()
+        cp.key(107)                                             # End
+        wait_for(lambda: number() == 100, 5, f"End to take it from {was} to its end: {value()}")
+        cp.key(105)                                             # Left
+        wait_for(lambda: number() == 95, 5, f"an arrow to move it: {value()}")
+        cp.enter()
+        cp.key(57)
+        check(number() == 95, f"Enter moved it: {value()}")
+        cp.close()
+
+        w = MouseDriver(s, "welcome", "--open", "again")
+        wait_for(lambda: any(t.strip() == "Step 1 of 7" for t in w.texts()), 10, f"the welcome: {w.texts()[:20]}")
+        lists = [c for c in controls(w) if c[4] == "Dropdown"]
+        check(lists, f"no list: {controls(w)}")
+        x, y, cw, ch = lists[0][:4]
+        before = len(w.texts())
+        w.ptr.click(w.ox + x + cw // 2, w.oy + y + ch // 2)
+        wait_for(lambda: len(w.texts()) > before, 5, "the list to open")
+        w.key(1)
+        wait_for(lambda: len(w.texts()) == before, 5, f"Esc to close the list: {w.texts()[:40]}")
+        time.sleep(0.5 * base.TIME_SCALE)
+        check(w.p.poll() is None, "Esc in a list ended the setup")
+        w.key(1)
+        wait_for(lambda: w.p.poll() is not None, 10, "Esc to skip the setup")
 
 
 def s_notices_korean(work):
