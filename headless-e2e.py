@@ -93,6 +93,7 @@ SCENARIOS = {
     "refresh-rate": s_refresh_rate,
     "notes-helper": s_notes_helper,
     "settings-korean": s_settings_korean,
+    "licences": s_licences,
     "chime": s_chime,
     "update-notice": s_update_notice,
     "update-daily": s_update_daily,

@@ -730,6 +730,40 @@ def s_notes_helper(work):
     wait_for(lambda: not any(started_at(p) != "gone" for p in last), 12, "it to end with the desktop")
 
 
+def s_licences(work):
+    """Settings > Licences: a part that's found by name shows its licence's text on the page,
+    read from inside the sandbox, and another of its licences when that's chosen."""
+    root = "/usr/local/share/licenses"
+    def words(part, name):
+        with open(os.path.join(root, part, name), errors="replace") as f:
+            return next((l.strip() for l in f if len(l.strip()) > 20), "")
+    part, first, second = next(((d, *t[:2]) for d in sorted(os.listdir(root))
+                                for t in [sorted(n for n in os.listdir(os.path.join(root, d)) if n not in ("LICENSE", "catalog.mk", "NA"))]
+                                if len(t) == 2 and re.fullmatch(r"[a-z]{4,}-[0-9.]+", d)
+                                and words(d, t[0]) and words(d, t[1]) and words(d, t[0]) != words(d, t[1])), (None,) * 3)
+    check(part, "no installed part with two licences")
+    name = part.rsplit("-", 1)[0]
+    with Session(work, "licences") as s:
+        s.shell()
+        st = MouseDriver(s, "settings_app", "--open", "licences")
+        def shown(what):
+            wait_for(lambda: st.screen() and what in s.read_log("settings_app").rsplit("[ui-dump] begin", 1)[1], 6, f"{what!r} on the page")
+        st.press("Find a part or a licence", wait=6)
+        st.type(name)
+        time.sleep(0.6 * base.TIME_SCALE)
+        x, y = max(((x, y) for x, y, t in st.screen() if t.strip() == name), key=lambda p: p[1])
+        st.ptr.double_click(st.ox + x + 5, st.oy + y + 6)
+        shown(f"{name} · {first}")
+        w, h = st.size()
+        st.ptr.wheel(st.ox + int(w * 0.95), st.oy + h // 2, base.WHEEL_NOTCH, 40)
+        shown(words(part, first)[:20])
+        st.press(second)
+        shown(f"{name} · {second}")
+        shown(words(part, second)[:20])
+        check("can't be read" not in " ".join(st.texts()), "a text couldn't be read")
+        st.close()
+
+
 def s_settings_korean(work):
     """Settings on a Korean desktop: what it puts together itself (the battery's line, the day,
     the question before a restart, what's wrong with a new account) is in Korean too."""
