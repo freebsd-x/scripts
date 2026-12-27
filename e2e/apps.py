@@ -870,15 +870,26 @@ def s_code(work):
             d.press("Counter")
             answer_picker(shell, apps)
             shows(d, "// Counter: the smallest whole app", "the example's own file")
+
+            # A new app of the person's own name, from the starter.
+            d.press("Examples")
+            d.press("The new app's name")
+            d.type("Diary")
+            d.press("New App")
+            answer_picker(shell, apps)
+            shows(d, "// Diary:", "the new app's own file")
         copy = os.path.join(apps, "Counter-2")
         check(not os.listdir(os.path.join(apps, "Counter")), "it was copied over what was there")
         check(os.access(os.path.join(copy, "bundle.sh"), os.X_OK), "its script doesn't run")
         given = os.path.join(ROOT, "sdk", "xkit", "examples", "counter", "src", "main.cc")
         check(open(os.path.join(copy, "src", "main.cc")).read() == open(given).read(), "the copy isn't the same")
+        check(sorted(n for n in os.listdir(os.path.join(apps, "Diary")) if n[0] != ".") == ["Diary.xapp", "README.md", "bundle.sh", "meson.build", "src"],
+              f"what's in the new app: {os.listdir(os.path.join(apps, 'Diary'))}")
+        shows(d, "Install", "that it can be installed")
         time.sleep(1.0 * base.TIME_SCALE)                         # (what it remembers is kept within half a second)
         d.close()
         d = MouseDriver(s, "code", env=sdk)
-        shows(d, "Counter-2", "the same project the next time")
+        shows(d, "Diary", "the same project the next time")
         d.close()
 
 
