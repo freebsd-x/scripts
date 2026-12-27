@@ -1528,7 +1528,7 @@ def s_contextmenu(work):
 
             svgs = site.requests.count("/cm.svg")
             right_click(image)                                  # the image, in a tab of its own
-            menu_has("Open image in new tab", "Copy image address")
+            menu_has("Open image in new tab", "Copy image address", "Download image")
             menu_press("Open image in new tab")
             wait_for(lambda: site.requests.count("/cm.svg") > svgs, 15, "the image opened in a new tab")
 
