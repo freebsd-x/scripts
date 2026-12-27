@@ -155,6 +155,21 @@ def s_maps(work):
         wait_for(lambda: any(re.fullmatch(r"[\d.]+ k?m", t) and t != "0 m" for t in m.texts()), 6, f"the distance in {m.texts()[:40]}")
         m.press("Undo")
         shows("0 m", "the last point taken back")
+        # And by the keyboard: Enter marks the map's middle, the arrows move the map.
+        m.press("Start Again")
+        m.key(106)                                                # Right (the keyboard is the map's)
+        m.enter()
+        for _ in range(3):
+            m.key(108)                                            # Down
+        m.enter()
+        wait_for(lambda: any(t.startswith("1.  ") for t in m.texts()), 6, f"a distance between two points: {m.texts()[:40]}")
+        for _ in range(30):                                       # on a button Enter is the button's
+            if keyboard_on(m) == "Undo":
+                break
+            m.tab()
+        check(keyboard_on(m) == "Undo", f"Tab doesn't reach Undo: {keyboard_on(m)}")
+        m.enter()
+        shows("0 m", "the last point taken back by the keyboard")
         m.close()
 
 
@@ -1598,6 +1613,8 @@ def s_players(work):
         shows(v, "Part 10.mkv", "the videos of the folder")
         names = [t for t in v.texts() if t.startswith("Part")]
         check(names == ["Part 1.mkv", "Part 2.mkv", "Part 10.mkv"], f"in their order: {names}")
+        v.tab()
+        check(keyboard_on(v) == "Show or hide the list of videos", f"Tab doesn't begin at the top bar: {keyboard_on(v)}")
         v.press("Part 1.mkv")
         shows(v, "\ubc14\ub2e4\uac00", "the old Korean subtitles")
         for _ in range(4):
@@ -1757,6 +1774,8 @@ def s_viewers(work):
         p.close()
         p = MouseDriver(s, "pdfviewer", "--open", pdf)
         shows(p, "from page 3", "where it was left")
+        p.tab()                                                   # (nothing pressed yet: from the first)
+        check(keyboard_on(p) == "Show or hide the side panel", f"Tab doesn't begin at the top bar: {keyboard_on(p)}")
         # Esc closes the question about the page; in full screen Tab brings the bar, and
         # Enter presses what it's on.
         p.key(34, ctrl=True)                                      # Ctrl+G
@@ -2210,6 +2229,35 @@ def s_terminal_clipboard(work):
             wait_for(lambda: any(l.endswith("echo again clipword") for l in lines()), 5, f"Ctrl+Shift+V to paste it: {lines()[-8:]}")
             t.enter()
             wait_for(lambda: "again clipword" in lines(), 5, f"the pasted line run: {lines()[-8:]}")
+
+            # Two panes: Ctrl+Shift+Right and Left move the divider, and only that.
+            t.press(lambda x: x.startswith("\u229f"))
+            time.sleep(1.5 * base.TIME_SCALE)
+            pw, ph = t.size()
+
+            def wide(tag):
+                """How many columns the left pane has, as its shell sees it."""
+                t.ptr.click(t.ox + pw // 8, t.oy + ph // 2)
+                t.type(f"echo {tag} $(stty size)")
+                t.enter()
+                found = lambda: [m.group(1) for l in lines() if (m := re.fullmatch(rf"{tag} \d+ (\d+)", l))]
+                wait_for(found, 6, f"the pane's size: {lines()[-12:]}")
+                return int(found()[-1])
+
+            half = wide("first")
+            for _ in range(4):
+                t.key(106, shift=True, ctrl=True)
+            time.sleep(0.8 * base.TIME_SCALE)
+            more = wide("second")
+            check(more > half + 5, f"Ctrl+Shift+Right doesn't move the divider: {half} columns, then {more}")
+            for _ in range(4):
+                t.key(105, shift=True, ctrl=True)
+            time.sleep(0.8 * base.TIME_SCALE)
+            back = wide("third")
+            check(abs(back - half) <= 1, f"Ctrl+Shift+Left doesn't move it back: {half}, {more}, {back}")
+            t.press("\u2715")                                      # one pane again
+            time.sleep(1.0 * base.TIME_SCALE)
+            t.ptr.click(t.ox + pw // 4, t.oy + ph // 2)
 
             # A drag over part of a line, then Ctrl+Shift+C, copies that part (it was the
             # whole screen).
