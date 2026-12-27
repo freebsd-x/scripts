@@ -3111,7 +3111,7 @@ def s_web_tab(work):
     a box, the arrows go through radio buttons, Enter presses a button once however long it's
     held and follows a link; a page's script can keep the Tab, and give the keyboard to what
     it likes. Up, Down, Home and End go by lines in a text area. A script is told what's selected in
-    one, once its own button has the keyboard too, and what it selects then is typed over."""
+    one, once its own button has the keyboard too, and when that changes; what it selects is typed over."""
     RING = (0, 95, 204)
     page = b"""<!doctype html><title>Tab</title><body style='margin:20px;background:rgb(240,240,240)'>
 <a id=one href=/one>one</a> <a id=nowhere>nowhere</a> <a id=gone href=/x style='display:none'>x</a>
@@ -3153,6 +3153,10 @@ $('bold').addEventListener('click', () => {
   t.setSelectionRange(a + 2, b + 2);
   t.focus();
 });
+let told = [];                                               // F9: what the page was told since the last
+for (const type of ['select', 'selectionchange'])
+  document.addEventListener(type, (e) => told.push(type + ' ' + e.target.id + ' ' + e.target.selectionStart + '-' + e.target.selectionEnd));
+$('area').addEventListener('keydown', (e) => { if (e.key === 'F9') { say('told ' + told.join(', ')); told = []; } });
 $('area').addEventListener('keydown', (e) => { if (e.key === 'F8') say('caret ' + $('area').selectionStart + ' ' + $('area').selectionEnd); });
 </script>"""
     done = b"<!doctype html><title>One</title><body style='margin:0;background:rgb(40,180,90)'><p>one"
@@ -3252,6 +3256,15 @@ $('area').addEventListener('keydown', (e) => { if (e.key === 'F8') say('caret ' 
             says(["caret 9 13"], lambda: b.key(66), "what the script selected")
             b.type("k")
             says(["caret 10 10"], lambda: b.key(66), "a letter typed over it")
+
+            # And it's told when that changes: with the keys, and with the caret alone.
+            b.key(67)
+            wait_for(lambda: said()[-1].startswith("told "), 5, f"what the page was told: {said()[-3:]}")
+            b.key(102, shift=True)
+            says(["told select area 7-10, selectionchange area 7-10"], lambda: b.key(67), "Shift+Home")
+            b.key(107)
+            says(["told selectionchange area 12-12"], lambda: b.key(67), "End")
+            says(["told "], lambda: b.key(67), "nothing moved")
     finally:
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
         site.close()
