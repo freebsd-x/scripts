@@ -5781,7 +5781,7 @@ def s_removals_asked(work):
     home = os.path.join(work, "removals-asked", "home")
     app = os.path.join(data_of(home, "apps"), "Pebble.xapp")
     data = data_of(home, "org.example.pebble", "notes.txt")
-    key = os.path.join(data_of(home, "package-trust"), "keys", "oak.pub")
+    key = data_of(home, "desktop", "package-trust", "keys", "oak.pub")
     font = os.path.join(home, ".fonts", "AAOak.ttf")
     for path, text in ((os.path.join(app, "manifest.json"), '{"name": "Pebble", "identifier": "org.example.pebble", "version": "1.0", "executable": "run"}'),
                        (os.path.join(app, "run"), "#!/bin/sh\nexec sleep 600\n"), (data, "kept"),
