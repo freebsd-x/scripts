@@ -68,7 +68,20 @@ def s_capture(work):
 
         # Deleted from its preview.
         bar.press("Delete")
-        wait_for(lambda: not pictures(), 8, "Delete to delete it")
+        shows("Delete this picture?")
+        check(pictures(), "deleted before it was said yes to")
+        dialog_cancel(bar)
+        time.sleep(0.8 * base.TIME_SCALE)
+        check(len(pictures()) == 1, "deleted after Cancel")
+        send(35)
+        bar.press("Take Picture")
+        taken(2)
+        bar.press("Delete")
+        shows("Delete this picture?")
+        bar.press("Delete")
+        wait_for(lambda: len(pictures()) == 1, 8, "Delete to delete it")
+        check(pictures() == [whole], "another picture than the one shown was deleted")
+        os.unlink(whole)
 
         # Esc leaves; nothing is taken.
         send(35)

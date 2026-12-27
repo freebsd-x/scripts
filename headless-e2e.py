@@ -206,6 +206,7 @@ SCENARIOS = {
     "editor-tabs": s_editor_tabs,
     "app-settings": s_app_settings,
     "app-system": s_app_system,
+    "removals-asked": s_removals_asked,
     "own-data": s_own_data,
     "players": s_players,
     "viewers": s_viewers,

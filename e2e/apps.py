@@ -5775,6 +5775,64 @@ def s_assistant_close(work):
             c.close()
 
 
+def s_removals_asked(work):
+    """App Manager's Remove, for an app and for a signing key, and Font Manager's Remove Font ask
+    first: nothing goes on Cancel, only the one meant on Remove, and the app's data stays."""
+    home = os.path.join(work, "removals-asked", "home")
+    app = os.path.join(data_of(home, "apps"), "Pebble.xapp")
+    data = data_of(home, "org.example.pebble", "notes.txt")
+    key = os.path.join(data_of(home, "package-trust"), "keys", "oak.pub")
+    font = os.path.join(home, ".fonts", "AAOak.ttf")
+    for path, text in ((os.path.join(app, "manifest.json"), '{"name": "Pebble", "identifier": "org.example.pebble", "version": "1.0", "executable": "run"}'),
+                       (os.path.join(app, "run"), "#!/bin/sh\nexec sleep 600\n"), (data, "kept"),
+                       (key, "untrusted comment: Oak\nRWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3\n")):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+    os.chmod(os.path.join(app, "run"), 0o755)
+    os.makedirs(os.path.dirname(font), exist_ok=True)
+    shutil.copy("/usr/local/share/fonts/dejavu/DejaVuSerif.ttf", font)
+
+    with Session(work, "removals-asked") as s:
+        def asked(d, press, question, yes, path):
+            press()
+            wait_for(lambda: question in d.texts(), 6, f"{question!r} in {d.texts()[:40]}")
+            check(os.path.exists(path), f"{path} went before it was said yes to")
+            dialog_cancel(d)
+            time.sleep(0.8 * base.TIME_SCALE)
+            check(os.path.exists(path) and question not in d.texts(), f"{path} after Cancel")
+            press()
+            wait_for(lambda: question in d.texts(), 6, f"{question!r} again")
+            x, y = [(x, y) for x, y, t in d.screen() if t.strip() == yes][-1]        # (the question's, over the window)
+            d.ptr.click(d.ox + x + 5, d.oy + y + 6)
+            wait_for(lambda: not os.path.exists(path), 10, f"{path} to go")
+
+        def named(d, name):
+            def press():
+                wait_for(lambda: control_at(s, d, name), 8, f"{name}: {[c[6] for c in controls(d)]}")
+                x, y = control_at(s, d, name)
+                d.ptr.click(d.ox + x, d.oy + y)
+            return press
+        m = MouseDriver(s, "appmanager")
+        asked(m, named(m, "Remove Pebble"), "Uninstall Pebble?", "Remove", app)
+        check(os.path.exists(data), "the app's data went too")
+        asked(m, named(m, "Remove Oak"), "Remove this key?", "Remove", key)
+
+        f = MouseDriver(s, "fontmanager")
+        wait_for(lambda: any("DejaVu Serif" in t for t in f.texts()), 15, f"the fonts: {f.texts()[:30]}")
+        for row in [t for t in f.texts() if "DejaVu Serif" in t][:4]:                 # (the system's own of that name beside it)
+            f.press(row)
+            time.sleep(0.4 * base.TIME_SCALE)
+            f.press("Remove Font")
+            time.sleep(0.5 * base.TIME_SCALE)
+            if "Remove this font?" in f.texts():
+                break
+        check("Remove this font?" in f.texts(), f"no question for the user's font: {f.texts()[:40]}")
+        dialog_cancel(f)
+        time.sleep(0.6 * base.TIME_SCALE)
+        asked(f, lambda: f.press("Remove Font"), "Remove this font?", "Remove Font", font)
+
+
 def s_app_system(work):
     """Settings > Apps > Installed Apps: every app, with what it keeps; one that can't be
     used says why and can be removed; an app is reset (its data, cache and settings
