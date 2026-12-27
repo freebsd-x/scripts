@@ -2713,6 +2713,69 @@ def s_select(work):
         site.close()
 
 
+def s_web_scroll(work):
+    """A box on a page with more in it than it shows (overflow: auto) scrolls by itself: the wheel over it
+    turns it, and at its end the page; what's clicked is what's seen there; its bar is dragged; scripts
+    read and set scrollTop, and hear scroll; what's out of it isn't drawn."""
+    PINK, RED, GREEN, BLUE = (230, 60, 160), (220, 40, 40), (40, 180, 80), (40, 90, 220)
+    page = ("<!doctype html><title>Scroll</title><body style='margin:0;background:#fff'>"
+            f"<div style='height:20px;background:rgb{PINK}'></div>"
+            "<div id=box style='overflow:auto;width:400px;height:200px;margin:20px 40px'>"
+            f"<div id=red style='height:200px;background:rgb{RED}'></div><div id=green style='height:200px;background:rgb{GREEN}'></div>"
+            f"<div style='position:relative;height:200px'><div id=blue style='position:absolute;left:0;top:0;width:400px;height:200px;background:rgb{BLUE}'></div></div></div>"
+            "<div style='height:3000px'></div>"
+            "<script>const $ = (id) => document.getElementById(id), box = $('box');"
+            "const say = (...w) => console.log('webscr: ' + w.join(' '));"
+            "for (const id of ['red', 'green', 'blue']) $(id).onclick = (e) => say(id, Math.round(box.scrollTop), Math.round($(id).getBoundingClientRect().top - box.getBoundingClientRect().top));"
+            "box.addEventListener('scroll', () => say('box', Math.round(box.scrollTop)));"
+            "addEventListener('scroll', () => say('page', Math.round(scrollY)));"
+            "say('sizes', box.scrollHeight, box.clientHeight);"
+            "onkeydown = (e) => { if (e.key === 'g') box.scrollTop = 200; if (e.key === 'b') $('blue').scrollIntoView(); };</script>").encode()
+    site = FakeWebServer(extra={"/scr": ("text/html", page)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-scroll") as s:
+            s.shell()
+            b = MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/scr")
+            wait_for(lambda: on_screen(s, RED, "scr0") > 15000, 20, "the box, its first part shown")
+            time.sleep(1.0 * base.TIME_SCALE)
+            said = lambda: re.findall(r"webscr: ([^\n]*)", s.read_log("browser"))
+            says = lambda want, why: wait_for(lambda: said()[-1:] == [want], 5, f"{why}: said {said()[-4:]}, not {want}")
+            check("sizes 600 200" in said(), f"how large what's in it is: {said()}")
+            check(on_screen(s, GREEN, "scr1") == 0 and on_screen(s, BLUE, "scr1") == 0, "what's further down in the box is drawn outside it")
+            x, y = centre_of(s, RED, "scr1")
+
+            # The wheel over it: the box goes, not the page.
+            b.ptr.wheel(x, y, WHEEL_NOTCH, 1)
+            wait_for(lambda: said()[-1].startswith("box "), 5, f"the box turned: {said()[-3:]}")
+            check(int(said()[-1].split()[1]) > 0 and not any(t.startswith("page") for t in said()), f"only the box is scrolled: {said()}")
+            b.ptr.wheel(x, y, WHEEL_NOTCH, 12)
+            wait_for(lambda: "box 400" in said(), 5, f"to its end: {said()[-4:]}")
+            wait_for(lambda: any(t.startswith("page") for t in said()), 5, f"and then the page: {said()[-4:]}")
+            b.ptr.wheel(x, y + 300, -WHEEL_NOTCH, 40)
+            wait_for(lambda: [t for t in said() if t.startswith("page")][-1:] == ["page 0"], 5, f"the page back at its top: {said()[-4:]}")
+
+            # A positioned box in it, come into view with the rest, is what a click there is on.
+            wait_for(lambda: on_screen(s, BLUE, "scr2") > 15000 and on_screen(s, RED, "scr2") == 0, 5, "the last part in the box")
+            b.ptr.click(x, y)
+            says("blue 400 0", "a click on what's shown there now")
+            # A script's own.
+            b.key(34, "g")                                            # (g)
+            says("box 200", "scrollTop set")
+            wait_for(lambda: on_screen(s, GREEN, "scr3") > 15000, 5, "the middle part")
+            b.ptr.click(x, y)
+            says("green 200 0", "a click there")
+            b.key(48, "b")                                            # (b)
+            wait_for(lambda: "box 400" in said()[-3:], 5, f"scrollIntoView, of what's in the box: {said()[-4:]}")
+            # Its bar: from the end up to the start.
+            b.ptr.drag(x + 196, y + 60, 0, -200)
+            wait_for(lambda: [t for t in said() if t.startswith("box")][-1:] == ["box 0"], 5, f"the bar dragged up: {said()[-4:]}")
+            b.close()
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_web_selection(work):
     """What's selected on a page, its scripts see: getSelection says what and from where to where, in
     the page's own text (its spaces and letters, not as drawn), with selectionchange as it changes;
