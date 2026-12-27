@@ -833,6 +833,27 @@ def s_code(work):
         check(open(main).read() == "int main(void) {\n    return 0;\n}", f"what's in the file: {open(main).read()!r}")
         check(sorted(os.listdir(os.path.join(project, "src"))) == ["main.c"], "something was left beside it")
 
+        # The word at the caret, in its other places too: typed once, changed in each.
+        put = os.path.join(project, "src", "names.c")
+        with open(put, "w") as f:
+            f.write("int n;\nint next;\nn = n + 1;\n")
+        d.key(25, "p", ctrl=True)
+        d.type("main.c")
+        d.enter()
+        d.press(lambda t: t.strip() == "names.c")
+        shows(d, "n = n + 1;", "the other file")
+        d.key(108)
+        d.key(108)
+        for _ in range(3):
+            d.key(32, "d", ctrl=True)
+        shows(d, "3 places", "the word's other places")
+        d.type("all")
+        d.key(31, "s", ctrl=True)
+        shows(d, "Saved names.c", "that file saved")
+        check(open(put).read() == "int all;\nint next;\nall = all + 1;\n", f"each of them changed: {open(put).read()!r}")
+        d.key(17, "w", ctrl=True)
+        os.remove(put)
+
         d.key(25, "p", ctrl=True)
         d.type("mak")
         d.enter()
