@@ -6,7 +6,7 @@ happen. Written for the ZenBook 13 (UX331UAL), but nothing in it is specific to 
 **Before you start**
 
 - Save your work: tests 3, 4 and 12 put the laptop to sleep.
-- Run `fbx-hwreport` once and keep the file it writes.
+- Run `hwreport` once and keep the file it writes.
 - For each test:
   1. Run `laptop/laptop-log.sh mark` in the Terminal.
   2. Do the test.
@@ -135,4 +135,4 @@ instead), or **n/a**.
 
 ## Afterwards
 
-Run `fbx-hwreport` again, and send both reports with your notes.
+Run `hwreport` again, and send both reports with your notes.

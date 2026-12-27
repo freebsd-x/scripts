@@ -209,5 +209,5 @@ def doctor(kind):
         out += [("a display driver (/dev/dri/card0)", os.path.exists("/dev/dri/card0"),
                  "load one, e.g. sudo kldload <folder>/xdrm.ko, then xdrm_radeon.ko"),
                 ("xsessiond runs", os.path.exists("/var/run/xsessiond.sock"), "sudo service xsessiond start"),
-                ("no desktop is in use" + (f" (pid {pid})" if pid else ""), pid is None, "stop it: fbx-stopx")]
+                ("no desktop is in use" + (f" (pid {pid})" if pid else ""), pid is None, "stop it: stopx")]
     return out
