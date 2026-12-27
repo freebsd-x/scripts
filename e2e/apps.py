@@ -6448,3 +6448,111 @@ def s_font_search(work):
         wait_for(lambda: f"Family: {family}" in f.texts(), 5, f"{family} to be picked")
         check(f"Style: {style}" in f.texts(), f"pressed {style}: {[t for t in f.texts() if t.startswith('Style')]}")
         f.close()
+
+
+def s_assistant_music(work):
+    """"Pause the music", "next song", "what's playing?", "노래 틀어줘", "다음 곡": the player
+    that is open does it, as for the keyboard's media keys, and the song's names are said
+    as they are; nothing is asked and the model isn't. With no player open it says so.
+    And sums and units ("15% of 80", "섭씨 30도는 화씨로?") are worked out here."""
+    import http.server
+    import json
+    MP = "com.freebsdx.MediaPlayer"
+    home = os.path.join(work, "assistant-music", "home")
+    songs = os.path.join(home, "Music", "Tests")
+    for d in (songs, os.path.join(home, ".config", "freebsd-x")):
+        os.makedirs(d, exist_ok=True)
+    for n, title in enumerate(("Blue Hour", "Second Light"), 1):
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", f"sine=f={220 * n}:d=120", "-metadata", f"title={title}",
+                        "-metadata", "artist=The Made Ups", "-metadata", "album=Tests", "-metadata", f"track={n}",
+                        os.path.join(songs, f"{n}.flac")], check=True, stdin=subprocess.DEVNULL)
+    with open(os.path.join(home, ".config", "freebsd-x", "media-folders"), "w") as f:
+        f.write(f"musicplayer\t{os.path.join(home, 'Music')}\n")
+
+    asked = []
+
+    class Model(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            asked.append(1)
+            data = json.dumps({"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "MODEL"}}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *a):
+            pass
+
+    def playing():
+        """What the desktop says is playing: (a player is open, playing, the title)."""
+        r = call(MP, 9)                                    # GetState
+        check(r is not None, "the desktop didn't say what is playing")
+        state = r[44:44 + 256]
+        return state[196] == 1, state[192] == 1, state[:80].split(b"\0")[0].decode()
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    with Session(work, "assistant-music", strict=True) as s:
+        try:
+            store = data_of(s.home, "com.freebsdx.assistant", "assistant")
+            os.makedirs(store, mode=0o700, exist_ok=True)
+            with open(os.path.join(store, "settings.json"), "w") as f:
+                json.dump({"server": "custom-openai", "servers": {"custom-openai": {
+                    "url": f"http://127.0.0.1:{httpd.server_address[1]}/v1", "model": "fake-model"}}}, f)
+            s.shell()
+            check(playing() == (False, False, ""), f"no player is open yet: {playing()}")
+
+            m = MouseDriver(s, "musicplayer")
+            wait_for(lambda: any("2 songs" in t for t in m.texts()), 10, f"the two songs ({m.texts()[:30]})")
+            m.press("Albums")
+            m.press("Tests")
+            wait_for(lambda: any("1.  Blue Hour" in t for t in m.texts()), 8, f"the album's songs ({m.texts()[:30]})")
+            m.press("1.  Blue Hour")
+            wait_for(lambda: playing() == (True, True, "Blue Hour"), 10, f"the first song playing: {playing()}")
+
+            app = MouseDriver(s, "assistant")
+            said = lambda: " ".join(app.texts())
+            def ask(question, answer):
+                before = said().count(answer)
+                app.ptr.click(app.ox + 300, app.where("Send")[1])
+                time.sleep(0.3 * base.TIME_SCALE)
+                app.type(question)
+                app.enter()
+                wait_for(lambda: said().count(answer) > before, 15, f"{answer!r} to {question!r} ({app.texts()[-6:]})")
+
+            ask("What's playing?", "\u201cBlue Hour\u201d by The Made Ups is playing.")
+            ask("Pause the music", "Paused.")
+            check(playing() == (True, False, "Blue Hour"), f"paused: {playing()}")
+            ask("What's playing?", "\u201cBlue Hour\u201d by The Made Ups is paused.")
+            ask("노래 틀어줘", "\u201cBlue Hour\u201d - The Made Ups 재생할게요.")
+            check(playing() == (True, True, "Blue Hour"), f"playing again: {playing()}")
+            ask("다음 곡", "다음 곡은 \u201cSecond Light\u201d - The Made Ups입니다.")
+            check(playing() == (True, True, "Second Light"), f"the next song: {playing()}")
+            ask("지금 나오는 노래 뭐야?", "지금 나오는 곡은 \u201cSecond Light\u201d - The Made Ups입니다.")
+            # (Well into a song, "previous" is its beginning, as in any player.)
+            time.sleep(4.0)
+            ask("previous song", "Starting \u201cSecond Light\u201d by The Made Ups again.")
+            check(playing() == (True, True, "Second Light"), f"the same song: {playing()}")
+
+            # Sums and units, worked out here.
+            ask("15% of 80", "It's 12.")
+            ask("12 * 7.5", "It's 90.")
+            ask("5 miles in km", "5 miles is 8.047 km.")
+            ask("80의 15%", "12입니다.")
+            ask("섭씨 30도는 화씨로?", "섭씨 30도는 화씨 86도입니다.")
+            ask("5 / 0", "You can't divide by zero.")
+
+            check(not asked, "the model was asked")
+            check("Let the Assistant" not in said(), f"something was asked first: {app.texts()[-8:]}")
+
+            # The player closed: there is none to tell.
+            m.close()
+            wait_for(lambda: not playing()[0], 10, f"the player gone: {playing()}")
+            ask("Next song", "No music player is open.")
+            ask("노래 멈춰", "열려 있는 음악 플레이어가 없어요.")
+            check(not asked, "the model was asked")
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
