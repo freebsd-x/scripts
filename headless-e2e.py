@@ -261,6 +261,7 @@ SCENARIOS = {
     "tab-keys": s_tab_keys,
     "tab-session": s_tab_session,
     "homepage": s_homepage,
+    "viewsource": s_viewsource,
     "select": s_select,
     "webpdf": s_webpdf,
     "webprint": s_webprint,

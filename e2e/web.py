@@ -2440,6 +2440,40 @@ def s_homepage(work):
         site.close()
 
 
+def s_viewsource(work):
+    """Ctrl+U opens what the page's server sent, as text in a new tab at "view-source:" and
+    its address: nothing in it is run or fetched, and Ctrl+W goes back to the page."""
+    GREEN = (40, 180, 90)
+    site = FakeWebServer(extra={"/page": ("text/html", b"<!doctype html><title>P</title><body style='margin:0;background:rgb(40,180,90)'>"
+                                                       b"<script src='/script.js'></script>"),
+                                "/script.js": ("text/javascript", b"var ran = 1;")})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "viewsource") as s:
+            s.start("xshell", [os.path.join(base.OUT, "xshell")])
+            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            time.sleep(2.0 * base.TIME_SCALE)
+            url = f"http://127.0.0.1:{site.port}/page"
+            asked = lambda path: sum(1 for r in site.requests if path in str(r))
+            b = AppDriver(s, "browser", url)
+            wait_for(lambda: on_screen(s, GREEN, "vs0") > 20000, 20, "the page")
+            wait_for(lambda: asked("/script.js") == 1, 10, "the page's script fetched")
+            b.key(22, ctrl=True)
+            wait_for(lambda: len(session_pids(os.path.join(base.OUT, "browser"))) >= 2, 20, "a tab for the source")
+            wait_for(lambda: on_screen(s, GREEN, "vs1") < 100, 20, "the source in front, not the page")
+            wait_for(lambda: on_screen(s, (255, 255, 255), "vs2") > 100000, 20, "the source's white page")
+            time.sleep(1.5 * base.TIME_SCALE)
+            check(on_screen(s, GREEN, "vs3") < 100, "the source was shown as a page")
+            check(asked("/script.js") == 1, "the source's script was fetched")
+            b.key(17, ctrl=True)
+            wait_for(lambda: on_screen(s, GREEN, "vs4") > 20000, 20, "the page again")
+            kill_session(os.path.join(base.OUT, "browser"))
+            b.c.close()
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_tab_session(work):
     """The Browser's tabs kept for later, as in Edge: a tab closed with Ctrl+W comes back
     with Ctrl+Shift+T, its history too; the tabs open when the Browser ends come back
