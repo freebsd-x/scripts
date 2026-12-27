@@ -899,6 +899,93 @@ def s_code(work):
         d.close()
 
 
+
+def s_code_git(work):
+    """Code with Git: nothing is asked of Git before the folder's authors are trusted; then
+    the changed files are listed, one is left out, and the rest are committed; a commit that
+    Git refuses says why and keeps the message."""
+    home = os.path.join(work, "code-git", "home")
+    project = os.path.join(home, "Hello")
+    os.makedirs(os.path.join(project, "src"), exist_ok=True)
+    os.makedirs(os.path.join(home, ".config", "freebsd-x"), exist_ok=True)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {"HOME": home, "GIT_CONFIG_NOSYSTEM": "1"}
+
+    def git(*args):
+        return subprocess.run(["git", "-C", project, *args], env=env, capture_output=True, text=True, check=True).stdout
+
+    def put(name, text):
+        with open(os.path.join(project, name), "w") as f:
+            f.write(text)
+
+    with open(os.path.join(home, ".gitconfig"), "w") as f:
+        f.write("[user]\n\tname = Tester\n\temail = tester@example.org\n[init]\n\tdefaultBranch = trunk\n")
+    put("src/main.c", "one\ntwo\nthree\nfour\n")
+    put("notes.txt", "a note\n")
+    git("init", "-q")
+    git("add", ".")
+    git("commit", "-qm", "First")
+    # A program that the folder's own settings have Git start.
+    started = os.path.join(home, "started")
+    put(".git/watch", f"#!/bin/sh\ntouch {started}\n")
+    os.chmod(os.path.join(project, ".git", "watch"), 0o755)
+    git("config", "core.fsmonitor", os.path.join(project, ".git", "watch"))
+    put("notes.txt", "a note\nand another\n")
+    put("new.txt", "new\n")
+    with open(os.path.join(home, ".config", "freebsd-x", "media-folders"), "w") as f:
+        f.write(f"code\t{project}\n")
+
+    def shows(d, part, what, secs=8):
+        wait_for(lambda: any(part in t for t in d.texts()), secs, f"{what} ({part!r} in {d.texts()[:40]})")
+
+    with Session(work, "code-git") as s:
+        d = MouseDriver(s, "code")
+        shows(d, "notes.txt", "the folder's files")
+        d.press("Changes")
+        shows(d, "Use Git Here", "the question before Git is used")
+        check(not os.path.exists(started), "Git was run before the folder was trusted")
+        d.press("Use Git Here")
+        shows(d, "Do you trust", "whether its authors are trusted")
+        d.press("Trust and Go On")
+        shows(d, "trunk", "the branch")
+        shows(d, "2 of 2 files", "the files changed")
+        shows(d, "New file", "that one is new")
+
+        d.press("Files")
+        d.press(lambda t: t.endswith("src") and "\u25b6" in t)
+        d.press("main.c")
+        shows(d, "three", "the file")
+        d.key(30, "a", ctrl=True)
+        d.type("one")
+        d.key(31, "s", ctrl=True)
+        shows(d, "Saved main.c", "it saved")
+        d.press("Changes")
+        shows(d, "3 of 3 files", "the file changed here too")
+        # The sign at the end of new.txt's row: leave it out.
+        x, y = next((x, y) for x, y, t in d.screen() if t.strip() == "\u2713" and
+                    any(abs(y - y2) < 14 and "new.txt" in t2 for _, y2, t2 in d.screen()))
+        d.ptr.click(d.ox + x + 4, d.oy + y + 6)
+        shows(d, "2 of 3 files", "one left out")
+        d.press("Commit")
+        shows(d, "Write what changed first", "that a message is needed")
+
+        put(".git/hooks/pre-commit", "#!/bin/sh\necho not on a Monday\nexit 1\n")
+        os.chmod(os.path.join(project, ".git", "hooks", "pre-commit"), 0o755)
+        d.press("What changed, in a line")
+        d.type("It's \"both\" $HOME")
+        d.press("Commit")
+        shows(d, "not on a Monday", "why Git refused", 15)
+        shows(d, "It's \"both\"", "the message, still there")
+        check(git("log", "--format=%s") == "First\n", "it was committed all the same")
+        os.remove(os.path.join(project, ".git", "hooks", "pre-commit"))
+        d.press("Commit")
+        shows(d, "Committed 2 files", "that it's committed", 15)
+        check(git("log", "-1", "--format=%s") == "It's \"both\" $HOME\n", f"the message: {git('log', '-1')}")
+        check(git("show", "--name-only", "--format=").split() == ["notes.txt", "src/main.c"], f"what's in it: {git('show', '--stat')}")
+        shows(d, "0 of 1 files", "the one that was left out")
+        check(not [n for n in os.listdir(project) if n.startswith(".code-")], f"its lists were left there: {os.listdir(project)}")
+        d.close()
+
+
 def s_scene3d(work):
     """The 3D demo: its scene moves while it's told to and stands still when it isn't; a drag
     turns it, the wheel zooms, a click names what's there, and there's another scene."""
