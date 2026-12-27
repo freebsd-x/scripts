@@ -2497,6 +2497,7 @@ def s_tab_session(work):
             # Started on its own with no session yet: a New tab (not an empty window).
             b = AppDriver(s, "browser")
             wait_for(lambda: "New tab" in [t.strip() for t in b.texts()], 15, f"a New tab: {b.texts()[:12]}")
+            wait_for(session, 10, "the New tab in the session")   # (kept a moment after it's shown)
             check(kill_session(os.path.join(base.OUT, "browser")) >= 1, "the Browser's process")
             wait_for(lambda: not session_pids(os.path.join(base.OUT, "browser")), 15, "the Browser's process to end")
             b.c.close()
