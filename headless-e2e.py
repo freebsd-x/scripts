@@ -94,6 +94,7 @@ SCENARIOS = {
     "settings-live": s_settings_live,
     "refresh-rate": s_refresh_rate,
     "notes-helper": s_notes_helper,
+    "reminder-helper": s_reminder_helper,
     "settings-korean": s_settings_korean,
     "licences": s_licences,
     "chime": s_chime,

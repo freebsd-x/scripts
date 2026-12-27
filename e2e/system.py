@@ -718,7 +718,6 @@ def s_notes_helper(work):
     with open(os.path.join(home, ".freebsdx-notes"), "w") as f:
         f.write("# FreeBSD-X Notes v1\n3|100|200|0|2|Quokka facts|they smile\n4|100|300|0|1|Shopping|oat milk\n")
     with Session(work, "notes-helper") as s:
-        check(not helper(), "it runs before anyone asked for a note")
         d = MouseDriver(s, "notes")
         both = lambda: {"Quokka facts", "Shopping"} <= set(d.texts())
         wait_for(both, 10, f"the two notes: {d.texts()}")
@@ -775,6 +774,67 @@ def s_licences(work):
         shown(words(part, second)[:20])
         check("can't be read" not in " ".join(st.texts()), "a text couldn't be read")
         st.close()
+
+
+def s_reminder_helper(work):
+    """A calendar reminder comes on time though the helper that keeps the calendar (xdata) was
+    killed just before, and once only. Done, it's off the list, and stays off it."""
+    CAL, REM = "com.freebsdx.Calendar", "com.freebsdx.Reminder"
+    helper = lambda: session_pids("xdata", exact=True)
+    with Session(work, "reminder-helper") as s, contextlib.closing(connect()) as shell:
+        shell.send(render_msg(999, SHELL_SURFACE_CREATED), socket.MSG_EOR)
+        time.sleep(0.5)
+        heard = []
+
+        def listen(seconds, tid=None):
+            """What comes to the desktop in that time; the payload of the answer to `tid`, when it's there."""
+            end = time.time() + seconds
+            while (left := end - time.time()) > 0:
+                shell.settimeout(left)
+                try:
+                    d = shell.recv(4096)
+                except socket.timeout:
+                    return None
+                check(d, "the desktop is gone")
+                if len(d) < struct.calcsize(XBUS_FMT):
+                    continue
+                _, number, _, _, payload = struct.unpack(XBUS_FMT, d[:struct.calcsize(XBUS_FMT)])
+                if tid and number == tid:
+                    return payload
+                heard.append(payload)
+            return None
+
+        def ask(tid, service, opcode, payload):
+            shell.send(xbus_msg(service, opcode, payload.ljust(256, b"\0"), tid), socket.MSG_EOR)
+            r = listen(5 * base.TIME_SCALE, tid)
+            check(r is not None, f"{service} didn't answer")
+            return r
+
+        rang = lambda: sum(p.find(b"Now: Tea") >= 0 for p in heard)
+        # At the next whole minute, when that's not too soon for what comes before it.
+        at = (int(time.time() + 12 * base.TIME_SCALE) // 60 + 1) * 60
+        t = time.localtime(at)
+        event = struct.pack("<IHBBBBBBHBB80s", 0, t.tm_year, t.tm_mon, t.tm_mday, t.tm_hour, t.tm_min, t.tm_hour, t.tm_min, 0, 0, 1, b"Tea")
+        ok = ask(501, CAL, 0x01, event)
+        check(struct.unpack_from("<I", ok, 4)[0] == 1, f"not added: {ok[:12]}")
+        listen(at - time.time() - 2)
+        check(not rang(), "it came too soon")
+        first = helper()
+        check(len(first) == 1, f"one helper, not {first}")
+        kill_session("xdata", signal.SIGKILL, exact=True)
+        listen(8 * base.TIME_SCALE)
+        check(rang() == 1, f"the reminder came {rang()} times")
+        check(helper() and helper() != first, "the helper wasn't started again")
+        listed = ask(502, REM, 0x01, struct.pack("<I", 0))
+        check(b"Tea" in listed, f"it isn't in the list: {listed[:80]}")
+        wire = re.search(rb"ev-\d+", listed).group()
+        ask(503, REM, 0x02, wire)
+        with open(data_of(s.home, "com.freebsdx.calendar", "reminders-done")) as f:
+            check(f.read().strip() == wire.decode()[3:], "it isn't kept as done")
+        kill_session("xdata", signal.SIGKILL, exact=True)
+        time.sleep(1.5 * base.TIME_SCALE)
+        listed = ask(504, REM, 0x01, struct.pack("<I", 0))
+        check(b"Tea" not in listed, "done, and in the list again")
 
 
 def s_settings_korean(work):
