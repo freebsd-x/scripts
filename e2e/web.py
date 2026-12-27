@@ -3110,7 +3110,8 @@ def s_web_tab(work):
     scrolled into view; past the last to the Browser's own bars, and Shift+Tab back. Space ticks
     a box, the arrows go through radio buttons, Enter presses a button once however long it's
     held and follows a link; a page's script can keep the Tab, and give the keyboard to what
-    it likes. Up, Down, Home and End go by lines in a text area."""
+    it likes. Up, Down, Home and End go by lines in a text area. A script is told what's selected in
+    one, once its own button has the keyboard too, and what it selects then is typed over."""
     RING = (0, 95, 204)
     page = b"""<!doctype html><title>Tab</title><body style='margin:20px;background:rgb(240,240,240)'>
 <a id=one href=/one>one</a> <a id=nowhere>nowhere</a> <a id=gone href=/x style='display:none'>x</a>
@@ -3135,7 +3136,7 @@ document.addEventListener('click', (e) => console.log('webtab: click ' + e.targe
 </script>"""
     more = b"""<!doctype html><title>More</title><body style='margin:20px;background:rgb(240,240,240)'>
 <button id=open>Menu</button> <div id=item tabindex=-1>an item</div>
-<textarea id=area style='display:block;width:200px;height:80px'>abcd\nx\nwxyz</textarea>
+<textarea id=area style='display:block;width:200px;height:80px'>abcd\nx\nwxyz</textarea> <button id=bold>Bold</button>
 <script>
 const say = (t) => console.log('webtab: ' + t);
 const $ = (id) => document.getElementById(id);
@@ -3144,6 +3145,13 @@ $('open').addEventListener('click', () => { say('click open'); $('item').focus()
 $('item').addEventListener('keydown', (e) => {
   if (e.key === 'ArrowDown') say('key item');
   if (e.key === 'Enter') say('click item');
+});
+$('bold').addEventListener('click', () => {
+  const t = $('area'), a = t.selectionStart, b = t.selectionEnd;
+  t.value = t.value.slice(0, a) + '**' + t.value.slice(a, b) + '**' + t.value.slice(b);
+  say('bold ' + JSON.stringify(t.value));
+  t.setSelectionRange(a + 2, b + 2);
+  t.focus();
 });
 $('area').addEventListener('keydown', (e) => { if (e.key === 'F8') say('caret ' + $('area').selectionStart + ' ' + $('area').selectionEnd); });
 </script>"""
@@ -3231,11 +3239,19 @@ $('area').addEventListener('keydown', (e) => { if (e.key === 'F8') say('caret ' 
             caret(102, "0 0")                                   # Home: this line's
             caret(108, "5 5")
             caret(108, "7 7")
-            caret(107, "11 11", shift=True)                     # Shift+End (a page is told of the caret only)
+            caret(107, "7 11", shift=True)                      # Shift+End: all of it selected
             b.type("no")                                        # in its place; and back, and again
-            for key, want in ((44, "11 11"), (21, "9 9"), (44, "11 11")):     # Ctrl+Z, Ctrl+Y
+            for key, want in ((44, "7 11"), (21, "9 9"), (44, "7 11")):      # Ctrl+Z, Ctrl+Y
                 b.key(key, ctrl=True)
                 says([f"caret {want}"], lambda: b.key(66), f"Ctrl and key {key}")
+
+            # The page's own button, on what's selected: it's known after the keyboard has left, and
+            # what the script selects is selected when it's given back.
+            says(["on bold"], b.tab, "Tab to the page's Bold")
+            says(['bold "abcd\\nx\\n**wxyz**"', "on area"], space, "Space on it, with a word selected")
+            says(["caret 9 13"], lambda: b.key(66), "what the script selected")
+            b.type("k")
+            says(["caret 10 10"], lambda: b.key(66), "a letter typed over it")
     finally:
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
         site.close()
