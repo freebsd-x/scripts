@@ -1,5 +1,6 @@
 """Trust: who may do what, and what stays private or saved."""
 
+import itertools
 import json
 
 from . import base
@@ -597,20 +598,28 @@ def s_sandbox_audit(work):
             w.writeframes(b"\0\0" * 8000)
         args = {"imageviewer": [png], "musicplayer": [wav]}
         denied, audited = [], 0
-        for name, path in built_apps():
-            trace = os.path.join(s.logs, name + ".ktrace")
-            p = s.start(name, ["ktrace", "-f", trace, "-i", "-t", "cnp", path, *args.get(name, [])])
-            try:
-                wait_for(lambda: "Capsicum sandbox active" in s.read_log(name), 15, f"{name} to enter its sandbox")
-            except Failed:
-                if name != "gpudemo":     # draws through its own path, unsandboxed
-                    denied.append(f"{name}: never entered its sandbox")
-            time.sleep(2.0 * base.TIME_SCALE)
-            try:
-                os.killpg(p.pid, signal.SIGTERM)
-                p.wait(5)
-            except (ProcessLookupError, subprocess.TimeoutExpired):
-                pass
+        apps = built_apps()
+        def run(some):
+            """Those started together, each traced, and ended: their names and traces."""
+            began = []
+            for name, path in some:
+                trace = os.path.join(s.logs, name + ".ktrace")
+                began.append((name, trace, s.start(name, ["ktrace", "-f", trace, "-i", "-t", "cnp", path, *args.get(name, [])])))
+            for name, _, _ in began:
+                try:
+                    wait_for(lambda: "Capsicum sandbox active" in s.read_log(name), 2 if name == "gpudemo" else 20, f"{name} to enter its sandbox")
+                except Failed:
+                    if name != "gpudemo":     # draws through its own path, unsandboxed
+                        denied.append(f"{name}: never entered its sandbox")
+            time.sleep(3.0 * base.TIME_SCALE)              # (what it opens past start-up)
+            for _, _, p in began:
+                try:
+                    os.killpg(p.pid, signal.SIGTERM)
+                    p.wait(5)
+                except (ProcessLookupError, subprocess.TimeoutExpired):
+                    pass
+            return [(name, trace) for name, trace, _ in began]
+        for name, trace in itertools.chain.from_iterable(run(apps[i:i + 4]) for i in range(0, len(apps), 4)):
             dump = subprocess.run(["kdump", "-f", trace, "-t", "cnp"], capture_output=True, text=True, errors="replace").stdout
             os.unlink(trace)
             inside, last = False, ""
