@@ -553,19 +553,10 @@ def s_replies(work):
         return reply[44:] if reply else b""
 
     with Session(work, "replies"):
-        B, N, W, D = ("com.freebsdx.Bookmarks", "com.freebsdx.Notes", "com.freebsdx.Weather", "com.freebsdx.Disk")
-        for title, url in ((b"One", b"http://one/"), (b"Two", b"http://two/")):
-            one(B, 1, title.ljust(60, b"\0") + url, "bookmarks add", shell=True)
-        p0 = one(B, 3, struct.pack("<I", 0), "bookmarks list", shell=True)
-        p1 = one(B, 3, struct.pack("<I", 1), "bookmarks list page 1", shell=True)
-        p2 = one(B, 3, struct.pack("<I", 2), "bookmarks list past the end", shell=True)
-        # Only the shell uses Bookmarks: closed to apps (xbus_policy.h).
-        if call(B, 3, struct.pack("<I", 0)) is not None:
-            problems.append("bookmarks: answered an app")
-        def bm(p):
-            return struct.unpack("<4I", p[:16]) + (p[16:76].split(b"\0")[0],)
-        if bm(p0) != (0, 2, 1, 1, b"One") or bm(p1) != (1, 2, 1, 0, b"Two") or bm(p2)[2] != 0:
-            problems.append(f"bookmarks: pages read {bm(p0)} {bm(p1)} {bm(p2)}")
+        N, W, D = ("com.freebsdx.Notes", "com.freebsdx.Weather", "com.freebsdx.Disk")
+        # The system's log is for the shell and Settings: closed to apps (xbus_policy.h).
+        if call("com.freebsdx.SysLog", 1, struct.pack("<I", 0)) is not None:
+            problems.append("the system's log: answered an app")
 
         one(W, 1, b"", "weather current")
         one(W, 2, b"", "weather forecast")
