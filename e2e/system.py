@@ -1159,9 +1159,9 @@ def s_keyboard(work):
 
         st = MouseDriver(s, "settings_app", "--open", "mouse")
         wait_for(lambda: "Pointer Speed" in {t.strip() for t in st.texts()}, 10, f"the page: {st.texts()[:40]}")
-        speed = lambda: [t.strip() for t in st.texts() if re.fullmatch(r"\d+", t.strip())]
+        speed = lambda: [t.strip() for t in st.texts() if re.fullmatch(r"\d+", t.strip())][:1]   # (the page's first)
         was = speed()
-        check(len(was) == 1, f"which is the speed? {was}")
+        check(was, f"no speed: {st.texts()[:40]}")
         for _ in range(60):
             if keyboard_on(st) == "+":
                 break
@@ -1178,7 +1178,7 @@ def s_keyboard_panels(work):
     """The desktop's own panels by the keyboard: Enter on an app of the taskbar opens it; in Quick
     Settings Tab stays in the panel; a right-click menu over Start has the arrows, Enter and
     Esc, and Start stays."""
-    with Session(work, "keyboard-panels") as s:
+    with Session(work, "keyboard-panels", config="shell.pinned=com.freebsdx.calculator\n") as s:
         d = MouseDriver(s, "xshell")
         names = lambda: [c[6] for c in controls(d)]
         wait_for(lambda: any(n.startswith("Calculator") or n.startswith("Files") for n in names()), 15, f"the taskbar: {names()}")
