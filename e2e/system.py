@@ -959,8 +959,12 @@ def s_advanced_lists(work):
         st.reveal("Environment variables")
         press("Show Environment variables")
         wait_for(lambda: has("FBX_ONE") and has("FBX_TWO"), 5, f"the variables: {st.texts()[:80]}")
-        st.tab()
-        st.tab()                                                # Show, the first's Remove, the second's
+        # (A click leaves the keyboard where it was, nowhere yet: Tab goes from the window's first.)
+        st.screen()
+        names = re.findall(r"control \S+ (?:in|out) [^|\n]*\|[^|\n]*\|([^\n]*)", s.read_log("settings_app").rsplit("[ui-dump] begin", 1)[1])
+        check("Remove FBX_TWO" in names, f"no button for the second: {names[:60]}")
+        for _ in range(names.index("Remove FBX_TWO") + 1):
+            st.tab()
         take(b"FBX_ONE")
         put(b"FBX_THREE")
         wait_for(lambda: not has("FBX_ONE") and has("FBX_THREE"), 5, f"the list to follow: {st.texts()[:80]}")
@@ -1000,7 +1004,7 @@ def s_advanced_lists(work):
         wait_for(lambda: len(rows()) == 2, 5, f"both keys: {controls(st)[:60]}")
         press("Remove same@name")
         wait_for(lambda: has("Remove this key?"), 5, "the question")
-        st.press("Remove")
+        press("Remove")                                         # (the question's: a row's says whose too)
         wait_for(lambda: len(rows()) == 1, 5, f"one key left: {controls(st)[:60]}")
         left = open(allowed).read()
         check("Second" in left and "First" not in left, f"the other key was removed: {left!r}")
@@ -1016,6 +1020,7 @@ def s_advanced_lists(work):
         there = lambda what: what in {t.strip() for t in kb.texts()}
         kb.reveal("Text That Becomes Another")
         wait_for(lambda: all(there(x) for x in ("aaa", "bbb", "ccc")), 5, f"the texts: {kb.texts()[:80]}")
+        kb.reveal("Typed, as “omw”")
         # One that's refused stays in the fields, here too.
         def into(start, what):
             f = next((c for c in controls(kb) if c[6].startswith(start)), None)
