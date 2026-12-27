@@ -122,6 +122,7 @@ def s_contrast(work):
 # that isn't IDLE_LIMIT: an app that shows something moving by itself says so here, with why.
 IDLE_LIMIT = 4.0
 IDLE_ALLOW = {}
+MOVES = ("gpudemo", "scene3d")   # these move all the time, which is what they're for
 
 
 def processor_seconds():
@@ -189,7 +190,7 @@ def s_idle_load(work):
     with Session(work, "idle-load") as s:
         s.shell()
         quiet("the desktop alone")
-        apps = built_apps()
+        apps = [a for a in built_apps() if a[0] not in MOVES]
         for i in range(0, len(apps), 7):
             group = {}
             for name, path in apps[i:i + 7]:
