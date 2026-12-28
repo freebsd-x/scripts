@@ -414,7 +414,9 @@ def s_dnd_stays(work):
 
 def s_cursor_owner(work):
     """Only the app under the pointer sets the cursor. An app's late answer (Image
-    Viewer's + for a move from just before the pointer left it) stayed over the taskbar."""
+    Viewer's + for a move from just before the pointer left it) stayed over the taskbar.
+    And its shape is there again when the pointer comes back, from outside or from the
+    window's own edge: the arrow stayed, as the app had asked for the I-beam already."""
     def shape():
         r = call("com.freebsdx.Headless", 0x05)
         check(r is not None, "no answer to GetCursorShape")
@@ -432,6 +434,21 @@ def s_cursor_owner(work):
             send("com.freebsdx.Input", 0x03, struct.pack("<I", 8))   # not the app under it: a +
             time.sleep(0.5)
             check(shape() == 1, f"another app set the cursor over the taskbar: {shape()}")
+            p.to(960, 500)
+            wait_for(lambda: shape() == 9, 5, "the I-beam again, back over the same text")
+            # (Straight there and back: on another way it crosses what has the arrow.)
+            p._inject(INPUT_MOUSE_MOVE, 0, 560)
+            wait_for(lambda: shape() == 1, 5, "the arrow over the taskbar")
+            p._inject(INPUT_MOUSE_MOVE, 0, -560)
+            wait_for(lambda: shape() == 9, 5, "the I-beam again, straight back from the taskbar")
+            p._inject(15, 1, 0)                             # snapped: its right edge is at 960
+            time.sleep(1.5 * base.TIME_SCALE)
+            p.to(500, 500)
+            wait_for(lambda: shape() == 9, 5, "the I-beam in the snapped window")
+            p._inject(INPUT_MOUSE_MOVE, 459, 0)             # straight to its edge, still inside the window
+            wait_for(lambda: shape() == 18, 5, "the edge's arrows")
+            p._inject(INPUT_MOUSE_MOVE, -459, 0)
+            wait_for(lambda: shape() == 9, 5, "the I-beam again, back from the edge")
         finally:
             p.close()
             ed.close()
