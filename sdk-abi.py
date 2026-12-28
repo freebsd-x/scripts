@@ -84,9 +84,10 @@ def layouts(build, includes, classes):
 
 
 def library(build):
-    names = [p for p in build.glob("libfbx-ui.so.*") if p.is_symlink()]
-    if len(names) != 1: trouble(f"no libfbx-ui.so.N in {build}")
-    return names[0]
+    # The one programs are linked with now. (A build folder keeps the link of the number before.)
+    name = build / "libfbx-ui.so"
+    if not name.is_symlink() or not re.fullmatch(r"libfbx-ui\.so\.\d+", os.readlink(name)): trouble(f"no libfbx-ui.so.N in {build}")
+    return build / os.readlink(name)
 
 
 def functions_and_tables(lib, classes, functions):
