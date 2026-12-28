@@ -270,6 +270,7 @@ SCENARIOS = {
     "web-scroll-keys": s_web_scroll_keys,
     "web-slides": s_web_slides,
     "web-snap": s_web_snap,
+    "web-snap-page": s_web_snap_page,
     "web-selection": s_web_selection,
     "webpdf": s_webpdf,
     "webprint": s_webprint,

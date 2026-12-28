@@ -3087,6 +3087,66 @@ def s_web_snap(work):
         site.close()
 
 
+def s_web_snap_page(work):
+    """A page that goes from section to section (scroll-snap-type on its root): the wheel, let be, ends at the
+    next, never back; Down and Up are a section; a script's scrollTo ends at the nearest. In one taller than
+    the window it's scrolled freely."""
+    colours = RED, GREEN, BLUE, ORANGE = (220, 40, 40), (40, 180, 80), (40, 90, 220), (240, 150, 30)
+    page = ("<!doctype html><title>Sections</title><style>html{scroll-snap-type:y mandatory}body{margin:0}section{height:100vh;scroll-snap-align:start}</style>"
+            + "".join(f"<section style='background:rgb{c}{';height:300vh' if c == ORANGE else ''}'></section>" for c in colours) +
+            "<script>const say = (...w) => console.log('websect: ' + w.join(' ')), h = innerHeight; say('high', h);"
+            "onscroll = () => say('at', (scrollY / h).toFixed(2));"
+            "onkeydown = (e) => { if (e.key === 'j') { scrollTo(0, 1.3 * h); say('to', (scrollY / h).toFixed(2)); } if (e.key === 'l') scrollTo(0, 3 * h); };</script>").encode()
+    site = FakeWebServer(extra={"/sections": ("text/html", page)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-snap-page") as s:
+            s.shell()
+            b = MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/sections")
+            wait_for(lambda: on_screen(s, RED, "se0") > 20000, 20, "the first section")
+            time.sleep(1.0 * base.TIME_SCALE)
+            said = lambda: re.findall(r"websect: ([^\n]*)", s.read_log("browser"))
+            x, y = centre_of(s, RED, "se1")
+
+            def rests(want, why):
+                wait_for(lambda: said()[-1:] == [want], 5, f"{why}: {said()[-4:]}, not {want}")
+                time.sleep(0.5 * base.TIME_SCALE)
+                check(said()[-1:] == [want], f"{why}, it doesn't stay: {said()[-4:]}")
+
+            b.ptr.wheel(x, y, WHEEL_NOTCH, 1)
+            rests("at 1.00", "the wheel turned a notch")
+            wait_for(lambda: on_screen(s, GREEN, "se2") > 20000 and on_screen(s, RED, "se2") == 0, 5, "the second section alone")
+            b.ptr.wheel(x, y, -WHEEL_NOTCH, 1)
+            rests("at 0.00", "and back")
+            b.ptr.click(x, y)
+            b.key(108)
+            rests("at 1.00", "Down")
+            b.key(57, " ")
+            rests("at 2.00", "Space")
+            b.key(103)
+            rests("at 1.00", "Up")
+            b.key(38, "l")
+            rests("at 3.00", "a script's scrollTo, to a section")
+            b.key(36, "j")
+            wait_for(lambda: "to 1.00" in said(), 5, f"and between two: {said()[-3:]}")
+            b.key(38, "l")
+            rests("at 3.00", "the tall one")
+            b.ptr.wheel(x, y, WHEEL_NOTCH, 3)
+            wait_for(lambda: said()[-1] != "at 3.00", 5, "the wheel in it")
+            def still():                                                 # (its glide over)
+                was = said()[-1]
+                time.sleep(0.6 * base.TIME_SCALE)
+                return said()[-1] == was
+            wait_for(still, 8, "the wheel's glide to end")
+            now = said()[-1]
+            rests(now, "left where the wheel left it")
+            check(3.05 < float(now.split()[1]) < 4.9, f"inside the tall one: {now}")
+            b.close()
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_web_selection(work):
     """What's selected on a page, its scripts see: getSelection says what and from where to where, in
     the page's own text (its spaces and letters, not as drawn), with selectionchange as it changes;
