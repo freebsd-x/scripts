@@ -925,7 +925,8 @@ def s_code(work):
 def s_code_libraries(work):
     """Code's Libraries page: one is found by its name, its licence and the line for
     meson.build are shown before anything is written, then it's in; and it's taken out again.
-    A build that stops for want of a library's header offers to find it.
+    A build that stops for want of a library's header offers to find it. A newer version is
+    told and fetched; when that fails, all's as it was.
     (Meson is a stand-in here: the real one's list is on the internet.)"""
     home = os.path.join(work, "code-libraries", "home")
     project = os.path.join(home, "Hello")
@@ -946,8 +947,11 @@ case "$1 $2" in
 "wrap list") printf 'box2d\\nfmt\\nreadline\\nzlib\\n';;
 "wrap install") [ "$3" != zlib ] || { echo "ERROR: no network"; exit 1; }
     printf '[wrap-file]\\ndirectory = %s-1\\nwrapdb_version = 1.0-1\\n\\n[provide]\\n%s = dep\\n' "$3" "$3" > "subprojects/$3.wrap";;
-"subprojects download") mkdir -p "subprojects/$3-1"
-    case $3 in readline) echo "GNU General Public License Version 3";; *) echo "Permission is hereby granted, free of charge, to any person obtaining a copy";; esac > "subprojects/$3-1/LICENSE";;
+"wrap status") sed -n '/^wrapdb_version = 1.0-1/s/.*/ box2d not up to date. Have 1.0 1, but 2.0 1 is available./p' subprojects/box2d.wrap;;
+"wrap update") printf '[wrap-file]\\ndirectory = %s-2\\nwrapdb_version = 2.0-1\\n\\n[provide]\\n%s = dep\\n' "$3" "$3" > "subprojects/$3.wrap";;
+"subprojects download") d=$(sed -n 's/^directory = //p' "subprojects/$3.wrap"); mkdir -p "subprojects/$d"
+    [ "$d" != box2d-2 ] || [ -e "$(dirname "$0")/online" ] || { echo "ERROR: no network"; exit 1; }
+    case $3 in readline) echo "GNU General Public License Version 3";; *) echo "Permission is hereby granted, free of charge, to any person obtaining a copy";; esac > "subprojects/$d/LICENSE";;
 "setup "*) echo "../src/main.cc:1:10: fatal error: 'box2d/box2d.h' file not found"; exit 1;;
 esac
 """)
@@ -991,6 +995,20 @@ esac
 
             d.press("Libraries")
             shows("In this project")
+            shows("newer: 2.0-1")
+            def update():
+                d.press("Update")
+                shows("Update box2d to 2.0-1?")
+                d.ptr.click(*[(d.ox + x + 5, d.oy + y + 6) for x, y, t in d.screen() if t.strip() == "Update"][-1])
+            wrap = open(os.path.join(project, "subprojects", "box2d.wrap")).read()
+            update()
+            shows("Couldn't get box2d")
+            check(subs() == ["box2d-1", "box2d.wrap"] and open(os.path.join(project, "subprojects", "box2d.wrap")).read() == wrap, f"not as it was: {subs()}")
+            open(os.path.join(tools, "online"), "w").close()
+            update()
+            shows("box2d is updated")
+            check(subs() == ["box2d-2", "box2d.wrap"], f"its files: {subs()}")
+            wait_for(lambda: not any("newer:" in t for t in d.texts()), 8, "nothing newer any more")
             d.press("Take Out")
             shows("Take box2d out of the app?")
             d.ptr.click(*[(d.ox + x + 5, d.oy + y + 6) for x, y, t in d.screen() if t.strip() == "Take Out"][-1])
@@ -998,12 +1016,11 @@ esac
             check("box2d" not in open(build).read() and subs() == [], f"still there: {open(build).read()!r} {subs()}")
 
             # A build that stops for want of a header: it's said, and the page opens at the library.
-            d.press("Close")
             d.press("Build")
             shows("box2d/box2d.h isn't here")
             d.press("Find the Library")
             shows("found: 1")
-            d.press(lambda t: t.strip() == "box2d")
+            d.ptr.click(*[(d.ox + x + 5, d.oy + y + 6) for x, y, t in d.screen() if t.strip() == "box2d"][-1])   # (the row, not the field)
             shows("dependency('box2d'")
     finally:
         os.environ["PATH"] = path
