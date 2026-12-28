@@ -3020,6 +3020,73 @@ def s_web_slides(work):
         site.close()
 
 
+def s_web_snap(work):
+    """A row whose pictures it's to stop at (scroll-snap-type): turned a little or its bar let go of between two,
+    it slides on to one, never back; an arrow key is a picture; a script's scrollLeft ends at the nearest. A column that's
+    only to stop at them when they're near (proximity) stays where it's left, further off."""
+    RED, GREEN, BLUE, ORANGE = (220, 40, 40), (40, 180, 80), (40, 90, 220), (240, 150, 30)
+    page = ("<!doctype html><title>Snap</title><body style='margin:0;background:#fff'>"
+            "<div id=row style='overflow-x:auto;scroll-snap-type:x mandatory;width:400px;height:200px;margin:20px 40px'><div style='display:flex;width:1200px'>"
+            + "".join(f"<div style='flex:none;scroll-snap-align:center;width:300px;height:200px;background:rgb{c}'></div>" for c in (RED, GREEN, BLUE, ORANGE)) + "</div></div>"
+            "<div id=near style='overflow-y:auto;scroll-snap-type:y;width:400px;height:200px;margin:20px 40px'>"
+            + "".join(f"<div style='scroll-snap-align:start;height:200px;background:rgb{c}'></div>" for c in ((120, 70, 20), (150, 60, 210), (30, 190, 200))) + "</div><div style='height:3000px'></div>"
+            "<script>const $ = (id) => document.getElementById(id), say = (...w) => console.log('websnap: ' + w.join(' '));"
+            "say('is', getComputedStyle($('row')).scrollSnapType);"
+            "$('row').onscroll = () => say('row', Math.round($('row').scrollLeft)); $('near').onscroll = () => say('near', Math.round($('near').scrollTop)); onscroll = () => say('page', scrollY);"
+            "onkeydown = (e) => { if (e.key === 'j') { $('row').scrollLeft = 600; say('at', $('row').scrollLeft); } if (e.key === 'n') { $('near').scrollTop = 180; say('at', $('near').scrollTop); } };</script>").encode()
+    site = FakeWebServer(extra={"/snap": ("text/html", page)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-snap") as s:
+            s.shell()
+            b = MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/snap")
+            for colour in (RED, (120, 70, 20)):
+                wait_for(lambda: on_screen(s, colour, "sn0") > 10000, 20, f"the row and the column: {colour}")
+            time.sleep(1.0 * base.TIME_SCALE)
+            said = lambda: re.findall(r"websnap: ([^\n]*)", s.read_log("browser"))
+            check("is x mandatory" in said(), f"how it's to: {said()}")
+            x, y = centre_of(s, RED, "sn1")
+            nx, ny = centre_of(s, (120, 70, 20), "sn1")
+
+            def rests(want, why):
+                """There, and still there after a while."""
+                wait_for(lambda: said()[-1:] == [want], 5, f"{why}: {said()[-4:]}, not {want}")
+                time.sleep(0.5 * base.TIME_SCALE)
+                check(said()[-1:] == [want], f"{why}, it doesn't stay: {said()[-4:]}")
+
+            # (Its pictures are 300 wide in 400, each to the middle: at 0, 250, 550 and the end, 800.)
+            b.ptr.to(x, y)
+            b.ptr._inject(INPUT_MOUSE_WHEEL, 0, WHEEL_NOTCH, mods=1)     # (Shift: across)
+            rests("row 250", "turned a notch, a third of a picture")
+            wait_for(lambda: on_screen(s, GREEN, "sn2") > 10000, 5, "the second picture")
+            b.ptr.click(x, y)
+            b.key(106)
+            rests("row 550", "Right")
+            b.key(105)
+            rests("row 250", "Left")
+            b.key(106)
+            b.key(106)
+            rests("row 800", "Right, twice")
+            n = len(said())
+            b.key(36, "j")
+            wait_for(lambda: "at 550" in said()[n:], 5, f"a script's scrollLeft, to the nearest: {said()[n:]}")
+            b.ptr.drag(x + 100, y + 96, -50, 0)                          # (its bar's thumb, a sixth of the way back)
+            rests("row 250", "the bar let go of between two")
+            check(not any(t.startswith("page") for t in said()), f"the page stays: {said()}")
+            # The column: half way from any, it's left there; close to one, it goes to it.
+            b.ptr.wheel(nx, ny, WHEEL_NOTCH, 1)
+            wait_for(lambda: said()[-1].startswith("near "), 5, f"the column turned: {said()[-3:]}")
+            rests(said()[-1], "half way between two")
+            check(60 < int(said()[-1].split()[1]) < 140, f"half way: {said()[-3:]}")
+            n = len(said())
+            b.key(49, "n")
+            wait_for(lambda: "at 200" in said()[n:], 5, f"close to one: {said()[n:]}")
+            b.close()
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_web_selection(work):
     """What's selected on a page, its scripts see: getSelection says what and from where to where, in
     the page's own text (its spaces and letters, not as drawn), with selectionchange as it changes;

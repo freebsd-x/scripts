@@ -210,8 +210,8 @@ class Pointer:
     def __init__(self):
         self.s = connect()
 
-    def _inject(self, typ, a, b, pause=BETWEEN):
-        payload = struct.pack(INPUT_FMT, typ, a, b, 0, 0)
+    def _inject(self, typ, a, b, pause=BETWEEN, mods=0):
+        payload = struct.pack(INPUT_FMT, typ, a, b, mods, 0)
         self.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, payload))
         time.sleep(pause * TIME_SCALE)
 
