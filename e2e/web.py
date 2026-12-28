@@ -3455,6 +3455,95 @@ def s_web_editor(work):
         site.close()
 
 
+def s_web_typing(work):
+    """What's typed in an editable box goes in at the caret, by real keys: letters and spaces, Enter,
+    Backspace, over what's selected, Ctrl+Z and Ctrl+Y, cut and pasted, Korean by the input method;
+    the caret's on a blank line too, and what's typed below the window's end is brought into view."""
+    PINK, INK = (230, 60, 160), (180, 20, 20)
+    page = (f"<!doctype html><title>Typing</title><body style='margin:0;background:#fff;font:32px/40px \"DejaVu Sans Mono\",monospace'>"
+            f"<div style='height:20px;background:rgb{PINK}'></div>"
+            f"<div id=ed contenteditable style='margin:20px 40px;min-height:40px;color:rgb{INK};outline:0'></div>"
+            "<iframe src=/in style='display:block;border:0;width:700px;height:80px;margin:20px 40px'></iframe><div style='height:2000px'></div>"
+            "<script>const ed = document.getElementById('ed'), s = getSelection();"
+            "ed.addEventListener('input', (e) => console.log('webtype: ' + ed.innerHTML.replace(/&nbsp;/g, '~') + ' @' + s.focusOffset));"
+            "addEventListener('scroll', () => console.log('webtype: scrolled ' + (scrollY > 0)));</script>").encode()
+    # (Its page writes itself what's a digit: an editor that keeps its own text does so.)
+    inner = (f"<!doctype html><body contenteditable style='margin:0;font:32px/40px \"DejaVu Sans Mono\",monospace;color:rgb{INK};outline:0'><p style='margin:0'>in it</p><script>const s = getSelection();"
+             "document.body.addEventListener('beforeinput', (e) => { if (!/[0-9]/.test(e.data)) return; e.preventDefault(); s.focusNode.data += '#'; s.collapse(s.focusNode, s.focusNode.data.length); console.log('webtype: own ' + document.body.firstChild.outerHTML); });"
+             "document.body.addEventListener('input', (e) => console.log('webtype: frame ' + document.body.firstChild.innerHTML.replace(/&nbsp;/g, '~')));</script>").encode()
+    site = FakeWebServer(extra={"/ty": ("text/html", page), "/in": ("text/html", inner)})
+    LEFT, HOME, END, ENTER, BACK, HANGUL = 105, 102, 107, 28, 14, 122
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-typing") as s:
+            s.shell()
+            b = MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/ty")
+            wait_for(lambda: on_screen(s, PINK, "ty0") > 1000, 20, "the page")
+            time.sleep(1.0 * base.TIME_SCALE)
+            parts = open(os.path.join(s.logs, "ty0.ppm"), "rb").read().split(b"\n", 3)
+            w, px = int(parts[1].split()[0]), parts[3]
+            first = next(i for i in range(0, len(px) - 2, 3) if all(abs(px[i + k] - PINK[k]) < 10 for k in range(3))) // 3
+            left, top = first % w, first // w
+            said = lambda: re.findall(r"webtype: ([^\n]*)", s.read_log("browser"))
+            says = lambda want, why: wait_for(lambda: said()[-1:] == [want], 5, f"{why}: said {said()[-3:]}, not {want}")
+            def caret(line):
+                """How far along that line there's a caret (none: None)."""
+                on_screen(s, INK, "ty-caret")
+                px = open(os.path.join(s.logs, "ty-caret.ppm"), "rb").read().split(b"\n", 3)[3]
+                mid = top + 40 + 40 * line + 20
+                for x in range(left + 38, left + 700):
+                    if abs(px[(mid * w + x) * 3] - INK[0]) < 12 and sum(all(abs(px[(y * w + x) * 3 + k] - INK[k]) < 12 for k in range(3)) for y in range(mid - 20, mid + 20)) >= 32:
+                        return x - left - 40
+                return None
+
+            b.ptr.click(left + 500, top + 120)
+            b.type("s x")
+            says("frame in its x", "in a frame")
+            b.type("7")
+            says("own <p style=\"margin:0\">in its x#</p>", "what the page does itself is done once")
+            b.key(BACK)
+            says("frame in its x", "and goes on from there")
+            b.ptr.click(left + 300, top + 60)
+            b.type("ab c")
+            says("ab c @4", "letters and a space")
+            b.key(ENTER)
+            says("ab c<div><br></div> @0", "Enter")
+            wait_for(lambda: caret(1) is not None and caret(1) <= 2, 5, "the caret on the blank line")
+            b.key(ENTER)
+            b.type("de")
+            says("ab c<div><br></div><div>de</div> @2", "past a blank line")
+            b.key(BACK)
+            says("ab c<div><br></div><div>d</div> @1", "Backspace")
+            b.key(LEFT)
+            b.key(BACK)
+            says("ab c<div>d</div> @0", "Backspace at a line's start: joined to the blank one")
+            b.key(HOME, ctrl=True)
+            b.key(END, shift=True)
+            b.key(45, ctrl=True)
+            says("<br><div>d</div> @0", "the first line cut")
+            b.key(107, ctrl=True)
+            b.key(47, ctrl=True)
+            says("<br><div>dab c</div> @5", "and pasted at the end")
+            b.key(44, ctrl=True)
+            says("<br><div>d</div> @1", "Ctrl+Z")
+            b.key(44, ctrl=True, shift=True)
+            says("<br><div>dab c</div> @5", "Ctrl+Shift+Z")
+            b.key(30, ctrl=True)
+            b.type("x")
+            says("x @1", "over all of it")
+            b.key(HANGUL)
+            b.type("gksrmf")
+            b.key(HANGUL)                                       # (back: finishes 글)
+            says("x한글 @3", "Korean")
+            b.key(BACK)
+            says("x한 @2", "a syllable taken back")
+            for _ in range(22): b.key(ENTER, held=0.02)
+            wait_for(lambda: "scrolled true" in said(), 5, "the page goes down with the caret")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def test_pdf(title):
     """A small PDF of one page saying `title`."""
     objects = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Count 1/Kids[4 0 R]>>",
