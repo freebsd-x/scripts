@@ -1396,11 +1396,16 @@ def s_own_desktop(work):
         comp = [k for k in kids if os.path.basename(prog(k)) == "freebsdx"]
         check(comp, f"no compositor under {leader}: {kids}")
         env = ""
-        def told():                                       # (now and then procstat has only "-" to say: asked again)
+        def told():
+            # For about one program in 30 the kernel never tells (session_pids): then what it started
+            # says it, which has the same.
             nonlocal env
-            env = subprocess.run(["procstat", "-e", comp[0]], capture_output=True, text=True).stdout
-            return "=" in env
-        wait_for(told, 5, "procstat to tell sam's desktop's environment")
+            below = subprocess.run(["pgrep", "-P", comp[0]], capture_output=True, text=True).stdout.split()
+            for pid in [comp[0], *below]:
+                env = subprocess.run(["procstat", "-e", pid], capture_output=True, text=True).stdout
+                if "HOME=" in env: return True
+            return False
+        wait_for(told, 10, "sam's desktop's environment")
         for want in (f"HOME={home}", "USER=sam", "LOGNAME=sam", f"XBUS_SOCKET={desk_sock}",
                      f"XDG_RUNTIME_DIR={os.path.dirname(desk_sock)}"):
             check(want in env, f"sam's desktop lacks {want}: {env[:600]}")

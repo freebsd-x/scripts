@@ -8,6 +8,12 @@ import threading
 import zlib
 
 
+def menu_gone(b):
+    """The main menu closed, after a press in it: it has a Settings and a Favourites of its own, and
+    pressing the panel's while the menu still goes would be aimed at the menu's."""
+    wait_for(lambda: "Open in Chromium" not in [t.strip() for t in b.texts()], 5, "the menu to go")
+
+
 def s_webview(work):
     """Our own web engine draws a page in a window, inside the sandbox: layout lands
     on the exact pixels, images show, what's below the window scrolls into view."""
@@ -425,6 +431,7 @@ def s_webcache(work):
             check(len(files()) == 3, f"before clearing: {files()}")
             b.press("⋮")  # the main menu, then its Favourites
             b.press("Favourites")
+            menu_gone(b)
             says("Favourites")
             b.press("Settings")
             says("Clear saved files")
@@ -2397,6 +2404,7 @@ def s_homepage(work):
             def settings(b):
                 b.press("⋮")
                 b.press("Favourites")
+                menu_gone(b)
                 b.press("Settings")
                 wait_for(lambda: "When the Browser starts" in [t.strip() for t in b.texts()], 5, "the settings")
 
@@ -3166,6 +3174,7 @@ def s_websettings(work):
             def settings():
                 b.press("⋮")  # the main menu, then its Favourites
                 b.press("Favourites")
+                menu_gone(b)
                 says("Favourites")
                 b.press("Settings")
                 says("Page zoom")
@@ -3359,6 +3368,7 @@ def s_websearch(work):
             goes("freebsd handbook", "https://search.naver.com/search.naver?query=freebsd+handbook")
             b.press("⋮")  # the main menu, then its Favourites
             b.press("Favourites")
+            menu_gone(b)
             b.press("Settings")
             wait_for(lambda: "Search engine" in [t.strip() for t in b.texts()], 5, "the settings")
             b.press("Bing")

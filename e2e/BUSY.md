@@ -26,13 +26,15 @@ cause. "It was busy" is not a cause: three of these were faults a person would h
 | 2026-12-27 | viewers | the PDF opened at another page | it was closed before the page was written down | test | fixed 3fd33c7 |
 | 2026-12-28 | webfont | no file `aim.ppm` | the capture was missed, and its file read all the same | test | fixed 448d3ec |
 | 2026-12-28 | phones | "It was taken out." for "can be taken out now" | the list of devices was read again before Eject's answer came | **Files** | fixed Files 73dec87 |
+| 2026-12-28 | websearch | "timed out waiting for the settings" | the menu, still closing, has a "Settings" too: that one was pressed, not the panel's | test | fixed (`menu_gone`) |
+| 2026-12-28 | own-desktop | the environment was only "-" | for about one program in 30 the kernel never tells it | test | fixed (read from what it started) |
 
 What they have in common:
 
 - **Looked once.** Most of them: something was read after a fixed time. Wait for the thing
   itself (`wait_for`, `shows`, `press`, `locate_until`), with a limit that's generous.
 - **Two answers that may come in either order.** Then it's likely a fault of the program, as
-  the last one is: look there first.
+  `phones` was: look there first.
 - **A thing that must not happen** (a window that mustn't move) can't be waited for: those
   keep their fixed time.
 
