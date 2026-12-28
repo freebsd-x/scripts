@@ -1395,7 +1395,12 @@ def s_own_desktop(work):
         prog = lambda k: (subprocess.run(["ps", "-o", "command=", "-p", k], capture_output=True, text=True).stdout.split() or [""])[0]
         comp = [k for k in kids if os.path.basename(prog(k)) == "freebsdx"]
         check(comp, f"no compositor under {leader}: {kids}")
-        env = subprocess.run(["procstat", "-e", comp[0]], capture_output=True, text=True).stdout
+        env = ""
+        def told():                                       # (now and then procstat has only "-" to say: asked again)
+            nonlocal env
+            env = subprocess.run(["procstat", "-e", comp[0]], capture_output=True, text=True).stdout
+            return "=" in env
+        wait_for(told, 5, "procstat to tell sam's desktop's environment")
         for want in (f"HOME={home}", "USER=sam", "LOGNAME=sam", f"XBUS_SOCKET={desk_sock}",
                      f"XDG_RUNTIME_DIR={os.path.dirname(desk_sock)}"):
             check(want in env, f"sam's desktop lacks {want}: {env[:600]}")
