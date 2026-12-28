@@ -3094,7 +3094,7 @@ def s_web_snap_page(work):
     colours = RED, GREEN, BLUE, ORANGE = (220, 40, 40), (40, 180, 80), (40, 90, 220), (240, 150, 30)
     page = ("<!doctype html><title>Sections</title><style>html{scroll-snap-type:y mandatory}body{margin:0}section{height:100vh;scroll-snap-align:start}</style>"
             + "".join(f"<section style='background:rgb{c}{';height:300vh' if c == ORANGE else ''}'></section>" for c in colours) +
-            "<script>const say = (...w) => console.log('websect: ' + w.join(' ')), h = innerHeight; say('high', h);"
+            "<script>const say = (...w) => console.log('websect: ' + w.join(' ')), h = innerHeight; say('high', h, innerWidth);"
             "onscroll = () => say('at', (scrollY / h).toFixed(2));"
             "onkeydown = (e) => { if (e.key === 'j') { scrollTo(0, 1.3 * h); say('to', (scrollY / h).toFixed(2)); } if (e.key === 'l') scrollTo(0, 3 * h); };</script>").encode()
     site = FakeWebServer(extra={"/sections": ("text/html", page)})
@@ -3141,6 +3141,19 @@ def s_web_snap_page(work):
             now = said()[-1]
             rests(now, "left where the wheel left it")
             check(3.05 < float(now.split()[1]) < 4.9, f"inside the tall one: {now}")
+            # The page's own bar: held still between two sections, it stays there till it's let go of.
+            b.key(102)
+            rests("at 0.00", "Home")
+            high, wide = (int(n) for n in next(t for t in said() if t.startswith("high")).split()[1:])
+            b.ptr.to(x + wide // 2 - 6, y - high // 2 + high // 12)      # (its thumb is a sixth of it)
+            b.ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 1)
+            for _ in range(4):
+                b.ptr._inject(INPUT_MOUSE_MOVE, 0, high // 60)
+            time.sleep(1.5 * base.TIME_SCALE)
+            held = said()[-1]
+            check(0.2 < float(held.split()[1]) < 0.6, f"the bar held between two: {said()[-4:]}")
+            b.ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 0)
+            rests("at 1.00", "the bar let go of")
             b.close()
     finally:
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
