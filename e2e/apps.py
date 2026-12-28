@@ -812,7 +812,7 @@ def s_code(work):
         check(not any("error" in t for t in d.texts()), f"it was built after Cancel: {d.texts()}")
         d.press("Build")
         d.press("Trust and Go On")
-        shows(d, "Failed: 1 errors", "the build that fails", 20)
+        shows(d, "Failed: 1 error", "the build that fails", 20)
         d.press(lambda t: "undeclared" in t)
         shows(d, "Ln 3, Col 12", "the mistake's place")
 
