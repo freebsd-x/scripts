@@ -921,6 +921,83 @@ def s_code(work):
 
 
 
+
+def s_code_libraries(work):
+    """Code's Libraries page: one is found by its name, its licence and the line for
+    meson.build are shown before anything is written, then it's in; and it's taken out again.
+    (Meson is a stand-in here: the real one's list is on the internet.)"""
+    home = os.path.join(work, "code-libraries", "home")
+    project = os.path.join(home, "Hello")
+    tools = os.path.join(home, "tools")
+    for f in (os.path.join(project, "src"), tools, os.path.join(home, ".config", "freebsd-x")):
+        os.makedirs(f, exist_ok=True)
+    build = os.path.join(project, "meson.build")
+    first = "project('hello', 'cpp')\nexecutable('hello', 'src/main.cc',\n  install : true)\n"
+    with open(build, "w") as f:
+        f.write(first)
+    with open(os.path.join(project, "src", "main.cc"), "w") as f:
+        f.write("int main() {}\n")
+    with open(os.path.join(home, ".config", "freebsd-x", "media-folders"), "w") as f:
+        f.write(f"code\t{project}\n")
+    with open(os.path.join(tools, "meson"), "w") as f:
+        f.write("""#!/bin/sh
+case "$1 $2" in
+"wrap list") printf 'box2d\\nfmt\\nreadline\\nzlib\\n';;
+"wrap install") [ "$3" != zlib ] || { echo "ERROR: no network"; exit 1; }
+    printf '[wrap-file]\\ndirectory = %s-1\\nwrapdb_version = 1.0-1\\n\\n[provide]\\n%s = dep\\n' "$3" "$3" > "subprojects/$3.wrap";;
+"subprojects download") mkdir -p "subprojects/$3-1"
+    case $3 in readline) echo "GNU General Public License Version 3";; *) echo "Permission is hereby granted, free of charge, to any person obtaining a copy";; esac > "subprojects/$3-1/LICENSE";;
+esac
+""")
+    os.chmod(f.name, 0o755)
+    subs = lambda: sorted(os.listdir(os.path.join(project, "subprojects")))
+    path = os.environ.get("PATH", "")
+    os.environ["PATH"] = tools + ":" + path               # (the desktop's, and so its commands')
+    try:
+        with Session(work, "code-libraries") as s:
+            d = MouseDriver(s, "code")
+            shows = lambda part, secs=10: wait_for(lambda: any(part in t for t in d.texts()), secs, f"{part!r} in {d.texts()[:60]}")
+            shows("meson.build")
+            d.press("Libraries")
+            shows("Do you trust")
+            d.press("Trust and Go On")
+            shows("found: 4")
+            d.type("READ")
+            shows("found: 1")
+            d.press("readline")
+            shows("Licence: GPL 3")
+            shows("This licence asks something")
+            check(open(build).read() == first, "meson.build was written before it was asked for")
+            d.press("Don't Add")
+            wait_for(lambda: subs() == [], 8, "its files to go")
+
+            for _ in range(4):
+                d.key(14)                                         # Backspace
+            d.press(lambda t: t.strip() == "zlib")
+            shows("Couldn't get zlib")
+            check(subs() == [], f"left behind: {subs()}")
+
+            d.press(lambda t: t.strip() == "box2d")
+            shows("Licence: MIT")
+            shows("dependency('box2d'")
+            d.press("Add to the App")
+            shows("box2d is in the app")
+            got = open(build).read()
+            shows("Ln 4, ")
+            check("dependencies : dependency('box2d'" in got and got.startswith("project('hello', 'cpp')"), f"meson.build: {got!r}")
+            check(subs() == ["box2d-1", "box2d.wrap"], f"its files: {subs()}")
+
+            d.press("Libraries")
+            shows("In this project")
+            d.press("Take Out")
+            shows("Take box2d out of the app?")
+            d.ptr.click(*[(d.ox + x + 5, d.oy + y + 6) for x, y, t in d.screen() if t.strip() == "Take Out"][-1])
+            shows("box2d is out of the app")
+            check("box2d" not in open(build).read() and subs() == [], f"still there: {open(build).read()!r} {subs()}")
+    finally:
+        os.environ["PATH"] = path
+
+
 def s_code_git(work):
     """Code with Git: nothing is asked of Git before the folder's authors are trusted; then
     the changed files are listed, one is left out, and the rest are committed; a commit that

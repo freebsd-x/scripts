@@ -144,6 +144,7 @@ SCENARIOS = {
     "scene3d": s_scene3d,
     "code": s_code,
     "code-git": s_code_git,
+    "code-libraries": s_code_libraries,
     "named-driver-missing": s_named_driver_missing,
     "frame-pace": s_frame_pace,
     "app-keys": s_app_keys,
