@@ -1002,6 +1002,65 @@ def s_printers(work):
         near.close()
 
 
+def s_remote_off(work):
+    """Remote Desktop turned off in Settings: at once, and whoever is connected is put out. (The
+    desktop stood still until somebody connected, and one who was could press one more key.)
+    Its own port, on this computer alone; the password is a new one each time."""
+    with contextlib.closing(socket.socket()) as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    with mock.patch.dict(os.environ, FBX_TEST_VNC_PORT=str(port)), Session(work, "remote-off") as s:
+        def status():
+            """(is it on, how many are connected, has it a password)"""
+            r = call("com.freebsdx.RemoteDesktop", 1, timeout=4)
+            check(r, "the desktop doesn't answer: it stands still")
+            on, _, people, password = struct.unpack("<4I", struct.unpack(XBUS_FMT, r[:struct.calcsize(XBUS_FMT)])[4][:16])
+            return on, people, password
+
+        def visitor():
+            c = socket.create_connection(("127.0.0.1", port), timeout=5)
+            check(c.recv(12) == b"RFB 003.008\n", "it isn't a remote desktop that answers")
+            return c
+
+        st = MouseDriver(s, "settings_app", "--open", "remote")
+
+        def turn(on):
+            st.screen()
+            block = s.read_log("settings_app").rsplit("[ui-dump] begin", 1)[1]
+            at = [(int(x) + int(w) // 2, int(y) + int(h) // 2) for x, y, w, h, l in
+                  re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in [^|\n]*\|([^\n]*)", block) if l.split("|")[-1].startswith("Remote desktop")]
+            check(at, "Settings has no switch for it")
+            st.ptr.click(st.ox + at[0][0], st.oy + at[0][1])
+            wait_for(lambda: status()[0] == on, 5, f"it to be {'on' if on else 'off'}")
+
+        check(status() == (0, 0, 0), f"at first: {status()}")
+        st.press("A new password")
+        st.type("".join(chr(97 + b % 26) for b in os.urandom(8)))
+        st.press("Set")
+        wait_for(lambda: status()[2] == 1, 5, "the password to be set")
+        time.sleep(0.5 * base.TIME_SCALE)                 # (Settings hears of it)
+        turn(1)
+        turn(0)                                           # (nobody had connected)
+
+        turn(1)
+        with contextlib.closing(visitor()) as c, contextlib.closing(visitor()) as d:
+            wait_for(lambda: status()[1] == 2, 5, "both to be counted")
+            turn(0)
+            for who in (c, d):
+                who.settimeout(3)
+                try:
+                    check(who.recv(1) == b"", "it still talks to one who was connected")
+                except ConnectionResetError:
+                    pass
+                except socket.timeout:
+                    raise Failed("one who was connected still is")
+        wait_for(lambda: status()[1] == 0, 5, "nobody to be counted")
+        turn(1)
+        visitor().close()
+        turn(0)
+        st.close()
+
+
 def s_settings_korean(work):
     """Settings on a Korean desktop: what it puts together itself (the battery's line, the day,
     the question before a restart, what's wrong with a new account) is in Korean too."""

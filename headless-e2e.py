@@ -99,6 +99,7 @@ SCENARIOS = {
     "refresh-rate": s_refresh_rate,
     "notes-helper": s_notes_helper,
     "reminder-helper": s_reminder_helper,
+    "remote-off": s_remote_off,
     "settings-korean": s_settings_korean,
     "licences": s_licences,
     "printers": s_printers,
