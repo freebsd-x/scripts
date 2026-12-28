@@ -2724,7 +2724,8 @@ def s_select(work):
 def s_web_scroll(work):
     """A box on a page with more in it than it shows (overflow: auto) scrolls by itself: the wheel over it
     turns it, and at its end the page; what's clicked is what's seen there; its bar is dragged; scripts
-    read and set scrollTop, and hear scroll; what's out of it isn't drawn. In a frame just so, its own scripts told."""
+    read and set scrollTop, and hear scroll; what's out of it isn't drawn. In a frame just so, its own scripts told;
+    and so does a frame's whole page, if there's more of it than the frame shows."""
     PINK, RED, GREEN, BLUE = (230, 60, 160), (220, 40, 40), (40, 180, 80), (40, 90, 220)
     page = ("<!doctype html><title>Scroll</title><body style='margin:0;background:#fff'>"
             f"<div style='height:20px;background:rgb{PINK}'></div>"
@@ -2732,6 +2733,7 @@ def s_web_scroll(work):
             f"<div id=red style='height:200px;background:rgb{RED}'></div><div id=green style='height:200px;background:rgb{GREEN}'></div>"
             f"<div style='position:relative;height:200px'><div id=blue style='position:absolute;left:0;top:0;width:400px;height:200px;background:rgb{BLUE}'></div></div></div>"
             "<iframe src=/in style='display:block;border:0;width:460px;height:240px;margin:20px 40px'></iframe>"
+            "<iframe src=/long style='position:absolute;left:560px;top:40px;border:0;width:300px;height:200px'></iframe>"
             "<div style='height:3000px'></div>"
             "<script>const $ = (id) => document.getElementById(id), box = $('box');"
             "const say = (...w) => console.log('webscr: ' + w.join(' '));"
@@ -2747,7 +2749,15 @@ def s_web_scroll(work):
              "box.onscroll = () => say('box', Math.round(box.scrollTop));"
              "for (const n of box.children) n.onclick = (e) => { say(n.id, Math.round(n.getBoundingClientRect().top)); e.preventDefault(); };"
              "say('sizes', box.scrollHeight, box.clientHeight);</script>").encode()
-    site = FakeWebServer(extra={"/scr": ("text/html", page), "/in": ("text/html", inner)})
+    BROWN, VIOLET, OLIVE = (120, 70, 20), (150, 60, 210), (120, 130, 20)
+    long = (f"<!doctype html><body style='margin:0'><a href='#end' id=brown style='display:block;height:200px;background:rgb{BROWN}'></a>"
+            f"<div id=violet style='height:200px;background:rgb{VIOLET}'></div><div id=end style='height:200px;background:rgb{OLIVE}'></div>"
+            "<script>const say = (...w) => console.log('webscr: long ' + w.join(' '));"
+            "addEventListener('scroll', () => say('at', Math.round(scrollY), document.documentElement.scrollTop === scrollY));"
+            "addEventListener('hashchange', () => say('hash', location.hash));"
+            "for (const n of document.body.querySelectorAll('div')) n.onclick = (e) => { say(n.id, Math.round(n.getBoundingClientRect().top), Math.round(e.clientY), Math.round(e.pageY - e.clientY)); if (n.id === 'end') scrollTo(0, 200); };"
+            "say('sizes', document.documentElement.scrollHeight, innerHeight);</script>").encode()
+    site = FakeWebServer(extra={"/scr": ("text/html", page), "/in": ("text/html", inner), "/long": ("text/html", long)})
     try:
         os.environ["FBX_TEST_WEB_LOCAL"] = "1"
         with Session(work, "web-scroll") as s:
@@ -2786,6 +2796,24 @@ def s_web_scroll(work):
             # Its bar: from the end up to the start.
             b.ptr.drag(x + 196, y + 60, 0, -200)
             wait_for(lambda: [t for t in said() if t.startswith("box")][-1:] == ["box 0"], 5, f"the bar dragged up: {said()[-4:]}")
+
+            # A frame's own page, longer than the frame.
+            check("long sizes 600 200" in said(), f"how large the frame's page is: {said()[:6]}")
+            check(on_screen(s, VIOLET, "scr6") == 0 and on_screen(s, OLIVE, "scr6") == 0, "what's further down in the frame is drawn outside it")
+            lx, ly = centre_of(s, BROWN, "scr6")
+            pages = len([t for t in said() if t.startswith("page")])
+            b.ptr.wheel(lx, ly, WHEEL_NOTCH, 1)
+            wait_for(lambda: re.fullmatch(r"long at [1-9]\d* true", said()[-1]), 5, f"the frame's page turned: {said()[-3:]}")
+            b.ptr.wheel(lx, ly, -WHEEL_NOTCH, 1)
+            wait_for(lambda: "long at 0 true" in said()[-3:], 5, f"and back: {said()[-3:]}")
+            b.ptr.click(lx, ly)                                  # (a link to #end)
+            wait_for(lambda: "long at 400 true" in said()[-3:] and "long hash #end" in said()[-3:], 5, f"a link to a place in it: {said()[-3:]}")
+            wait_for(lambda: on_screen(s, OLIVE, "scr7") > 10000 and on_screen(s, BROWN, "scr7") == 0, 5, "the last part in the frame")
+            b.ptr.click(lx, ly)
+            wait_for(lambda: any(re.fullmatch(r"long end 0 (9\d|10\d) 400", t) for t in said()[-3:]), 5, f"a click there, where it is: {said()[-3:]}")
+            wait_for(lambda: said()[-1:] == ["long at 200 true"], 5, f"its script's own scrollTo: {said()[-3:]}")
+            wait_for(lambda: on_screen(s, VIOLET, "scr8") > 10000, 5, "the middle part")
+            check(len([t for t in said() if t.startswith("page")]) == pages, f"the page stays: {said()[-6:]}")
 
             # In a frame.
             check("in sizes 400 200" in said(), f"how large what's in the frame's box is: {said()[:6]}")
