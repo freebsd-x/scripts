@@ -1554,6 +1554,19 @@ def s_shortcut_keys(work):
         keys(28, "\n", 8)                                   # Super+Enter: a Terminal, and no new line
         wait_for(lambda: len(session_pids("terminal", exact=True)) > before, 10, "the Terminal from Super+Enter")
         typed("abcd", "after Super+Enter")
+        # Super+F: Files, and Super+S: Settings. Pressed again, the same window: no second one.
+        # (The server's part that reads the keyboard isn't in a test: it tells the shell this.)
+        # The desktop's icons are Files' as well, and no window of it.
+        s.start("desktop", [os.path.join(base.OUT, "files"), "--open", "desktop:"])
+        wait_for(lambda: "Surface CREATED (ID: 997)" in log(), 15, "the desktop's icons")
+        icons = set(session_pids("files", exact=True))
+        def opens(n, name):
+            app.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 56, n, 0, 8, 0)))
+            wait_for(lambda: len(set(session_pids(name, exact=True)) - icons) == 1, 15, f"{name} to open")
+        for n, name in ((0, "files"), (1, "settings_app"), (0, "files")):
+            opens(n, name)
+            time.sleep(2.0 * base.TIME_SCALE)
+        check(len(set(session_pids("files", exact=True)) - icons) == 1, "Super+F again opened a second Files")
         keys(38, "l", 8)                                    # Super+L does lock
         wait_for(lambda: "Lock screen registered" in log(), 15, "the lock screen from Super+L")
 
