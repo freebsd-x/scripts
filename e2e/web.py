@@ -3610,16 +3610,20 @@ def s_web_shortcuts(work):
     """The Browser's shortcuts are the page's first: what it keeps (preventDefault) the Browser leaves,
     what it doesn't use the Browser does, and it's told once. A new tab and the address field's own
     keys aren't the page's; Ctrl+U underlines where one writes, and shows the source elsewhere."""
-    PINK, KEEP = (230, 60, 160), (200, 240, 200)
+    PINK, KEEP, FRAME = (230, 60, 160), (200, 240, 200), (90, 170, 250)
     page = (f"<!doctype html><title>Keys</title><body style='margin:0;background:#fff;font:32px/40px monospace'>"
             f"<div style='height:20px;background:rgb{PINK}'></div>"
             f"<button id=keep style='display:block;border:0;width:200px;height:40px;margin:20px 40px;background:rgb{KEEP}'></button>"
             "<div id=ed contenteditable style='margin:20px 40px;outline:0'>word</div>"
             "<script>let keep = true; const log = (w) => console.log('webkeys: ' + w), ed = document.getElementById('ed');"
             "addEventListener('keydown', (e) => { if (e.key === 'Control' || e.key === 'Shift' || e.key === 'Alt') return;"
-            "  log((keep ? 'kept ' : 'heard ') + (e.ctrlKey ? 'Ctrl+' : '') + e.code); if (keep && document.activeElement !== ed) e.preventDefault(); });"
+            "  if (e.code === 'KeyY') location.reload(); log((keep ? 'kept ' : 'heard ') + (e.ctrlKey ? 'Ctrl+' : '') + e.code); if (keep && document.activeElement !== ed) e.preventDefault(); });"
             "document.getElementById('keep').onclick = () => { keep = !keep; log(keep ? 'keeps' : 'leaves'); };"
-            "ed.addEventListener('input', (e) => log(e.inputType));</script>").encode()
+            "ed.addEventListener('input', (e) => log(e.inputType));</script>"
+            # A frame that takes itself out of the page, and asks for its place, as it hears of a key.
+            f"<iframe style='border:0;width:200px;height:60px;margin:20px 40px' srcdoc=\"<body style='margin:0;background:rgb{FRAME}'><script>"
+            "addEventListener('keydown', (e) => { if (e.key === 'Control') return; const up = parent.document; up.querySelector('iframe').remove();"
+            " up.body.getBoundingClientRect(); console.log('webkeys: gone at ' + e.code); e.preventDefault(); });</script>\"></iframe>").encode()
     site = FakeWebServer(extra={"/keys": ("text/html", page)})
     try:
         os.environ["FBX_TEST_WEB_LOCAL"] = "1"
@@ -3680,6 +3684,20 @@ def s_web_shortcuts(work):
             wait_for(lambda: "formatUnderline" in said()[n:], 5, f"Ctrl+U to underline: {said()[n:]}")
             time.sleep(1.0 * base.TIME_SCALE)
             check(len(session_pids("browser", exact=True)) == tabs, "Ctrl+U opened the source while writing")
+
+            # Gone while it hears of the key: a frame, and the page itself.
+            Y = 21
+            b.ptr.click(*centre_of(s, FRAME, "keys-frame"))
+            press(H, ["gone at KeyH"], ctrl=True)
+            check(not history(), "Ctrl+H, which the frame kept, opened History")
+            check(on_screen(s, FRAME, "keys-gone") == 0, "the frame is still there")
+            b.ptr.click(*centre_of(s, PINK, "keys-top"))
+            loads = asked()
+            press(Y, ["kept Ctrl+KeyY"], ctrl=True)
+            wait_for(lambda: asked() == loads + 1, 5, "the page to load itself again")
+            wait_for(lambda: on_screen(s, FRAME, "keys-again") > 1000, 10, "the frame again")
+            time.sleep(0.5 * base.TIME_SCALE)
+            press(H, ["kept Ctrl+KeyH"], ctrl=True)
     finally:
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
         site.close()
