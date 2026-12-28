@@ -316,10 +316,21 @@ def sanitizer_reports(work, scanned):
 
 
 def live_session():
-    """Is something already serving this run's socket? (A live desktop is on its own.)"""
-    if os.path.exists(SOCK):
-        return "a compositor socket exists at " + SOCK
-    return None
+    """Is something already serving this run's socket? (A live desktop is on its own.)
+    One named by this very process's number that no one answers is a killed run's, whose number
+    has come round again (code-git, 2026-12-28): it's removed. One that was named to us stays,
+    as a compositor that's very busy refuses as well."""
+    try:
+        with connect():
+            return "a compositor socket exists at " + SOCK
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        left = isinstance(e, ConnectionRefusedError) and SOCK == f"/tmp/fbx-e2e-{os.getpid()}.sock"
+        if not left or not stat.S_ISSOCK(os.lstat(SOCK).st_mode):
+            return f"there's something at {SOCK} already ({e.strerror})"
+        os.unlink(SOCK)
+        return None
 
 
 def built_apps():
