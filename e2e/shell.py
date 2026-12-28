@@ -1801,8 +1801,9 @@ def s_settings(work):
             """Presses it at the left."""
             hits = [(x, y) for x, y, t in st.screen() if t == name and x < 270]
             check(hits, f"{name} isn't at the left: {st.texts()[:40]}")
+            before = st.texts()
             st.ptr.click(st.ox + hits[0][0] + 20, st.oy + hits[0][1] + 8)
-            time.sleep(0.6 * base.TIME_SCALE)
+            until(lambda: st.texts() != before, 0.6)
 
         def control(label, kind="Switch"):
             """Where the control of that name is: (x, y, what it says)."""
@@ -1814,9 +1815,13 @@ def s_settings(work):
             raise Failed(f"no {kind} {label}: " + str(re.findall(r"control [^\n]*", block)[:40]))
 
         def press_control(label, kind="Switch"):
-            x, y, _ = control(label, kind)
+            def says():                                       # (None: not shown, yet or any more)
+                try: return control(label, kind)[2]
+                except Failed: return None
+            until(says, 3)
+            x, y, said = control(label, kind)
             st.ptr.click(st.ox + x, st.oy + y)
-            time.sleep(0.4 * base.TIME_SCALE)
+            until(lambda: says() != said, 0.4)
 
         # One page at a time, and back.
         page("Sound")

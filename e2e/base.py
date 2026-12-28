@@ -100,6 +100,14 @@ def wait_for(pred, timeout, what):
     raise Failed(f"timed out waiting for {what}")
 
 
+def until(pred, most):
+    """Waits until `pred`, and `most` seconds at the longest: instead of a pause of that length,
+    where what's looked at after it says itself what is wrong."""
+    deadline = time.time() + most * TIME_SCALE
+    while not pred() and time.time() < deadline:
+        time.sleep(0.02)
+
+
 def settled(path, most, quiet=0.4):
     """Waits until the log at `path` has had nothing new for `quiet` seconds (what it's of has
     drawn itself and does nothing more), and `most` seconds at the longest."""

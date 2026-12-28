@@ -35,8 +35,9 @@ def s_capture(work):
         videos = lambda: glob.glob(os.path.join(s.home, "Videos", "Captures", "*"))
 
         def send(typ, a=0, b=0):
+            """What comes of it is waited for by whoever sends it."""
             bar.ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, typ, a, b, 0, 0)))
-            time.sleep(0.7 * base.TIME_SCALE)
+            time.sleep(0.05 * base.TIME_SCALE)
 
         def shows(what):
             wait_for(lambda: what in bar.texts(), 8, f"{what!r} in {bar.texts()[:30]}")
@@ -87,7 +88,8 @@ def s_capture(work):
         send(35)
         shows("Take Picture")
         send(2, 1, 1); send(2, 1, 0)
-        check("Take Picture" not in bar.texts() and not pictures(), "Esc didn't leave the bar")
+        wait_for(lambda: "Take Picture" not in bar.texts(), 5, "Esc to leave the bar")
+        check(not pictures(), "Esc took a picture")
 
         # An area, drawn over the windows.
         send(36)
@@ -152,6 +154,7 @@ def s_capture(work):
         wait_for(lambda: not any(stop(t) or t.startswith("Saving") for t in bar.texts()), 20, "the recording to end when the screen locks")
         check(len(videos()) == 2, f"videos: {videos()}")
         send(35)
+        time.sleep(0.7 * base.TIME_SCALE)                     # (what mustn't come can't be waited for)
         check("Take Picture" not in bar.texts(), "the bar came while the screen is locked")
         check(len(pictures()) == 2, "a picture was taken of the locked screen")
         check(notes.poll() is None, "Notes is gone")
