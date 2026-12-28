@@ -3104,11 +3104,11 @@ def s_media(work):
         if on_screen(s, (RED[2], RED[1], RED[0]), "jpeg") > 500:
             problems.append("viewer: red and blue are swapped")
         d.key(106)                  # Right: the next one in the folder
-        time.sleep(1.0 * base.TIME_SCALE)
+        until(lambda: titled() == "b_green.png" and on_screen(s, GREEN, "next") >= 5000, 1.0)
         if titled() != "b_green.png" or on_screen(s, GREEN, "next") < 5000:
             problems.append(f"viewer: next file in the folder doesn't show: {d.texts()[:6]}")
         d.key(106)
-        time.sleep(1.0 * base.TIME_SCALE)
+        until(lambda: any("Can't show c_junk.jpg" in t for t in d.texts()), 1.0)
         if not any("Can't show c_junk.jpg" in t for t in d.texts()):
             problems.append(f"viewer: a damaged file gives no message: {d.texts()[:12]}")
         d.close()
@@ -3161,7 +3161,7 @@ def s_media(work):
             d.tab()
         d.enter()
         d.enter()
-        time.sleep(1.2 * base.TIME_SCALE)
+        until(lambda: "tone" in d.texts() and len(clock(d)) >= 2, 1.2)    # (its time is looked at next)
         if "tone" not in d.texts():                  # (its name, playing: #24)
             problems.append(f"music: Add Files didn't add: {d.texts()[:8]}")
         advancing(d, "music added through the picker", 60)
@@ -3178,7 +3178,7 @@ def s_media(work):
             d.tab()
         d.enter()
         d.enter()
-        time.sleep(1.2 * base.TIME_SCALE)
+        until(lambda: "clip.mp4" in d.texts() and len(clock(d)) >= 2, 1.2)
         if "clip.mp4" not in d.texts():
             problems.append(f"video: a picked file doesn't open: {d.texts()[:6]}")
         advancing(d, "video opened through the picker", 60)
@@ -3351,7 +3351,7 @@ def s_mail(work):
                     d.tab()
                 d.enter()
                 d.enter()
-                time.sleep(1.2 * base.TIME_SCALE)
+                until(lambda: "att.bin  (15 bytes)" in d.texts() and "att2.bin  (14 bytes)" in d.texts(), 1.2)
             if not ("att.bin  (15 bytes)" in d.texts() and "att2.bin  (14 bytes)" in d.texts()):
                 problems.append(f"attachments weren't taken: {status(d)[:300]}")
             d.type("Hi Bob")

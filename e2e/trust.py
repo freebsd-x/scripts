@@ -161,7 +161,7 @@ def s_root_asks(work):
 
         f, ptr, press = driver("files")
         press(lambda t: t == "Snapshots")
-        time.sleep(1.0)
+        until(lambda: any("isn't on ZFS" in t for t in f.texts()), 1.0)
         if not any("isn't on ZFS" in t for t in f.texts()):
             press(lambda t: t == "+ Snapshot")
             wait_for(lambda: gone(f), 5, "why there's no snapshot")
@@ -928,7 +928,7 @@ def s_persistence(work):
         contacts.tab(); contacts.tab(); contacts.enter()
         contacts.type("Ada")
         contacts.press("Save")
-        time.sleep(1.0 * base.TIME_SCALE)
+        until(lambda: "Ada" in " ".join(contacts.texts()), 1.0)
         if "Ada" not in " ".join(contacts.texts()):
             problems.append("contacts: the saved contact isn't shown")
         contacts.close()

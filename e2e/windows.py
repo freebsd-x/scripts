@@ -230,7 +230,7 @@ def s_snap(work):
         ptr.to(960, 500)
         looks = pixel(300, 500)
         ptr.click(960 - 115, 14)                           # the editor's minimize button
-        time.sleep(1.5 * base.TIME_SCALE)
+        time.sleep(1.5 * base.TIME_SCALE)                  # (until it has gone down, too)
         check(pixel(300, 500) != looks, "the editor wasn't minimized")
         # (Its button on the taskbar: where it is, after the weather's, #40.)
         icon = [(x, y) for x, y, l in controls() if l.startswith(("Text Editor", "Notes")) and y > 1000]
@@ -392,7 +392,7 @@ def s_title_bar(work):
             check(any("echo two" in x for x in t.texts()), "typing didn't reach the new tab's shell")
             x, y = tabs()[0]
             ptr.click(t.ox + x - 60, t.oy + y + 4)
-            time.sleep(1.0 * base.TIME_SCALE)
+            until(lambda: not any("echo two" in x for x in t.texts()), 1.0)
             check(not any("echo two" in x for x in t.texts()), "a click on the first tab didn't show it")
             t.type("echo one")
             check(any("echo one" in x for x in t.texts()), "typing didn't reach the first tab's shell")

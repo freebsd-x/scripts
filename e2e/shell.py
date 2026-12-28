@@ -2035,7 +2035,7 @@ def s_start_quick(work):
         check("Brightness" not in labels(), "Quick Settings stayed open under Start")
         shows("Calculator")
         d.ptr.click(960, 300)
-        time.sleep(0.8 * base.TIME_SCALE)
+        until(lambda: not all_apps(), 0.8)
         check(not all_apps(), "Start stayed after a click next to it")
 
         # Typing in Start goes on in the search.
