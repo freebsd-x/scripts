@@ -925,6 +925,7 @@ def s_code(work):
 def s_code_libraries(work):
     """Code's Libraries page: one is found by its name, its licence and the line for
     meson.build are shown before anything is written, then it's in; and it's taken out again.
+    A build that stops for want of a library's header offers to find it.
     (Meson is a stand-in here: the real one's list is on the internet.)"""
     home = os.path.join(work, "code-libraries", "home")
     project = os.path.join(home, "Hello")
@@ -947,6 +948,7 @@ case "$1 $2" in
     printf '[wrap-file]\\ndirectory = %s-1\\nwrapdb_version = 1.0-1\\n\\n[provide]\\n%s = dep\\n' "$3" "$3" > "subprojects/$3.wrap";;
 "subprojects download") mkdir -p "subprojects/$3-1"
     case $3 in readline) echo "GNU General Public License Version 3";; *) echo "Permission is hereby granted, free of charge, to any person obtaining a copy";; esac > "subprojects/$3-1/LICENSE";;
+"setup "*) echo "../src/main.cc:1:10: fatal error: 'box2d/box2d.h' file not found"; exit 1;;
 esac
 """)
     os.chmod(f.name, 0o755)
@@ -994,6 +996,15 @@ esac
             d.ptr.click(*[(d.ox + x + 5, d.oy + y + 6) for x, y, t in d.screen() if t.strip() == "Take Out"][-1])
             shows("box2d is out of the app")
             check("box2d" not in open(build).read() and subs() == [], f"still there: {open(build).read()!r} {subs()}")
+
+            # A build that stops for want of a header: it's said, and the page opens at the library.
+            d.press("Close")
+            d.press("Build")
+            shows("box2d/box2d.h isn't here")
+            d.press("Find the Library")
+            shows("found: 1")
+            d.press(lambda t: t.strip() == "box2d")
+            shows("dependency('box2d'")
     finally:
         os.environ["PATH"] = path
 
