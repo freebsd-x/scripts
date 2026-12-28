@@ -276,6 +276,7 @@ SCENARIOS = {
     "web-selection": s_web_selection,
     "web-editor": s_web_editor,
     "web-typing": s_web_typing,
+    "web-editor-bar": s_web_editor_bar,
     "webpdf": s_webpdf,
     "webprint": s_webprint,
     "assistant-stream": s_assistant_stream,

@@ -3544,6 +3544,68 @@ def s_web_typing(work):
         site.close()
 
 
+def s_web_editor_bar(work):
+    """An editor with a bar over it, as webmail has: its buttons (execCommand) and Ctrl+B, I and U mark
+    what's selected, as the page's styles then show it, and say what's on; a list, a link, colours;
+    and an older one, a blank frame its page makes and turns designMode on in."""
+    PINK, INK, BOLD, LIST = (230, 60, 160), (180, 20, 20), (240, 220, 160), (200, 240, 200)
+    page = (f"<!doctype html><title>Bar</title><body style='margin:0;background:#fff;font:32px/40px \"DejaVu Sans Mono\",monospace'>"
+            f"<div style='height:20px;background:rgb{PINK}'></div>"
+            f"<button id=bold style='display:block;border:0;width:200px;height:40px;margin:20px 40px;background:rgb{BOLD}'></button>"
+            f"<button id=list style='display:block;border:0;width:200px;height:40px;margin:20px 40px;background:rgb{LIST}'></button>"
+            f"<div id=ed contenteditable style='margin:20px 40px;color:rgb{INK};outline:0'><div>alpha bravo</div></div>"
+            "<iframe id=old style='display:block;border:0;width:700px;height:80px;margin:20px 40px'></iframe>"
+            "<script>const $ = (id) => document.getElementById(id), ed = $('ed'), s = getSelection();"
+            "const say = (w, el = ed) => console.log('webbar: ' + w + ' ' + el.innerHTML.replace(/&nbsp;/g, '~'));"
+            "ed.addEventListener('input', (e) => say(e.inputType));"
+            "for (const [id, c] of [['bold', 'bold'], ['list', 'insertUnorderedList']]) { $(id).onmousedown = (e) => e.preventDefault();"
+            "  $(id).onclick = () => { document.execCommand(c); console.log('webbar: ' + c + ' ' + document.queryCommandState(c) + ' [' + s + ']'); }; }"
+            "const d = $('old').contentDocument; d.designMode = 'on'; d.body.style.cssText = 'margin:0;font:32px/40px \"DejaVu Sans Mono\",monospace'; d.body.innerHTML = '<div>old</div>';"
+            "d.addEventListener('input', () => say('old ' + d.designMode, d.body));</script>").encode()
+    site = FakeWebServer(extra={"/bar": ("text/html", page)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-editor-bar") as s:
+            s.shell()
+            b = MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/bar")
+            wait_for(lambda: on_screen(s, PINK, "bar0") > 1000, 20, "the page")
+            time.sleep(1.0 * base.TIME_SCALE)
+            bold, listed = centre_of(s, BOLD, "bar-bold"), centre_of(s, LIST, "bar-list")
+            left, line, ch = bold[0] - 100, listed[1] + 60, 32 * 0.602
+            said = lambda: re.findall(r"webbar: ([^\n]*)", s.read_log("browser"))
+            says = lambda want, why: wait_for(lambda: said()[-len(want):] == want, 5, f"{why}: said {said()[-3:]}, not {want}")
+            ink = lambda: on_screen(s, INK, "bar-ink")
+
+            for _ in range(2): b.ptr.click(int(left + 2 * ch), line)                    # a word, by two presses
+            thin = ink()
+            b.ptr.click(*bold)
+            says(["formatBold <div><b>alpha</b> bravo</div>", "bold true [alpha]"], "its button, what's selected still so")
+            b.ptr.click(*bold)
+            says(["formatBold <div>alpha bravo</div>", "bold false [alpha]"], "and off")
+            b.key(48, ctrl=True)
+            says(["formatBold <div><b>alpha</b> bravo</div>"], "Ctrl+B")
+            b.key(107)
+            b.key(48, ctrl=True)
+            b.key(23, ctrl=True)
+            b.type("x")
+            says(["insertText <div><b>alpha</b> bravo<b><i>x</i></b></div>"], "Ctrl+B and Ctrl+I with nothing selected: what's typed next")
+            wait_for(lambda: ink() > thin, 5, "bolder on the screen")
+            b.key(44, ctrl=True)
+            says(["historyUndo <div><b>alpha</b> bravo</div>"], "undone")
+            b.ptr.click(*listed)
+            says(["insertUnorderedList <ul><li><b>alpha</b> bravo</li></ul>", "insertUnorderedList true []"], "a list")
+
+            b.key(44, ctrl=True)                                # (undone: the frame's where it was)
+            says(["historyUndo <div><b>alpha</b> bravo</div>"], "the list undone")
+            time.sleep(0.5 * base.TIME_SCALE)
+            b.ptr.click(int(left + 300), line + 20 + 20 + 20)
+            b.type("er")
+            says(["old on <div>older</div>"], "in a blank frame with designMode on")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def test_pdf(title):
     """A small PDF of one page saying `title`."""
     objects = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Count 1/Kids[4 0 R]>>",
