@@ -3331,6 +3331,130 @@ def s_web_selection(work):
         site.close()
 
 
+def s_web_editor(work):
+    """An editable box on a page (contenteditable): a press puts the caret there, by the mouse and by
+    Shift with the arrows, Home and End text's selected in it and never out of it, and the page's
+    scripts are told; a script's focus and collapse put the caret too. In a frame as in the page."""
+    PINK, SELECTED, INK, PUT = (230, 60, 160), (173, 214, 255), (180, 20, 20), (200, 240, 200)
+    font = "font:32px/40px \"DejaVu Sans Mono\",monospace"
+    say = ("const s = getSelection(), at = (n, o) => n ? (n.data ?? '<' + n.id + '>') + ':' + o : '-';"
+           "const say = (w) => console.log('webed: ' + w + ' ' + JSON.stringify(String(s)) + ' ' + at(s.anchorNode, s.anchorOffset) + ' ' + at(s.focusNode, s.focusOffset));"
+           "document.addEventListener('selectionchange', () => say('NAME'));")
+    page = (f"<!doctype html><title>Editor</title><body style='margin:0;background:#fff;{font};color:#000'>"
+            f"<div style='height:20px;background:rgb{PINK}'></div>"
+            "<p style='margin:20px 40px'>before</p>"
+            f"<div id=ed contenteditable style='margin:20px 40px;color:rgb{INK};outline:0'><div>alpha <b style='font-weight:400'>bravo</b> <a href=/gone style='color:inherit;text-decoration:none'>link</a></div>"
+            "<div>so</div><div>charlie delta</div></div>"
+            "<p style='margin:20px 40px'>after</p>"
+            f"<div id=empty contenteditable style='margin:20px 40px;height:40px;color:rgb{INK};outline:0'></div>"
+            f"<button id=put style='display:block;border:0;width:200px;height:40px;margin:20px 40px;background:rgb{PUT}'></button>"
+            "<iframe src=/in style='display:block;border:0;width:700px;height:80px;margin:20px 40px'></iframe>"
+            f"<div style='height:3000px'></div><script>{say.replace('NAME', 'now')}"
+            "const $ = (id) => document.getElementById(id), ed = $('ed');"
+            "for (const t of ['focus', 'blur']) ed.addEventListener(t, () => console.log('webed: ' + t + ' ' + (document.activeElement === ed)));"
+            "addEventListener('scroll', () => console.log('webed: scrolled'));"
+            "$('put').onclick = () => { ed.focus(); say('focused'); s.collapse(ed.lastChild.firstChild, 7); say('put'); };"
+            "console.log('webed: editable ' + ed.isContentEditable + ' ' + document.body.isContentEditable);</script>").encode()
+    inner = (f"<!doctype html><body contenteditable style='margin:0;{font};color:rgb{INK};outline:0'><div>golf hotel</div><div>india</div><script>{say.replace('NAME', 'frame')}</script>").encode()
+    site = FakeWebServer(extra={"/ed": ("text/html", page), "/in": ("text/html", inner)})
+    LEFT, RIGHT, UP, DOWN, HOME, END, A = 105, 106, 103, 108, 102, 107, 30
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-editor") as s:
+            s.shell()
+            b = MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/ed")
+            wait_for(lambda: on_screen(s, PINK, "ed0") > 1000, 20, "the page")
+            time.sleep(1.0 * base.TIME_SCALE)
+
+            def shot(name):
+                on_screen(s, INK, name)
+                parts = open(os.path.join(s.logs, name + ".ppm"), "rb").read().split(b"\n", 3)
+                return int(parts[1].split()[0]), parts[3]
+            w, px = shot("ed0")
+            first = next(i for i in range(0, len(px) - 2, 3) if all(abs(px[i + k] - PINK[k]) < 10 for k in range(3))) // 3
+            left, top = first % w, first // w
+            ch = 32 * 0.602                                      # (DejaVu Sans Mono's advance)
+            col = lambda c: int(left + 40 + c * ch)
+            row = lambda n: top + 20 + 20 + 40 + 20 + 40 * n + 20            # the editor's lines' middles
+            empty, put, framed = row(3) + 20 + 40 + 20, row(3) + 20 + 40 + 20 + 40 + 20, row(3) + 20 + 40 + 20 + 40 + 20 + 40 + 20
+
+            def carets():
+                """Where there's an upright line of the editors' colour taller than any letter: (column, line's middle)."""
+                w, px = shot("ed-caret")
+                out = []
+                for mid in [row(n) for n in range(3)] + [empty, framed, framed + 40]:
+                    for x in range(left + 38, left + 740):
+                        if abs(px[(mid * w + x) * 3] - INK[0]) >= 12: continue
+                        ink = sum(all(abs(px[(y * w + x) * 3 + k] - INK[k]) < 12 for k in range(3)) for y in range(mid - 20, mid + 20))
+                        if ink >= 32: out.append((x, mid))
+                return out
+            def caret_at(c, mid, why):
+                wait_for(lambda: len(carets()) == 1 and abs(carets()[0][0] - col(c)) <= 2 and carets()[0][1] == mid, 5,
+                         f"{why}: a caret at {(col(c), mid)}, not {carets()}")
+            said = lambda: re.findall(r"webed: ([^\n]*)", s.read_log("browser"))
+            says = lambda want, why: wait_for(lambda: said()[-1:] == [want], 5, f"{why}: said {said()[-3:]}, not {want}")
+            check(said() == ["editable true false"], f"what's editable: {said()}")
+            check(not carets(), "a caret before there was a press")
+
+            b.ptr.click(col(3), row(0))
+            says('now "" alpha :3 alpha :3', "a press in the text")
+            check("focus true" in said(), f"the box hears it has the keyboard: {said()}")
+            caret_at(3, row(0), "a press in the text")
+            b.key(RIGHT, shift=True)
+            says('now "h" alpha :3 alpha :4', "Shift and an arrow")
+            check(not carets(), "a caret beside what's selected")
+            for _ in range(3): b.key(RIGHT, shift=True)
+            says('now "ha b" alpha :3 bravo:1', "on into the bold, no step lost where they meet")
+            b.key(LEFT)
+            says('now "" alpha :3 alpha :3', "an arrow alone: to the start of it")
+            b.key(END, shift=True)
+            says('now "ha bravo link" alpha :3 link:4', "Shift and End")
+            b.key(DOWN)
+            says('now "" so:2 so:2', "Down, onto a short line")
+            caret_at(2, row(1), "a short line")
+            b.key(DOWN)
+            says('now "" charlie delta:13 charlie delta:13', "and on, as far along as it was")
+            b.key(DOWN, shift=True)
+            b.key(RIGHT, shift=True)
+            says('now "" charlie delta:13 charlie delta:13', "past the end there's nothing: not what's after the box")
+            b.key(HOME, ctrl=True)
+            says('now "" alpha :0 alpha :0', "Ctrl+Home")
+            b.key(LEFT)
+            caret_at(0, row(0), "the start")
+            b.key(A, ctrl=True)
+            says('now "alpha bravo link\\nso\\ncharlie delta" alpha :0 charlie delta:13', "Ctrl+A: the box's text alone")
+            wait_for(lambda: on_screen(s, SELECTED, "ed-all") > 1500, 5, "all of it lit")
+
+            b.ptr.drag(col(8) + 2, row(2), int(ch * 9), 90)              # down out of the box, over "after"
+            says('now "delta" charlie delta:8 charlie delta:13', "a drag out of the box")
+            b.ptr.click(col(13) + 2, row(0))
+            says('now "" link:1 link:1', "a press on a link in it: the caret, not the link's page")
+            check(not any("/gone" in str(r) for r in site.requests), "the link was followed")
+            b.key(57, " ")
+            time.sleep(0.5 * base.TIME_SCALE)
+            check("scrolled" not in said(), "Space in the box scrolled the page")
+
+            b.ptr.click(col(20), empty)
+            says('now "" <empty>:0 <empty>:0', "an empty box")
+            check("blur false" in said(), f"the first box hears it's left: {said()[-4:]}")
+            caret_at(0, empty, "an empty box")
+            b.ptr.click(col(2), put)
+            wait_for(lambda: said()[-1:] == ['now "" charlie delta:7 charlie delta:7'], 5, f"the script's caret: {said()[-4:]}")
+            check(any(w.startswith('focused "" alpha :0 alpha :0') for w in said()), f"focus() alone: the start: {said()[-5:]}")
+            caret_at(7, row(2), "where the script put it")
+            b.ptr.click(col(2), top + 60)
+            wait_for(lambda: not carets(), 5, "no caret once the box is left")
+
+            b.ptr.click(col(4), framed)
+            says('frame "" golf hotel:4 golf hotel:4', "in a frame whose page is all editable")
+            caret_at(4, framed, "in a frame")
+            b.key(DOWN, shift=True)
+            says('frame " hotel\\nindi" golf hotel:4 india:4', "Shift and Down in a frame")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def test_pdf(title):
     """A small PDF of one page saying `title`."""
     objects = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Count 1/Kids[4 0 R]>>",

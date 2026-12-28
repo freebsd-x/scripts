@@ -274,6 +274,7 @@ SCENARIOS = {
     "web-snap": s_web_snap,
     "web-snap-page": s_web_snap_page,
     "web-selection": s_web_selection,
+    "web-editor": s_web_editor,
     "webpdf": s_webpdf,
     "webprint": s_webprint,
     "assistant-stream": s_assistant_stream,
