@@ -2716,13 +2716,14 @@ def s_select(work):
 def s_web_scroll(work):
     """A box on a page with more in it than it shows (overflow: auto) scrolls by itself: the wheel over it
     turns it, and at its end the page; what's clicked is what's seen there; its bar is dragged; scripts
-    read and set scrollTop, and hear scroll; what's out of it isn't drawn."""
+    read and set scrollTop, and hear scroll; what's out of it isn't drawn. In a frame just so, its own scripts told."""
     PINK, RED, GREEN, BLUE = (230, 60, 160), (220, 40, 40), (40, 180, 80), (40, 90, 220)
     page = ("<!doctype html><title>Scroll</title><body style='margin:0;background:#fff'>"
             f"<div style='height:20px;background:rgb{PINK}'></div>"
             "<div id=box style='overflow:auto;width:400px;height:200px;margin:20px 40px'>"
             f"<div id=red style='height:200px;background:rgb{RED}'></div><div id=green style='height:200px;background:rgb{GREEN}'></div>"
             f"<div style='position:relative;height:200px'><div id=blue style='position:absolute;left:0;top:0;width:400px;height:200px;background:rgb{BLUE}'></div></div></div>"
+            "<iframe src=/in style='display:block;border:0;width:460px;height:240px;margin:20px 40px'></iframe>"
             "<div style='height:3000px'></div>"
             "<script>const $ = (id) => document.getElementById(id), box = $('box');"
             "const say = (...w) => console.log('webscr: ' + w.join(' '));"
@@ -2731,7 +2732,14 @@ def s_web_scroll(work):
             "addEventListener('scroll', () => say('page', Math.round(scrollY)));"
             "say('sizes', box.scrollHeight, box.clientHeight);"
             "onkeydown = (e) => { if (e.key === 'g') box.scrollTop = 200; if (e.key === 'b') $('blue').scrollIntoView(); };</script>").encode()
-    site = FakeWebServer(extra={"/scr": ("text/html", page)})
+    ORANGE, CYAN = (240, 150, 30), (30, 190, 200)
+    inner = ("<!doctype html><body style='margin:0'><div id=box style='overflow-y:auto;width:400px;height:200px;margin:20px 30px'>"
+             f"<div id=orange style='height:200px;background:rgb{ORANGE}'></div><a href='#there' id=cyan style='display:block;height:200px;background:rgb{CYAN}'></a></div>"
+             "<script>const box = document.getElementById('box'), say = (...w) => console.log('webscr: in ' + w.join(' '));"
+             "box.onscroll = () => say('box', Math.round(box.scrollTop));"
+             "for (const n of box.children) n.onclick = (e) => { say(n.id, Math.round(n.getBoundingClientRect().top)); e.preventDefault(); };"
+             "say('sizes', box.scrollHeight, box.clientHeight);</script>").encode()
+    site = FakeWebServer(extra={"/scr": ("text/html", page), "/in": ("text/html", inner)})
     try:
         os.environ["FBX_TEST_WEB_LOCAL"] = "1"
         with Session(work, "web-scroll") as s:
@@ -2770,6 +2778,21 @@ def s_web_scroll(work):
             # Its bar: from the end up to the start.
             b.ptr.drag(x + 196, y + 60, 0, -200)
             wait_for(lambda: [t for t in said() if t.startswith("box")][-1:] == ["box 0"], 5, f"the bar dragged up: {said()[-4:]}")
+
+            # In a frame.
+            check("in sizes 400 200" in said(), f"how large what's in the frame's box is: {said()[:6]}")
+            fx, fy = centre_of(s, ORANGE, "scr4")
+            pages = len([t for t in said() if t.startswith("page")])
+            b.ptr.wheel(fx, fy, WHEEL_NOTCH, 1)
+            wait_for(lambda: said()[-1].startswith("in box "), 5, f"the frame's box turned: {said()[-3:]}")
+            b.ptr.drag(fx + 196, fy, 0, 150)                     # (its thumb: half way down, as it is)
+            wait_for(lambda: said()[-1:] == ["in box 200"], 5, f"its bar dragged down: {said()[-3:]}")
+            check(len([t for t in said() if t.startswith("page")]) == pages, f"the page stays: {said()[-6:]}")
+            wait_for(lambda: on_screen(s, CYAN, "scr5") > 15000 and on_screen(s, ORANGE, "scr5") == 0, 5, "the last part in the frame's box")
+            b.ptr.click(fx, fy)
+            says("in cyan 20", "a click on what's shown there")
+            b.ptr.wheel(fx, fy, WHEEL_NOTCH, 2)
+            wait_for(lambda: len([t for t in said() if t.startswith("page")]) > pages, 5, f"at its end, the page: {said()[-4:]}")
             b.close()
     finally:
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
