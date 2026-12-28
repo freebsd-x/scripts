@@ -6,6 +6,7 @@ import errno
 from unittest import mock
 from . import base
 from .base import *  # the plumbing, and the modules it imports
+from .audits import processor_seconds
 
 
 def s_sleep(work):
@@ -1522,6 +1523,41 @@ def s_broadcast_numbers(work):
         other.close()
 
 
+def s_shortcut_keys(work):
+    """A desktop shortcut's keys do one thing: no letter of theirs is typed into the window in
+    front, Super+Shift+L goes to the next window and doesn't lock, and Super+Shift+Left puts the
+    window in a corner (one screen). Ctrl or Super with a key nobody uses types nothing."""
+    with Session(work, "shortcut-keys") as s:
+        s.shell()
+        app = AppDriver(s, "texteditor")
+        log = lambda: s.read_log("compositor")
+
+        def keys(code, ch, mods):
+            for state in (1, 0):
+                app.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, code, state, mods, ord(ch))))
+                time.sleep(0.05)
+
+        def typed(want, why):
+            wait_for(lambda: any(t.strip() == want for t in app.texts()), 8, f"{want!r} in the editor ({why}): {app.texts()[-12:]}")
+        app.type("ab")
+        typed("ab", "typed")
+        # As the keyboard gives them: V, C, P, N, /, ., W, Z, Space, A, and K, which is nobody's.
+        for code, ch in ((47, "v"), (46, "c"), (25, "p"), (49, "n"), (53, "/"), (52, "."), (17, "w"), (44, "z"), (57, " "), (30, "a"), (37, "k")):
+            keys(code, ch, 8)
+        keys(38, "L", 8 | 1)                                # Super+Shift+L
+        keys(15, "\t", 4)                                   # Alt+Tab
+        keys(37, "k", 2)                                    # Ctrl+K: nobody's here
+        app.type("cd")
+        typed("abcd", "after the shortcuts")
+        check("Lock screen registered" not in log() and "SPAWNING lockscreen" not in log(), "Super+Shift+L locked the screen")
+        before = len(session_pids("terminal", exact=True))
+        keys(28, "\n", 8)                                   # Super+Enter: a Terminal, and no new line
+        wait_for(lambda: len(session_pids("terminal", exact=True)) > before, 10, "the Terminal from Super+Enter")
+        typed("abcd", "after Super+Enter")
+        keys(38, "l", 8)                                    # Super+L does lock
+        wait_for(lambda: "Lock screen registered" in log(), 15, "the lock screen from Super+L")
+
+
 def s_keyboard_place(work):
     """The arrows go through the contacts, which Tab comes to once. A list made anew keeps the
     keyboard's place: Enter on a contact leaves it on that contact; after a row's Remove, held down, only that row goes, and Tab
@@ -2021,6 +2057,50 @@ def s_smoke_tools(work):
     check(not failed, "failed: " + ", ".join(failed))
 
 
+def s_sign_in_dark(work):
+    """The sign-in screen on a dark display, all night maybe: it's told, so it draws nothing (its
+    caret blinked for nobody) and hardly wakes; a key lights it, with everything there again."""
+    people = os.path.join(work, "dark-passwd")
+    with open(people, "w") as f:
+        f.write("sam:*:1001:1001:Sam Lee,,,:/home/sam:/bin/sh\n")
+    saved = os.environ.get("FBX_TEST_PASSWD")
+    os.environ["FBX_TEST_PASSWD"] = people
+    try:
+        with Session(work, "sign-in-dark", config="screenlock.enabled=0\nscreen.timeout_secs=8\n") as s:
+            app = s.start("xlogin", [os.path.join(base.OUT, "xlogin")])
+            count = lambda text: s.read_log("compositor").count(text)
+            wait_for(lambda: count("Greeter registered") == 1, 15, "the sign-in screen")
+            face = (217, 110, 65)                           # (Sam's circle)
+            wait_for(lambda: on_screen(s, face, "lit") > 1000, 6, "the face on the screen")
+            wait_for(lambda: count("[event] Screen off") == 1, 20, "the screen to go dark")
+            time.sleep(3.5)                                 # (it's told two seconds later)
+
+            def used():
+                """How often its threads have gone to sleep, and its processor seconds."""
+                out = subprocess.run(["ps", "-H", "-o", "nvcsw=", "-p", str(app.pid)], capture_output=True, text=True).stdout
+                return sum(int(n) for n in out.split()), processor_seconds()[str(app.pid)][1]
+            (woke, secs), since = used(), time.time()
+            time.sleep(5)
+            (woke2, secs2), span = used(), time.time() - since
+            print(f"        (dark, it woke {(woke2 - woke) / span:.1f} times a second and used {(secs2 - secs) / span * 100:.2f}% of a core)")
+            check((woke2 - woke) / span < 6, f"dark, the sign-in screen wakes {(woke2 - woke) / span:.0f} times a second")
+            check(on_screen(s, face, "dark") == 0, "a dark screen shows the face")
+            c = connect()
+            c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 42, 1, 0, 0)))      # Shift
+            c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 42, 0, 0, 0)))
+            wait_for(lambda: count("[event] Screen on") == 1, 5, "a key to wake it")
+            wait_for(lambda: on_screen(s, face, "again") > 1000, 3, "the face again")
+            a, _ = used()
+            time.sleep(2)
+            check(used()[0] - a > 10, "lit again, the sign-in screen is still as slow as in the dark")
+            check(app.poll() is None, "the sign-in screen ended")
+    finally:
+        if saved is None:
+            os.environ.pop("FBX_TEST_PASSWD", None)
+        else:
+            os.environ["FBX_TEST_PASSWD"] = saved
+
+
 def s_idle_lock(work):
     """Idle locks the screen, then darkens it; a key wakes it. While it's locked, nothing
     but the lock screen is drawn or gets input (even if it dies: another starts), and
@@ -2061,14 +2141,18 @@ def s_idle_lock(work):
         check(count(s, "Screen on, woken by the pointer moving (40,10)") == 1, "it doesn't say what woke it")
         wait_for(lambda: count(s, "[event] Screen off") == 2, 15, "the screen to go dark again")
         time.sleep(3)                                   # (its timers go slowly two seconds later)
-        def woken():
+        def woken(pid):
             """How often its threads have gone to sleep and been woken."""
-            out = subprocess.run(["ps", "-H", "-o", "nvcsw=", "-p", str(s.procs[0].pid)], capture_output=True, text=True).stdout
+            out = subprocess.run(["ps", "-H", "-o", "nvcsw=", "-p", str(pid)], capture_output=True, text=True).stdout
             return sum(int(n) for n in out.split())
-        before, since = woken(), time.time()
+        locks = [pid for pid, (name, _) in processor_seconds().items() if name == "lockscreen"]
+        check(len(locks) == 1, f"{len(locks)} lock screens")
+        both = (s.procs[0].pid, locks[0])
+        before, since = [woken(p) for p in both], time.time()
         time.sleep(3)
-        a_second = (woken() - before) / (time.time() - since)
+        a_second, its = [(woken(p) - b) / (time.time() - since) for p, b in zip(both, before)]
         check(a_second < 40, f"dark, with nothing to do, the desktop wakes {a_second:.0f} times a second")
+        check(its < 8, f"dark, the lock screen wakes {its:.0f} times a second")
         ev(c, 2, 30, 1, ord("a")), ev(c, 2, 30, 0)
         wait_for(lambda: count(s, "[event] Screen on") == 2, 5, "a key to wake it")
         check(count(s, "Screen on, woken by key 30 (down)") == 1, "it doesn't say the key woke it")

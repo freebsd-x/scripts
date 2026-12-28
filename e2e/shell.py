@@ -176,6 +176,37 @@ def s_taskbar_apps(work):
         two = s.start("notes", [os.path.join(base.OUT, "notes")])
         wait_for(lambda: front(1) and not front(0), 15, "the notes' icon")
 
+        # Super and its number does as a click; Super+D shows the desktop, and again the windows.
+        def with_super(code):
+            for state in (1, 0):
+                bar.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, code, state, 8, 0)))
+                time.sleep(0.05)
+        def number(n):                                      # (as the keyboard's part of the server tells it)
+            bar.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 55, n - 1, 0, 8, 0)))
+        number(1)
+        wait_for(lambda: front(0), 10, "Super+1 to bring the calculator to the front")
+        number(1)
+        wait_for(lambda: front(1) and near(mark(0), GREY), 10, "Super+1 again to minimize it")
+        number(9)                                           # (nothing there)
+        number(1)
+        wait_for(lambda: front(0), 10, "Super+1 to bring it back")
+        with_super(32)
+        wait_for(lambda: "[wm] Super+D: the desktop shown (2 windows put away)" in s.read_log("compositor"), 10, "the desktop from Super+D")
+        wait_for(lambda: near(mark(0), GREY) and near(mark(1), GREY), 10, "both windows to be put away")
+        with_super(32)
+        wait_for(lambda: front(0) and near(mark(1), GREY), 10, "Super+D again to bring both back, the calculator in front")
+        # A window brought back over the bare desktop: Super+D puts it away, not the others back.
+        with_super(32)
+        wait_for(lambda: near(mark(0), GREY) and near(mark(1), GREY), 10, "the desktop again")
+        number(2)
+        wait_for(lambda: front(1), 10, "Super+2 to bring the notes to the front")
+        with_super(32)
+        wait_for(lambda: near(mark(0), GREY) and near(mark(1), GREY), 10, "Super+D to put the notes away")
+        number(1)
+        wait_for(lambda: front(0), 10, "Super+1 for the calculator")
+        number(2)
+        wait_for(lambda: front(1), 10, "Super+2 for the notes")
+
         # One window: to the front, minimized, back.
         ptr.click(icon(0), 1052)
         wait_for(lambda: front(0), 10, "a click to bring the calculator to the front")
@@ -2763,13 +2794,21 @@ def s_installer(work):
             shows("Step 1 of 5")
             a.press("Next")
             shows("Made-up Disk 256")
-            a.press("Made-up Disk 256")
+            # By the keyboard, which stays on the disk that Enter chose.
+            for _ in range(8):
+                if "Made-up Disk 256" in (keyboard_on(a) or ""):
+                    break
+                a.tab()
+            check("FBX0001" in (keyboard_on(a) or ""), f"Tab doesn't come to the first disk: {keyboard_on(a)}")
+            a.enter()
+            wait_for(lambda: "chosen" in (keyboard_on(a) or ""), 4, "the keyboard on the chosen disk")
             a.press("Next")
             shows("Step 3 of 5")
             time.sleep(0.5 * base.TIME_SCALE)
             for i, t in enumerate(("Sam Lee", None, "correct horse", "correct horse")):
                 if i:
-                    a.key(15, "\t")
+                    a.key(28, "\r")                     # (Enter, with something missing: the next field)
+                    time.sleep(0.2 * base.TIME_SCALE)
                 if t:
                     a.type(t)
             a.press("Next")
@@ -2794,10 +2833,14 @@ def s_installer(work):
             write_helper(pace=400)
             shows("Serial number FBX0001")
             a.press("Made-up Disk 256")
-            for _ in range(3):
+            for step in ("Step 3 of 5", "Step 4 of 5"):
                 time.sleep(0.4 * base.TIME_SCALE)
                 a.press("Next")
+                shows(step)
+            time.sleep(0.5 * base.TIME_SCALE)
+            a.key(28, "\r")                             # Enter, with no city typed: on, and the zone stays
             shows("Ready to install")
+            check(any(t.strip().startswith("Seoul") for t in a.texts()), f"Enter chose another time zone: {a.texts()}")
             a.press("Erase and install")                 # (the tick was for the other one)
             time.sleep(0.5 * base.TIME_SCALE)
             check(not os.path.exists(said), "started without a tick for this disk")
@@ -3000,7 +3043,15 @@ def s_recovery(work):
             a.press("Check the disk")
             shows("Checking the disk")
             ended("The disk is fine", "what=check\n")
-            a.press("Done")
+            # Enter held on Done: that button is Restart on the page that comes, and isn't pressed there.
+            for _ in range(8):
+                if keyboard_on(a) == "Done":
+                    break
+                a.tab()
+            check(keyboard_on(a) == "Done", f"Tab doesn't come to Done: {keyboard_on(a)}")
+            a.key(28, held=1.5)
+            shows("What would you like to do?")
+            check("Reboot requested" not in s.read_log("compositor"), "Enter, held on Done, restarted the computer")
             a.press("Set a new password")
             shows("Whose password")
             time.sleep(0.5 * base.TIME_SCALE)
