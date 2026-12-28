@@ -1,5 +1,7 @@
 """Windows: their frames, buttons, sizes, snapping, pictures and the shell's own health."""
 
+import types
+
 from . import base
 from .base import *  # the plumbing, and the modules it imports
 from .fakes import *
@@ -824,3 +826,14 @@ def s_unseen_apps(work):
         again = wakes(notes)
         check(again > 1.6, f"in sight again it's looked at as before: {again:.1f} times a second (behind: {unseen:.1f})")
         check(notes.poll() is None, "Notes ended")
+
+    # A computer left at its sign-in screen: that was drawn again each second for nothing, 65 s
+    # of processor time in a night (2026-12-29), and the bridge looked ten times a second.
+    with Session(work, "unseen-signin") as s:
+        login = s.start("xlogin", [os.path.join(base.OUT, "xlogin")])
+        wait_for(lambda: "Painting frame" in s.read_log("xlogin"), 15, "the sign-in screen to paint")
+        bridge = wait_for(lambda: session_pids("xwayland-bridge", exact=True), 10, "the bridge")
+        time.sleep(5.0 * base.TIME_SCALE)
+        for pid, what, most in ((login.pid, "the sign-in screen", 9), (int(bridge[0]), "the bridge", 7)):
+            often = wakes(types.SimpleNamespace(pid=pid))
+            check(often < most, f"{what}, left alone, is woken {often:.1f} times a second (at most {most})")
