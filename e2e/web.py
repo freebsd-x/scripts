@@ -2946,6 +2946,80 @@ def s_web_scroll_keys(work):
         site.close()
 
 
+def s_web_slides(work):
+    """A row of pictures that shows one and hides the rest (overflow: hidden), which the page's own buttons
+    move: scrollLeft at once, scrollBy and scrollIntoView sliding, where the page asks for that (or its style
+    does); what's clicked is what's seen; the wheel over it is the page's. In a frame just so."""
+    RED, GREEN, BLUE, ORANGE, CYAN = (220, 40, 40), (40, 180, 80), (40, 90, 220), (240, 150, 30), (30, 190, 200)
+    row = lambda name, style, *colours: (f"<div id={name} style='overflow:hidden;width:400px;height:200px;margin:20px 40px;{style}'><div style='display:flex;width:{400 * len(colours)}px'>"
+                                         + "".join(f"<div class=slide id={name}{i} style='flex:none;width:400px;height:200px;background:rgb{c}'></div>" for i, c in enumerate(colours)) + "</div></div>")
+    page = ("<!doctype html><title>Slides</title><body style='margin:0;background:#fff'>" + row("row", "", RED, GREEN, BLUE) +
+            "<iframe src=/in style='display:block;border:0;width:480px;height:240px'></iframe><div style='height:3000px'></div>"
+            "<script>const $ = (id) => document.getElementById(id), row = $('row'), say = (...w) => console.log('webslide: ' + w.join(' '));"
+            "say('sizes', row.scrollWidth, row.clientWidth, row.scrollLeft);"
+            "row.onscroll = () => say('row', Math.round(row.scrollLeft)); onscroll = () => say('page', Math.round(scrollY));"
+            "for (const n of document.querySelectorAll('.slide')) n.onclick = () => say(n.id, Math.round(n.getBoundingClientRect().left - row.getBoundingClientRect().left));"
+            "const does = { j() { row.scrollLeft = 800; say('jumped', row.scrollLeft); }, n() { row.scrollBy({ left: 400, behavior: 'smooth' }); say('from', row.scrollLeft); },"
+            " b() { row.scrollTo({ left: 0, behavior: 'smooth' }); }, i() { $('row1').scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' }); } };"
+            "onkeydown = (e) => does[e.key]?.();</script>").encode()
+    inner = ("<!doctype html><body style='margin:0'>" + row("in", "scroll-behavior:smooth", ORANGE, CYAN) +
+             "<script>const row = document.getElementById('in'); row.onscroll = () => console.log('webslide: in ' + Math.round(row.scrollLeft));"
+             "row.onclick = () => { row.scrollLeft = row.scrollLeft ? 0 : 400; };</script>").encode()
+    site = FakeWebServer(extra={"/slides": ("text/html", page), "/in": ("text/html", inner)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-slides") as s:
+            s.shell()
+            b = MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/slides")
+            for colour in (RED, ORANGE):
+                wait_for(lambda: on_screen(s, colour, "sl0") > 15000, 20, f"the rows' first pictures: {colour}")
+            time.sleep(1.0 * base.TIME_SCALE)
+            said = lambda: re.findall(r"webslide: ([^\n]*)", s.read_log("browser"))
+            check("sizes 1200 400 0" in said(), f"how much is in the row: {said()}")
+            shows = lambda colour, others, tag: wait_for(lambda: on_screen(s, colour, tag) > 15000 and not any(on_screen(s, c, tag) for c in others), 5, f"{colour} alone in its row")
+            shows(RED, (GREEN, BLUE), "sl1")
+            x, y = centre_of(s, RED, "sl1")
+
+            def slid(code, ch, end, why):
+                """The key: the row's there in the end, by way of somewhere between."""
+                n = len(said())
+                b.key(code, ch)
+                wait_for(lambda: said()[-1:] == [f"row {end}"], 5, f"{why}: said {said()[n:]}, not row {end}")
+                between = [int(t.split()[1]) for t in said()[n:] if t.startswith("row ")][:-1]
+                check(len(between) >= 2 and between in (sorted(between), sorted(between, reverse=True)), f"{why}: slid there by {between}")
+                return said()[n:]
+
+            check("from 0" in slid(49, "n", 400, "scrollBy, smooth"), "it's where it was till it slides")
+            shows(GREEN, (RED, BLUE), "sl2")
+            b.ptr.click(x, y)
+            wait_for(lambda: said()[-1:] == ["row1 0"], 5, f"a click on what's shown there now: {said()[-3:]}")
+            n = len(said())
+            b.key(36, "j")
+            wait_for(lambda: sorted(said()[n:]) == ["jumped 800", "row 800"], 5, f"scrollLeft set, at once: {said()[n:]}")
+            shows(BLUE, (RED, GREEN), "sl3")
+            slid(23, "i", 400, "scrollIntoView, smooth")
+            slid(48, "b", 0, "scrollTo, smooth")
+            shows(RED, (GREEN, BLUE), "sl4")
+            check(not any(t.startswith("page") for t in said()), f"the page stays: {said()}")
+            # The user doesn't scroll it: the wheel's the page's.
+            n = len(said())
+            b.ptr.wheel(x, y, WHEEL_NOTCH, 1)
+            wait_for(lambda: said()[n:] and all(t.startswith("page") for t in said()[n:]), 5, f"the wheel over it: {said()[n:]}")
+            b.ptr.wheel(x, y, -WHEEL_NOTCH, 2)
+            wait_for(lambda: said()[-1:] == ["page 0"], 5, "and back")
+            # A frame's, by its style.
+            n = len(said())
+            fx, fy = centre_of(s, ORANGE, "sl5")
+            b.ptr.click(fx, fy)
+            wait_for(lambda: said()[-1:] == ["in 400"], 5, f"the frame's row: {said()[n:]}")
+            check(len(said()[n:]) >= 3, f"slid there: {said()[n:]}")
+            shows(CYAN, (ORANGE,), "sl6")
+            b.close()
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_web_selection(work):
     """What's selected on a page, its scripts see: getSelection says what and from where to where, in
     the page's own text (its spaces and letters, not as drawn), with selectionchange as it changes;
