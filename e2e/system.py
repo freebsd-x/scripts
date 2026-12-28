@@ -2103,9 +2103,28 @@ def s_sign_in_dark(work):
             c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 42, 0, 0, 0)))
             wait_for(lambda: count("[event] Screen on") == 1, 5, "a key to wake it")
             wait_for(lambda: on_screen(s, face, "again") > 1000, 3, "the face again")
-            a, _ = used()
-            time.sleep(2)
-            check(used()[0] - a > 10, "lit again, the sign-in screen is still as slow as in the dark")
+            # And it answers again: what's typed shows well within the second it sleeps in the dark.
+            # (How often it wakes says nothing: it rests in the light too.)
+            time.sleep(4)                                   # (resting)
+            path = os.path.join(s.logs, "typed.ppm")
+            def picture():
+                subprocess.run([os.path.join(base.OUT, "freebsdx-headless-capture"), path], capture_output=True, timeout=15 * base.TIME_SCALE)
+                head, size, _, pixels = open(path, "rb").read().split(b"\n", 3)
+                return pixels, int(size.split()[0]) * 3
+            def differ(a, b, row):
+                rows = [k for k in range(0, len(a), row) if a[k:k + row] != b[k:k + row]]
+                return sum(a[k:k + 3] != b[k:k + 3] for r in rows for k in range(r, r + row, 3))
+            for _ in range(3):
+                (before, row), dots = picture(), 0
+                at = time.time()
+                for state in (1, 0):
+                    c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 30, state, 0, ord("a") * state)))
+                while dots <= 60 and time.time() - at < 3 * base.TIME_SCALE:      # (its caret alone is fewer)
+                    took = time.time() - at                 # (when this picture was asked for)
+                    dots = differ(before, picture()[0], row)
+                print(f"        (lit, a letter showed after {took * 1000:.0f} ms, {dots} pixels)")
+                check(dots > 60 and took < 0.4 * base.TIME_SCALE, f"lit again, a letter took {took:.1f} s to show ({dots} pixels)")
+                time.sleep(3.5)
             check(app.poll() is None, "the sign-in screen ended")
     finally:
         if saved is None:
