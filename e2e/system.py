@@ -2043,13 +2043,13 @@ def s_idle_lock(work):
         wait_for(lambda: count(s, "[event] Screen off") == 2, 15, "the screen to go dark again")
         time.sleep(3)                                   # (its timers go slowly two seconds later)
         def woken():
-            """How often its busiest thread has gone to sleep and been woken."""
+            """How often its threads have gone to sleep and been woken."""
             out = subprocess.run(["ps", "-H", "-o", "nvcsw=", "-p", str(s.procs[0].pid)], capture_output=True, text=True).stdout
-            return max(int(n) for n in out.split())
+            return sum(int(n) for n in out.split())
         before, since = woken(), time.time()
         time.sleep(3)
         a_second = (woken() - before) / (time.time() - since)
-        check(a_second < 45, f"dark, with nothing to do, the desktop wakes {a_second:.0f} times a second")
+        check(a_second < 40, f"dark, with nothing to do, the desktop wakes {a_second:.0f} times a second")
         ev(c, 2, 30, 1, ord("a")), ev(c, 2, 30, 0)
         wait_for(lambda: count(s, "[event] Screen on") == 2, 5, "a key to wake it")
         check(count(s, "Screen on, woken by key 30 (down)") == 1, "it doesn't say the key woke it")

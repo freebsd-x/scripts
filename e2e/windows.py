@@ -785,3 +785,34 @@ def s_window_resize(work):
         if mouse:
             mouse.close()
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+
+
+def s_unseen_apps(work):
+    """An app no one can see is hardly woken: ten times a second it looked for something to
+    do and laid its window out, behind another or a locked screen as in sight (2026-12-28:
+    5% of a core for ten apps). Seen again, it's as before at once."""
+    def wakes(p, secs=4.0):
+        """How often this program's threads were woken, a second."""
+        def count():
+            out = subprocess.run(["ps", "-H", "-o", "nvcsw=", "-p", str(p.pid)], capture_output=True, text=True).stdout
+            return sum(int(v) for v in out.split())
+        a, t = count(), time.time()
+        time.sleep(secs)
+        return (count() - a) / (time.time() - t)
+
+    with Session(work, "unseen-apps") as s:
+        notes = s.start("notes", [os.path.join(base.OUT, "notes")])
+        wait_for(lambda: "Painting frame" in s.read_log("notes"), 15, "Notes to paint")
+        time.sleep(3.0 * base.TIME_SCALE)
+        seen = wakes(notes)
+        check(seen > 5, f"in sight it's looked at often: {seen:.1f} times a second")
+        over = MouseDriver(s, "calculator")
+        over.ptr.click(over.ox + 1200 - 69, over.oy - 14)       # maximized, over it
+        time.sleep(3.0 * base.TIME_SCALE)
+        unseen = wakes(notes)
+        check(unseen < 4, f"behind another window it's woken {unseen:.1f} times a second (in sight {seen:.1f})")
+        over.p.kill()
+        time.sleep(1.0 * base.TIME_SCALE)
+        again = wakes(notes)
+        check(again > 5, f"in sight again it's looked at as before: {again:.1f} times a second (behind: {unseen:.1f})")
+        check(notes.poll() is None, "Notes ended")

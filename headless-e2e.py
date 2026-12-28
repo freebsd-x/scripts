@@ -262,6 +262,8 @@ SCENARIOS = {
     "tab-keys": s_tab_keys,
     "tab-session": s_tab_session,
     "homepage": s_homepage,
+    "unseen-apps": s_unseen_apps,
+    "web-private-log": s_web_private_log,
     "viewsource": s_viewsource,
     "select": s_select,
     "web-scroll": s_web_scroll,

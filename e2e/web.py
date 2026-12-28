@@ -2379,6 +2379,35 @@ def s_web_unseen(work):
         site.close()
 
 
+def s_web_private_log(work):
+    """What a page says in its console, and its address, don't get into the desktop's log
+    unless it's asked for: people's searches were in it (2026-12-28)."""
+    page = b"""<!doctype html><title>P</title><body style="margin:0;background:rgb(40,180,90)"><script>
+        console.log('sekrit one'); console.error('sekrit two');
+        fetch('http://localhost:1/sekrit').catch(() => 0);
+        setTimeout(() => { document.body.style.background = 'rgb(200,40,40)'; throw new Error('sekrit three'); }, 500);
+        </script>"""
+    site = FakeWebServer(extra={"/private": ("text/html", page)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        for asked in ("1", ""):
+            os.environ["XWEB_PAGE_LOG"] = asked      # (the desktop's too: it says what it refuses)
+            with Session(work, "web-private-log" + asked) as s:
+                s.start("browser", [os.path.join(base.OUT, "browser"), f"http://127.0.0.1:{site.port}/private?q=sekrit"])
+                wait_for(lambda: on_screen(s, (200, 40, 40), "pl") > 20000, 20, "the page, its script run")
+                time.sleep(1.0 * base.TIME_SCALE)
+                log = s.read_log("browser") + s.read_log("compositor")
+                if asked:
+                    check(all(f"sekrit {n}" in log for n in ("one", "two", "three")), "asked for, the page's messages are written")
+                else:
+                    found = [l for l in log.splitlines() if "sekrit" in l or "/private" in l]
+                    check(not found, "a page's words or address are in the log: " + "; ".join(found[:3]))
+    finally:
+        os.environ.pop("XWEB_PAGE_LOG", None)
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_homepage(work):
     """The Home button opens the New tab page, or the page picked in Settings ("This page");
     the Browser starts with the tabs it had, or with the home page if that's picked. Both
