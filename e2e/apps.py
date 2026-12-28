@@ -1169,6 +1169,13 @@ def s_scene3d(work):
         reds = sum(1 for row in model for i in range(0, len(row), 9) if row[i] > 120 and row[i + 1] < 90 and row[i + 2] < 90)
         check(reds > 50, f"the model's red box isn't in the picture ({reds})")
         check("can't be read" not in " ".join(d.texts()), f"the model wasn't read: {d.texts()}")
+        x, y = d.where("Motion")
+        d.ptr.click(x + 80, y)                     # on again: it turns
+        time.sleep(0.5 * base.TIME_SCALE)
+        turning = picture("model-turning")
+        time.sleep(1.0 * base.TIME_SCALE)
+        turned = changed(turning, picture("model-turned"))
+        check(turned > 1, f"a model from a file stands still ({turned:.2f}% changed)")
         d.ptr.click(d.ox + w - 23, d.oy - 14)      # the window's close button
         wait_for(lambda: d.p.poll() is not None, 10, "it to close")
         check(d.p.returncode == 0, f"it ended with {d.p.returncode}")
