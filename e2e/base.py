@@ -81,6 +81,10 @@ def check(cond, msg):
 
 TIME_SCALE = 1        # --asan: sanitized binaries start and run several times slower
 
+if os.environ.get("FBX_E2E_PAUSES"):     # (where the run stands still: e2e/pauses.py)
+    from e2e import pauses
+    pauses.record(os.environ["FBX_E2E_PAUSES"])
+
 
 def data_of(home, app, *name, cache=False):
     """Where an app keeps its data, or its cache, now (include/shared/app_data.h): one
