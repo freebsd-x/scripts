@@ -2864,6 +2864,88 @@ def s_web_scroll(work):
         site.close()
 
 
+def s_web_scroll_keys(work):
+    """The keys scroll what was last pressed or come to by Tab: a box (its end reached, the page), a frame's
+    box and a frame's own page. The arrows by a step, Space and Page Down by what's shown, Home and End all the
+    way; one a script cancels does nothing. Tab stops at a box with nothing in it to stop at, and brings
+    what's scrolled out of one into view."""
+    PINK, RED, ORANGE, CYAN, BROWN, OLIVE = (230, 60, 160), (220, 40, 40), (240, 150, 30), (30, 190, 200), (120, 70, 20), (120, 130, 20)
+    say = "const say = (...w) => console.log('webkey: ' + w.join(' '));"
+    page = ("<!doctype html><title>Keys</title><body style='margin:0;background:#fff'>"
+            f"<div style='height:20px;background:rgb{PINK}'></div><button id=first style='position:absolute;left:480px;top:40px'>x</button>"
+            f"<div id=box style='overflow:auto;width:400px;height:200px;margin:20px 40px'><div style='height:200px;background:rgb{RED}'></div><div style='height:400px'>text</div></div>"
+            "<iframe src=/in style='display:block;border:0;width:460px;height:240px;margin:20px 40px'></iframe>"
+            "<iframe src=/long style='position:absolute;left:560px;top:40px;border:0;width:300px;height:200px'></iframe>"
+            f"<div style='height:3000px'></div><script>{say} const box = document.getElementById('box'); let keep = false;"
+            "box.onscroll = () => say('box', Math.round(box.scrollTop)); onscroll = () => say('page', Math.round(scrollY));"
+            "document.addEventListener('focusin', (e) => say('on', e.target.id));"
+            "onkeydown = (e) => { if (e.key === 'k') say('keep', keep = !keep); else if (keep) { e.preventDefault(); say('kept', e.key); } };</script>").encode()
+    inner = ("<!doctype html><body style='margin:0'><div id=box style='overflow-y:auto;width:400px;height:200px;margin:20px 30px'>"
+             f"<div style='height:300px;background:rgb{ORANGE}'></div><a href='#x' id=link style='display:block;height:100px;background:rgb{CYAN}'></a></div>"
+             f"<script>{say} const box = document.getElementById('box'); box.onscroll = () => say('in box', Math.round(box.scrollTop));"
+             "document.addEventListener('focusin', (e) => say('in on', e.target.id));</script>").encode()
+    long = (f"<!doctype html><body style='margin:0'><div style='height:200px;background:rgb{BROWN}'></div><div style='height:200px'></div><div style='height:200px;background:rgb{OLIVE}'></div>"
+            f"<script>{say} onscroll = () => say('long', Math.round(scrollY));</script>").encode()
+    site = FakeWebServer(extra={"/keys": ("text/html", page), "/in": ("text/html", inner), "/long": ("text/html", long)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-scroll-keys") as s:
+            s.shell()
+            b = MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/keys")
+            for colour in (RED, ORANGE, BROWN):
+                wait_for(lambda: on_screen(s, colour, "key0") > 5000, 20, f"the page and its frames: {colour}")
+            time.sleep(1.0 * base.TIME_SCALE)
+            said = lambda: re.findall(r"webkey: ([^\n]*)", s.read_log("browser"))
+            DOWN, UP, SPACE, HOME, END, PAGE_UP, PAGE_DOWN = 108, 103, 57, 102, 107, 104, 109
+
+            def key(code, want, why, ch="", **mods):
+                n = len(said())
+                b.key(code, ch, **mods)
+                wait_for(lambda: said()[n:] == want, 5, f"{why}: said {said()[n:]}, not {want}")
+
+            # A box that was pressed in.
+            b.ptr.click(*centre_of(s, RED, "key1"))
+            key(DOWN, ["box 40"], "Down")
+            key(PAGE_DOWN, ["box 200"], "Page Down, a box's height less a line")
+            key(SPACE, ["box 360"], "Space", " ")
+            key(SPACE, ["box 200"], "Shift+Space", " ", shift=True)
+            key(END, ["box 400"], "End")
+            key(DOWN, ["page 40"], "Down at its end: the page")
+            key(UP, ["box 360"], "Up: the box again")
+            key(HOME, ["box 0"], "Home")
+            key(UP, ["page 0"], "Up at its start: the page")
+            # What a script cancels.
+            key(37, ["keep true"], "the page keeps its keys", "k")
+            key(DOWN, ["kept ArrowDown"], "a key the page kept")
+            key(SPACE, ["kept  "], "Space, kept", " ")
+            key(37, ["keep false"], "and no more", "k")
+            # A frame's own page.
+            b.ptr.click(*centre_of(s, BROWN, "key2"))
+            key(DOWN, ["long 40"], "Down in the frame")
+            key(END, ["long 400"], "End")
+            wait_for(lambda: on_screen(s, OLIVE, "key3") > 10000 and on_screen(s, BROWN, "key3") == 0, 5, "the frame's end")
+            key(PAGE_UP, ["long 240"], "Page Up")
+            key(HOME, ["long 0"], "Home")
+            # And by Tab alone: the button, the box, then into the frames.
+            b.ptr.click(*centre_of(s, PINK, "key4"))
+            key(DOWN, ["page 40"], "Down, pressed in no box: the page")
+            key(HOME, ["page 0"], "Home")
+            key(15, ["on first"], "Tab")
+            key(15, ["on box"], "Tab to a box with nothing in it to stop at")
+            key(DOWN, ["box 40"], "Down in it")
+            n = len(said())
+            b.tab()
+            wait_for(lambda: sorted(said()[n:]) == ["in box 200", "in on link"], 5, f"Tab to a link out of sight in the frame's box: {said()[n:]}")
+            wait_for(lambda: on_screen(s, CYAN, "key5") > 5000, 5, "the link, brought into view")
+            key(UP, ["in box 160"], "Up, with the keyboard on the link")
+            b.tab()
+            key(DOWN, ["long 40"], "Tab to the other frame, all text; Down in it")
+            b.close()
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_web_selection(work):
     """What's selected on a page, its scripts see: getSelection says what and from where to where, in
     the page's own text (its spaces and letters, not as drawn), with selectionchange as it changes;

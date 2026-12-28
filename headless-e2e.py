@@ -267,6 +267,7 @@ SCENARIOS = {
     "viewsource": s_viewsource,
     "select": s_select,
     "web-scroll": s_web_scroll,
+    "web-scroll-keys": s_web_scroll_keys,
     "web-selection": s_web_selection,
     "webpdf": s_webpdf,
     "webprint": s_webprint,
