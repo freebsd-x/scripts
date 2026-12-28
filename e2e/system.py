@@ -3,6 +3,7 @@
 import array
 import contextlib
 import errno
+import types
 from unittest import mock
 from . import base
 from .base import *  # the plumbing, and the modules it imports
@@ -1002,14 +1003,14 @@ def s_printers(work):
         near.close()
 
 
-def s_remote_off(work):
-    """Remote Desktop turned off in Settings: at once, and whoever is connected is put out. (The
-    desktop stood still until somebody connected, and one who was could press one more key.)
-    Its own port, on this computer alone; the password is a new one each time."""
+@contextlib.contextmanager
+def remote_desktop(work, name):
+    """A desktop with a password for Remote Desktop, typed in Settings: a new one each time, and its
+    own port, on this computer alone. (.turn(on), .status(), .visitor(), .password)"""
     with contextlib.closing(socket.socket()) as free:
         free.bind(("127.0.0.1", 0))
         port = free.getsockname()[1]
-    with mock.patch.dict(os.environ, FBX_TEST_VNC_PORT=str(port)), Session(work, "remote-off") as s:
+    with mock.patch.dict(os.environ, FBX_TEST_VNC_PORT=str(port)), Session(work, name) as s:
         def status():
             """(is it on, how many are connected, has it a password)"""
             r = call("com.freebsdx.RemoteDesktop", 1, timeout=4)
@@ -1035,10 +1036,20 @@ def s_remote_off(work):
 
         check(status() == (0, 0, 0), f"at first: {status()}")
         st.press("A new password")
-        st.type("".join(chr(97 + b % 26) for b in os.urandom(8)))
+        password = "".join(chr(97 + b % 26) for b in os.urandom(8))
+        st.type(password)
         st.press("Set")
         wait_for(lambda: status()[2] == 1, 5, "the password to be set")
         time.sleep(0.5 * base.TIME_SCALE)                 # (Settings hears of it)
+        yield types.SimpleNamespace(turn=turn, status=status, visitor=visitor, password=password, s=s)
+        st.close()
+
+
+def s_remote_off(work):
+    """Remote Desktop turned off in Settings: at once, and whoever is connected is put out. (The
+    desktop stood still until somebody connected, and one who was could press one more key.)"""
+    with remote_desktop(work, "remote-off") as r:
+        turn, status, visitor = r.turn, r.status, r.visitor
         turn(1)
         turn(0)                                           # (nobody had connected)
 
@@ -1058,7 +1069,73 @@ def s_remote_off(work):
         turn(1)
         visitor().close()
         turn(0)
-        st.close()
+
+
+def s_remote_see(work):
+    """A visitor's picture of the desktop: the screen's own size, and what's on it. One who doesn't
+    read what's sent holds up nobody else, a wrong password gets nothing, and one who says nothing
+    is put out after ten seconds."""
+    def answer(password, challenge):
+        """As VNC asks: DES, with each of the password's bytes back to front (thrice the same is once)."""
+        key = bytes(int(f"{c:08b}"[::-1], 2) for c in password.encode()[:8].ljust(8, b"\0")).hex()
+        return subprocess.run(["openssl", "enc", "-des-ede3", "-nopad", "-K", key * 3], input=challenge, capture_output=True, check=True).stdout
+
+    def exactly(c, n):
+        got = bytearray()
+        while len(got) < n:
+            part = c.recv(min(n - len(got), 1 << 20))
+            check(part, f"it hung up after {len(got)} of {n} bytes")
+            got += part
+        return bytes(got)
+
+    def sign_in(c, password):
+        """The screen's (width, height); None: refused."""
+        c.settimeout(8)
+        c.sendall(b"RFB 003.008\n")
+        check(exactly(c, 2) == b"\x01\x02", "it doesn't ask for a password")
+        c.sendall(b"\x02")
+        c.sendall(answer(password, exactly(c, 16)))
+        if exactly(c, 4) != b"\0\0\0\0":
+            return None
+        c.sendall(b"\x01")
+        w, h = struct.unpack(">HH", exactly(c, 24)[:4])
+        exactly(c, 9)                                     # (its name)
+        return w, h
+
+    ask = lambda c, size: c.sendall(struct.pack(">BBHHHH", 3, 0, 0, 0, *size))
+    with remote_desktop(work, "remote-see") as r:
+        on_screen(r.s, (0, 0, 0), "remote-see")
+        with open(os.path.join(r.s.logs, "remote-see.ppm"), "rb") as f:
+            shot = tuple(int(n) for n in f.read(40).split()[1:3])
+        r.turn(1)
+        with contextlib.closing(r.visitor()) as silent, contextlib.closing(r.visitor()) as wrong, \
+             contextlib.closing(r.visitor()) as lazy, contextlib.closing(r.visitor()) as c:
+            since = time.time()
+            check(sign_in(wrong, "nottheone") is None, "a wrong password is let in")
+            size = sign_in(c, r.password)
+            check(size == shot, f"told the screen is {size}, not {shot}")
+            check(sign_in(lazy, r.password) == size, "the second visitor is told another size")
+            for _ in range(3):
+                ask(lazy, size)                           # (and never reads it)
+            for _ in range(4):
+                t = time.time()
+                ask(c, size)
+                kind, _, count, x, y, w, h, coding = struct.unpack(">BBHHHHHi", exactly(c, 16))
+                check((kind, count, x, y, coding) == (0, 1, 0, 0, 0) and (w, h) == size, f"an update of {w}x{h} at {x},{y}, for {size}")
+                seen = exactly(c, w * h * 4)
+                check(time.time() - t < 3 * base.TIME_SCALE, f"a picture took {time.time() - t:.1f} s")
+            colours = {seen[i:i + 3] for i in range(0, len(seen), 4 * 997)}
+            check(len(colours) > 5, f"nothing is seen: {len(colours)} colours")
+            silent.settimeout(15)
+            try:
+                gone = silent.recv(1) == b""
+            except ConnectionResetError:
+                gone = True
+            except socket.timeout:
+                gone = False
+            check(gone and time.time() - since > 5, "one who says nothing isn't put out, or at once")
+            check(r.status()[0] == 1, "it's off")
+        r.turn(0)
 
 
 def s_settings_korean(work):

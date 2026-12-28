@@ -100,6 +100,7 @@ SCENARIOS = {
     "notes-helper": s_notes_helper,
     "reminder-helper": s_reminder_helper,
     "remote-off": s_remote_off,
+    "remote-see": s_remote_see,
     "settings-korean": s_settings_korean,
     "licences": s_licences,
     "printers": s_printers,
