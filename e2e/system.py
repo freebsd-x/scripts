@@ -775,6 +775,25 @@ def s_licences(work):
         shown(words(part, second)[:20])
         check("can't be read" not in " ".join(st.texts()), "a text couldn't be read")
         st.close()
+        # A program built for FreeBSD-X isn't a package of FreeBSD's: it's in the list all the same.
+        built = "/usr/local/lib/freebsdx/ffmpeg/licence"
+        if os.path.isdir(built):
+            with open(os.path.join(built, "COPYING.LGPLv2.1"), errors="replace") as f:
+                line = next(l.strip() for l in f if len(l.strip()) > 20)
+            own = "ffmpeg (FreeBSD-X's own)"
+            st = MouseDriver(s, "settings_app", "--open", "licences")
+            st.press("Find a part or a licence", wait=6)
+            st.type("ffmpeg (")                                  # (nothing else has it: one row is left)
+            wait_for(lambda: len([t for _, _, t in st.screen() if t.strip().startswith("ffmpeg")]) == 2
+                     and not any(t.strip() == "FFmpeg" or t.strip().startswith("font-") for _, _, t in st.screen()), 6, "one row in the list")
+            time.sleep(0.3 * base.TIME_SCALE)
+            x, y = max(((x, y) for x, y, t in st.screen() if t.strip() == own), key=lambda p: p[1])
+            st.ptr.double_click(st.ox + x + 5, st.oy + y + 6)
+            shown(f"{own} · COPYING.LGPLv2.1")
+            w, h = st.size()
+            st.ptr.wheel(st.ox + int(w * 0.95), st.oy + h // 2, base.WHEEL_NOTCH, 40)
+            shown(line[:20])
+            st.close()
 
 
 def s_reminder_helper(work):
