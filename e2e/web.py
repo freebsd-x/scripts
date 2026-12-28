@@ -3766,6 +3766,65 @@ def s_web_editor_paste(work):
         site.close()
 
 
+def s_web_copy_button(work):
+    """A page's own "Copy" buttons put text on the clipboard, both ways there are, and only just after a
+    click; a page that says what's copied (Ctrl+C) is heard; and one that wants a paste itself gets it."""
+    PINK, NEW, OLD, BOX = (230, 60, 160), (200, 240, 200), (240, 220, 160), (200, 210, 250)
+    button = lambda i, c: f"<button id={i} style='display:block;border:0;width:200px;height:40px;margin:20px 40px;background:rgb{c}'></button>"
+    page = (f"<!doctype html><title>Copy</title><body style='margin:0;background:#fff;font:32px/40px \"DejaVu Sans Mono\",monospace'>"
+            f"<div style='height:20px;background:rgb{PINK}'></div>" + button("new", NEW) + button("old", OLD) +
+            f"<textarea id=box style='display:block;border:0;padding:0;width:600px;height:80px;margin:20px 40px;font:32px monospace;background:rgb{BOX}'></textarea>"
+            "<p id=from style='margin:20px 40px'>words</p>"
+            "<script>const $ = (id) => document.getElementById(id), say = (...a) => console.log('webcopy: ' + a.join(' '));"
+            "navigator.clipboard.writeText('unasked').then(() => say('unasked done'), (e) => say('unasked ' + e.name));"
+            "$('new').onclick = () => navigator.clipboard.writeText('the new way').then(() => say('new done'), (e) => say('new ' + e.name));"
+            "$('old').onclick = () => { const t = document.createElement('textarea'); t.value = 'the old way'; t.style.cssText = 'position:fixed;left:-999px'; document.body.append(t);"
+            "  t.select(); say('old ' + document.execCommand('copy')); t.remove(); };"
+            "$('from').addEventListener('copy', (e) => { e.clipboardData.setData('text/plain', String(getSelection()).toUpperCase()); e.preventDefault(); });"
+            "$('box').addEventListener('paste', (e) => { say('paste ' + e.clipboardData.getData('text')); if (e.clipboardData.getData('text') === 'WORDS') e.preventDefault(); });"
+            "$('box').addEventListener('input', () => { say('box ' + $('box').value); });"
+            "</script>").encode()
+    site = FakeWebServer(extra={"/copy": ("text/html", page)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-copy-button") as s:
+            s.shell()
+            b = MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/copy")
+            wait_for(lambda: on_screen(s, PINK, "copy0") > 1000, 20, "the page")
+            time.sleep(1.0 * base.TIME_SCALE)
+            new, old, box = (centre_of(s, c, f"copy-{i}") for i, c in enumerate((NEW, OLD, BOX)))
+            said = lambda: re.findall(r"webcopy: ([^\n]*)", s.read_log("browser"))
+            says = lambda want, why: wait_for(lambda: said()[-len(want):] == want, 5, f"{why}: said {said()[-3:]}, not {want}")
+
+            says(["unasked NotAllowedError"], "a page that copies by itself, refused")
+            b.ptr.click(*new)
+            says(["new done"], "navigator.clipboard")
+            b.ptr.click(*box)
+            b.key(47, ctrl=True)
+            says(["paste the new way", "box the new way"], "pasted")
+            b.key(30, ctrl=True)
+            b.ptr.click(*old)
+            says(["old true"], "execCommand, from a field put there for it")
+            b.ptr.click(*box)
+            b.key(30, ctrl=True)
+            b.key(47, ctrl=True)
+            says(["paste the old way", "box the old way"], "pasted")
+            for _ in range(2): b.ptr.click(box[0] - 300 + 40, box[1] + 40 + 20 + 20)      # the word, by two presses
+            b.key(46, ctrl=True)
+            time.sleep(0.3 * base.TIME_SCALE)
+            b.ptr.click(*box)
+            b.key(47, ctrl=True)
+            says(["paste WORDS"], "what the page said is copied; and it keeps the paste to itself")
+            b.key(30, ctrl=True)
+            b.key(45, ctrl=True)
+            says(["box "], "cut from the box")
+            b.key(47, ctrl=True)
+            says(["paste the old way", "box the old way"], "and put back")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def test_pdf(title):
     """A small PDF of one page saying `title`."""
     objects = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Count 1/Kids[4 0 R]>>",

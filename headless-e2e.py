@@ -283,6 +283,7 @@ SCENARIOS = {
     "web-editor-bar": s_web_editor_bar,
     "web-shortcuts": s_web_shortcuts,
     "web-editor-paste": s_web_editor_paste,
+    "web-copy-button": s_web_copy_button,
     "webpdf": s_webpdf,
     "webprint": s_webprint,
     "assistant-stream": s_assistant_stream,
