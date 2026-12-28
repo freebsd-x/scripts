@@ -5507,6 +5507,105 @@ def s_assistant_name(work):
             server.close()
 
 
+def s_assistant_localai(work):
+    """An AI on this computer, set up from the Assistant's Settings (made-up models, and a
+    made-up program that fetches them). A question no one answers opens Settings, which says it
+    isn't there. Set Up asks on the desktop's own card, each time: Don't Allow fetches nothing;
+    Allow fetches it, says how far it is, and has it start at sign-in. Remove asks, and deletes it."""
+    import hashlib
+    import json
+
+    fake = os.path.join(work, "assistant-localai-fake")
+    shutil.rmtree(fake, ignore_errors=True)
+    os.makedirs(fake)
+    model = b"a made-up model " * 40000
+    with open(os.path.join(fake, "model"), "wb") as f:
+        f.write(model)
+    # As fetch(1): the last is where from; -o where to. Half of it, a wait till the test says so, the rest.
+    with open(os.path.join(fake, "fetcher"), "w") as f:
+        f.write(f"""#!/bin/sh
+for a; do prev=$cur; cur=$a; [ "$prev" = -o ] && to=$a; done
+echo "$cur" >> {fake}/asked
+head -c 320000 "$cur" > "$to"
+while [ ! -f {fake}/go ]; do sleep 0.1; done
+tail -c +320001 "$cur" >> "$to"
+""")
+    for name in ("llama-server", "helper"):
+        with open(os.path.join(fake, name), "w") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+    for name in ("fetcher", "llama-server", "helper"):
+        os.chmod(os.path.join(fake, name), 0o755)
+    ours = {"FBX_LOCAL_AI_TEST": fake, "FBX_LOCAL_AI_SUM": hashlib.sha256(model).hexdigest(), "FBX_LOCAL_AI_BYTES": str(len(model))}
+    asked = lambda: open(os.path.join(fake, "asked")).read().split() if os.path.exists(os.path.join(fake, "asked")) else []
+    with socket.socket() as one:                     # (a port no one listens on)
+        one.bind(("127.0.0.1", 0))
+        nobody = one.getsockname()[1]
+    os.environ.update(ours)
+    try:
+        with Session(work, "assistant-localai", strict=True) as s:
+            store = data_of(s.home, "com.freebsdx.assistant", "assistant")
+            os.makedirs(store, mode=0o700, exist_ok=True)
+            with open(os.path.join(store, "settings.json"), "w") as f:
+                json.dump({"server": "llamacpp", "servers": {"llamacpp": {"url": f"http://127.0.0.1:{nobody}/v1", "model": "any"}}}, f)
+            here, entry = os.path.join(store, "models/qwen2.5-1.5b-instruct-q4_k_m.gguf"), os.path.join(s.home, ".config/autostart/freebsdx-local-model.desktop")
+            s.shell()
+            app = MouseDriver(s, "assistant")
+            shows = lambda text, what: wait_for(lambda: any(text in t for t in app.texts()), 15, f"{what}: {text!r} in {app.texts()[:30]}")
+
+            def card(allow):
+                """The desktop's question, answered (the card's buttons are placed from its bottom edge)."""
+                before = len(re.findall("Consent: asking", s.read_log("compositor")))
+                def answer():
+                    wait_for(lambda: len(re.findall("Consent: asking", s.read_log("compositor"))) > before, 15, "the desktop's question")
+                    time.sleep(0.6 * base.TIME_SCALE)
+                    h, x, y = consent_card(s)
+                    ptr = Pointer()
+                    ptr.click(x + (425 if allow else 345), y + h - 61)
+                    ptr.close()
+                return answer
+
+            # No one answers there: said, and Settings is open at it. (First, may it connect at all.)
+            answer = card(True)
+            app.type("hello")
+            app.enter()
+            answer()
+            shows("It isn't on this computer yet. The model is 1.1 GB.", "Settings, open at it")
+            shows("The AI isn't on this computer yet. It can be set up here.", "why there's no answer")
+
+            answer = card(False)
+            app.press("Set Up…")
+            shows("The desktop is asking you", "the wait for the answer")
+            answer()
+            shows("It isn't on this computer yet.", "as it was, after Don't Allow")
+            check(not asked() and not os.path.exists(here), f"fetched after Don't Allow: {asked()}")
+
+            answer = card(True)                                 # (asked again: the answer's for once)
+            app.press("Set Up…")
+            answer()
+            shows("Downloading: 0 MB of 1 MB", "how far it is")
+            check(not os.path.exists(here), "it has its name before all of it is there")
+            open(os.path.join(fake, "go"), "w").close()
+            wait_for(lambda: os.path.exists(entry), 15, "it to start at sign-in")
+            shows("It's here, but it isn't running.", "it's there (nothing answers: the program's made up)")
+            with open(here, "rb") as f:
+                check(f.read() == model, "it isn't what was fetched")
+            check(len(asked()) == 2, f"not the model and the speech model, once each: {asked()}")
+
+            app.press("Remove…")
+            shows("Delete the model?", "Remove asks")
+            app.press("Cancel")
+            shows("It's here, but it isn't running.", "Cancel")
+            check(os.path.exists(here), "deleted by Cancel")
+            app.press("Remove…")
+            app.press("Delete")
+            shows("It isn't on this computer yet.", "removed")
+            check(not os.path.exists(here) and not os.path.exists(entry), "it's still there")
+            app.close()
+    finally:
+        for k in ours:
+            os.environ.pop(k, None)
+
+
 def s_assistant_panel(work):
     """The Assistant's Settings: it shows what's in use, each server's own address, model and
     key, and what's typed stays while a menu is used. Nothing is kept until Save: not by

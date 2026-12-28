@@ -276,6 +276,7 @@ SCENARIOS = {
     "webpdf": s_webpdf,
     "webprint": s_webprint,
     "assistant-stream": s_assistant_stream,
+    "assistant-localai": s_assistant_localai,
     "assistant-keep": s_assistant_keep,
     "assistant-listen": s_assistant_listen,
     "assistant-actions": s_assistant_actions,
