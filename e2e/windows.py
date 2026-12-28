@@ -406,7 +406,9 @@ def s_title_bar(work):
             t.locate((960, 540))
             check((t.ox, t.oy) == (was[0] + 60, was[1] + 40), "dragging a tab moved the window")
 
-            for _ in range(2): ptr.click(t.ox + 700, t.oy + 20)   # (too slow for a double click)
+            for _ in range(2):                                    # (too far apart for a double click)
+                ptr.click(t.ox + 700, t.oy + 20)
+                time.sleep(0.6)
             time.sleep(1.0 * base.TIME_SCALE)
             t.locate((960, 540))
             check((t.ox, t.oy) == (was[0] + 60, was[1] + 40), "two separate clicks on its bar maximized it")

@@ -363,9 +363,7 @@ def s_consent(work):
                   "a decided app was asked again")
         else:
             wait_for(lambda: s.read_log("compositor").count("Consent: asking") > before, 15, "the consent prompt")
-            # The card is the 460x150 layer the shell reports as its input region.
-            m = wait_for(lambda: re.findall(r"460x150@(\d+),(\d+)", s.read_log("compositor")), 10, "the consent card")
-            x, y = map(int, m[-1])
+            _, x, y = consent_card(s)
             ptr = Pointer()
             ptr.click(x + (425 if click == "allow" else 345), y + 89)   # Allow / Don't Allow
             ptr.close()

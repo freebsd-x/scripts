@@ -170,6 +170,18 @@ def render_msg(surface_id, status, w=400, h=300):
     return struct.pack("<IIII", surface_id, status, w, h).ljust(RENDER_MSG_SIZE, b"\0")
 
 
+def consent_card(s):
+    """Where the card of the last question the desktop asked is: (height, x, y). It's a 460-wide
+    layer of the shell's input region, told after the question; the card of the one before
+    was at the same place, and a click there before this one is up goes to nobody."""
+    def last():
+        parts = s.read_log("compositor").split("Consent: asking")
+        return re.findall(r"460x(\d+)@(\d+),(\d+)", parts[-1]) if len(parts) > 1 else []
+    h, x, y = map(int, wait_for(last, 10, "the consent card")[-1])
+    time.sleep(0.1 * TIME_SCALE)
+    return h, x, y
+
+
 def recv_render_reply(s, timeout=2.0):
     """The next 56-byte RenderMessage on s (skipping broadcasts), or None."""
     end = time.time() + timeout

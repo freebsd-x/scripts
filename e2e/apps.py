@@ -3395,8 +3395,7 @@ def s_assistant_chat(work):
         # The card is a 460-wide layer of the shell's input region; this one is taller
         # than s_consent's by the line naming the server, so its buttons are placed
         # from its bottom edge.
-        m = wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")), 10, "the consent card")
-        h, x, y = map(int, m[-1])
+        h, x, y = consent_card(s)
         ptr = Pointer()
         ptr.click(x + (425 if allow else 345), y + h - 61)             # Allow / Don't Allow
         ptr.close()
@@ -3550,8 +3549,7 @@ def s_assistant_stream(work):
             app.type("what time is it")
             app.enter()
             wait_for(lambda: s.read_log("compositor").count("Consent: asking") > asked, 20, "the network consent prompt")
-            h, x, y = map(int, wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")),
-                                        10, "the consent card")[-1])
+            h, x, y = consent_card(s)
             ptr = Pointer()
             ptr.click(x + 425, y + h - 61)                         # Allow
             ptr.close()
@@ -3654,8 +3652,7 @@ def s_assistant_keep(work):
             app.type("first question")
             app.enter()
             wait_for(lambda: s.read_log("compositor").count("Consent: asking") > consents, 20, "the network consent prompt")
-            h, x, y = map(int, wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")),
-                                        10, "the consent card")[-1])
+            h, x, y = consent_card(s)
             ptr = Pointer()
             ptr.click(x + 425, y + h - 61)                         # Allow
             ptr.close()
@@ -3848,8 +3845,7 @@ def s_assistant_actions(work):
             consents = s.read_log("compositor").count("Consent: asking")
             ask("open calculator")
             wait_for(lambda: s.read_log("compositor").count("Consent: asking") > consents, 20, "the network consent prompt")
-            h, x, y = map(int, wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")),
-                                        10, "the consent card")[-1])
+            h, x, y = consent_card(s)
             ptr = Pointer()
             ptr.click(x + 425, y + h - 61)                         # Allow (the network)
             ptr.close()
@@ -4000,8 +3996,7 @@ def s_assistant_several(work):
             consents = s.read_log("compositor").count("Consent: asking")
             ask("hello")
             wait_for(lambda: s.read_log("compositor").count("Consent: asking") > consents, 20, "the network consent prompt")
-            h, x, y = map(int, wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")),
-                                        10, "the consent card")[-1])
+            h, x, y = consent_card(s)
             app.ptr.click(x + 425, y + h - 61)                     # Allow
             wait_for(lambda: shows("PLAIN ANSWER."), 20, f"the first answer ({app.texts()[-6:]})")
 
@@ -4119,8 +4114,7 @@ def s_assistant_memory(work):
             consents = s.read_log("compositor").count("Consent: asking")
             ask("What's my locker number?")
             wait_for(lambda: s.read_log("compositor").count("Consent: asking") > consents, 20, "the network consent prompt")
-            h, x, y = map(int, wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")),
-                                        10, "the consent card")[-1])
+            h, x, y = consent_card(s)
             ptr = Pointer()
             ptr.click(x + 425, y + h - 61)                         # Allow (the network)
             ptr.close()
@@ -4451,8 +4445,7 @@ def s_assistant_files(work):
             consents = s.read_log("compositor").count("Consent: asking")
             ask("sum it up")
             wait_for(lambda: s.read_log("compositor").count("Consent: asking") > consents, 20, "the network consent prompt")
-            h, x, y = map(int, wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")),
-                                        10, "the consent card")[-1])
+            h, x, y = consent_card(s)
             ptr = Pointer()
             ptr.click(x + 425, y + h - 61)                         # Allow (the network)
             ptr.close()
@@ -4590,8 +4583,7 @@ def s_assistant_copied(work):
             consents = s.read_log("compositor").count("Consent: asking")
             ask("translate what i copied")
             wait_for(lambda: s.read_log("compositor").count("Consent: asking") > consents, 20, "the network consent prompt")
-            h, x, y = map(int, wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")),
-                                        10, "the consent card")[-1])
+            h, x, y = consent_card(s)
             ptr = Pointer()
             ptr.click(x + 425, y + h - 61)                         # Allow (the network)
             ptr.close()
@@ -4729,8 +4721,7 @@ def s_assistant_notices(work):
             consents = s.read_log("compositor").count("Consent: asking")
             ask("summarize my notifications")
             wait_for(lambda: s.read_log("compositor").count("Consent: asking") > consents, 20, "the network consent prompt")
-            h, x, y = map(int, wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")),
-                                        10, "the consent card")[-1])
+            h, x, y = consent_card(s)
             ptr = Pointer()
             ptr.click(x + 425, y + h - 61)                         # Allow (the network)
             ptr.close()
@@ -4864,8 +4855,7 @@ def s_assistant_morning(work):
             consents = s.read_log("compositor").count("Consent: asking")
             ask("Good morning, how do I bake bread?")
             wait_for(lambda: s.read_log("compositor").count("Consent: asking") > consents, 20, "the network consent prompt")
-            h, x, y = map(int, wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")),
-                                        10, "the consent card")[-1])
+            h, x, y = consent_card(s)
             ptr = Pointer()
             ptr.click(x + 425, y + h - 61)                         # Allow (the network)
             ptr.close()
@@ -4964,8 +4954,7 @@ def s_assistant_look(work):
             consents = s.read_log("compositor").count("Consent: asking")
             ask("What's in this window?")
             wait_for(lambda: s.read_log("compositor").count("Consent: asking") > consents, 20, "the network consent prompt")
-            h, x, y = map(int, wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")),
-                                        10, "the consent card")[-1])
+            h, x, y = consent_card(s)
             ptr = Pointer()
             ptr.click(x + 425, y + h - 61)                         # Allow (the network)
             ptr.close()
@@ -5055,8 +5044,7 @@ def s_assistant_korean(work):
         app.type("hello")
         app.enter()
         wait_for(lambda: s.read_log("compositor").count("Consent: asking") > consents, 20, "the network consent prompt")
-        h, x, y = map(int, wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")),
-                                    10, "the consent card")[-1])
+        h, x, y = consent_card(s)
         ptr = Pointer()
         ptr.click(x + 425, y + h - 61)
         ptr.close()
@@ -5157,8 +5145,7 @@ def s_assistant_settings(work):
             consents = s.read_log("compositor").count("Consent: asking")
             ask(same)
             wait_for(lambda: s.read_log("compositor").count("Consent: asking") > consents, 20, "the network consent prompt")
-            h, x, y = map(int, wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")),
-                                        10, "the consent card")[-1])
+            h, x, y = consent_card(s)
             ptr = Pointer()
             ptr.click(x + 425, y + h - 61)
             ptr.close()
@@ -5292,8 +5279,7 @@ def s_assistant_clock(work):
             consents = s.read_log("compositor").count("Consent: asking")
             ask("what's set")
             wait_for(lambda: s.read_log("compositor").count("Consent: asking") > consents, 20, "the network consent prompt")
-            h, x, y = map(int, wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")),
-                                        10, "the consent card")[-1])
+            h, x, y = consent_card(s)
             ptr = Pointer()
             ptr.click(x + 425, y + h - 61)
             ptr.close()
@@ -5403,8 +5389,7 @@ def s_assistant_name(work):
             app.type("hi")
             app.enter()
             wait_for(lambda: s.read_log("compositor").count("Consent: asking") > consents, 20, "the network consent prompt")
-            h, x, y = map(int, wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")),
-                                        10, "the consent card")[-1])
+            h, x, y = consent_card(s)
             ptr = Pointer()
             ptr.click(x + 425, y + h - 61)
             ptr.close()
@@ -5666,8 +5651,7 @@ def s_assistant_speak(work):
 
     def allow(s, consents, what):
         wait_for(lambda: s.read_log("compositor").count("Consent: asking") > consents, 20, f"the consent prompt for {what}")
-        h, x, y = map(int, wait_for(lambda: re.findall(r"460x(\d+)@(\d+),(\d+)", s.read_log("compositor")),
-                                    10, "the consent card")[-1])
+        h, x, y = consent_card(s)
         ptr = Pointer()
         ptr.click(x + 425, y + h - 61)
         ptr.close()
