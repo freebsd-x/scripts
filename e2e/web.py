@@ -3606,6 +3606,68 @@ def s_web_editor_bar(work):
         site.close()
 
 
+def s_web_editor_paste(work):
+    """What's copied on a page keeps how it looks when it's pasted in an editor (Ctrl+V), as that page's
+    styles showed it and with nothing that runs; Ctrl+Shift+V pastes only the text; cut and put back;
+    and text another program copied since is only text. Indenting and sizes, by the editor's own buttons."""
+    PINK, FAR, BIG = (230, 60, 160), (200, 240, 200), (240, 220, 160)
+    page = (f"<!doctype html><title>Paste</title><style>.k{{font-weight:bold}}.h{{display:none}}</style>"
+            f"<body style='margin:0;background:#fff;font:32px/40px \"DejaVu Sans Mono\",monospace'>"
+            f"<div style='height:20px;background:rgb{PINK}'></div>"
+            f"<button id=far style='display:block;border:0;width:200px;height:40px;margin:20px 40px;background:rgb{FAR}'></button>"
+            f"<button id=big style='display:block;border:0;width:200px;height:40px;margin:20px 40px;background:rgb{BIG}'></button>"
+            "<p id=from style='margin:20px 40px' onclick='1'><span class=k>bold</span><span class=h>hidden</span> <a href='/there' id=x>link</a></p>"
+            "<div id=ed contenteditable style='margin:20px 40px;outline:0'><div>ab</div></div>"
+            "<script>const $ = (id) => document.getElementById(id), ed = $('ed');"
+            "ed.addEventListener('input', (e) => console.log('webpaste: ' + e.inputType + ' ' + ed.innerHTML.replace(/&nbsp;/g, '~')));"
+            "for (const [id, c, v] of [['far', 'indent'], ['big', 'fontSize', '6']]) { $(id).onmousedown = (e) => e.preventDefault(); $(id).onclick = () => document.execCommand(c, false, v); }"
+            "</script>").encode()
+    site = FakeWebServer(extra={"/paste": ("text/html", page)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-editor-paste") as s:
+            s.shell()
+            b = MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/paste")
+            wait_for(lambda: on_screen(s, PINK, "paste0") > 1000, 20, "the page")
+            time.sleep(1.0 * base.TIME_SCALE)
+            far, big = centre_of(s, FAR, "paste-far"), centre_of(s, BIG, "paste-big")
+            left, text, ch = far[0] - 100, big[1] + 60, 32 * 0.602
+            line = text + 60
+            said = lambda: re.findall(r"webpaste: ([^\n]*)", s.read_log("browser"))
+            says = lambda want, why: wait_for(lambda: said()[-1:] == [want], 5, f"{why}: said {said()[-3:]}, not {want}")
+            piece = f'<b>bold</b> <a href="http://127.0.0.1:{site.port}/there">link</a>'
+
+            b.ptr.to(int(left + 2 * ch), text)                                   # the paragraph, by three presses
+            time.sleep(0.05 * base.TIME_SCALE)
+            for down in (1, 0) * 3: b.ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, down)
+            time.sleep(0.2 * base.TIME_SCALE)
+            b.key(46, ctrl=True)
+            time.sleep(0.3 * base.TIME_SCALE)
+            b.ptr.click(int(left + 0.9 * ch), line)
+            b.key(47, ctrl=True)
+            says(f"insertFromPaste <div>a{piece}b</div>", "pasted as it looked")
+            b.key(44, ctrl=True)
+            says("historyUndo <div>ab</div>", "undone")
+            b.key(47, ctrl=True, shift=True)
+            says("insertFromPaste <div>abold linkb</div>", "with Shift, only the text")
+            b.key(44, ctrl=True)
+            says("historyUndo <div>ab</div>", "undone again")
+            b.ptr.click(*far)
+            says('formatIndent <blockquote style="margin: 0 0 0 40px; border: none; padding: 0px;"><div>ab</div></blockquote>', "indented")
+            b.key(44, ctrl=True)
+            says("historyUndo <div>ab</div>", "and back")
+            b.key(30, ctrl=True)
+            b.ptr.click(*big)
+            says('formatFontSize <div><font size="6">ab</font></div>', "a size")
+            b.key(45, ctrl=True)
+            wait_for(lambda: said()[-1].startswith("deleteByCut") and "ab" not in said()[-1], 5, f"cut: said {said()[-2:]}")
+            b.key(47, ctrl=True)
+            wait_for(lambda: said()[-1].startswith("insertFromPaste") and '<font size="6">ab</font>' in said()[-1], 5, f"put back as it was: said {said()[-2:]}")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def test_pdf(title):
     """A small PDF of one page saying `title`."""
     objects = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Count 1/Kids[4 0 R]>>",
