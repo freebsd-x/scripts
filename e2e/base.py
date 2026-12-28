@@ -178,7 +178,7 @@ def consent_card(s):
         parts = s.read_log("compositor").split("Consent: asking")
         return re.findall(r"460x(\d+)@(\d+),(\d+)", parts[-1]) if len(parts) > 1 else []
     h, x, y = map(int, wait_for(last, 10, "the consent card")[-1])
-    time.sleep(0.1 * TIME_SCALE)
+    time.sleep(0.5 * TIME_SCALE)        # (a press in a card's first 0.4 s isn't an answer)
     return h, x, y
 
 
@@ -519,8 +519,12 @@ def procs_running(binary_path):
 def on_screen(s, rgb, tag):
     """How many (sampled) pixels of the screen are this colour, give or take a little."""
     ppm = os.path.join(s.logs, tag + ".ppm")
-    subprocess.run([os.path.join(OUT, "freebsdx-headless-capture"), ppm], capture_output=True, timeout=15 * TIME_SCALE)
-    if not os.path.exists(ppm):
+    for _ in range(2):          # (once in some thousand there's no answer: said, and asked again)
+        got = subprocess.run([os.path.join(OUT, "freebsdx-headless-capture"), ppm], capture_output=True, timeout=15 * TIME_SCALE)
+        if os.path.exists(ppm):
+            break
+        print(f"    no picture {tag}: {got.returncode} {got.stderr.decode(errors='replace').strip()}", flush=True)
+    else:
         return 0
     parts = open(ppm, "rb").read().split(b"\n", 3)
     pix, near = parts[3], 0
