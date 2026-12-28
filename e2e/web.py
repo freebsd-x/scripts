@@ -3606,6 +3606,85 @@ def s_web_editor_bar(work):
         site.close()
 
 
+def s_web_shortcuts(work):
+    """The Browser's shortcuts are the page's first: what it keeps (preventDefault) the Browser leaves,
+    what it doesn't use the Browser does, and it's told once. A new tab and the address field's own
+    keys aren't the page's; Ctrl+U underlines where one writes, and shows the source elsewhere."""
+    PINK, KEEP = (230, 60, 160), (200, 240, 200)
+    page = (f"<!doctype html><title>Keys</title><body style='margin:0;background:#fff;font:32px/40px monospace'>"
+            f"<div style='height:20px;background:rgb{PINK}'></div>"
+            f"<button id=keep style='display:block;border:0;width:200px;height:40px;margin:20px 40px;background:rgb{KEEP}'></button>"
+            "<div id=ed contenteditable style='margin:20px 40px;outline:0'>word</div>"
+            "<script>let keep = true; const log = (w) => console.log('webkeys: ' + w), ed = document.getElementById('ed');"
+            "addEventListener('keydown', (e) => { if (e.key === 'Control' || e.key === 'Shift' || e.key === 'Alt') return;"
+            "  log((keep ? 'kept ' : 'heard ') + (e.ctrlKey ? 'Ctrl+' : '') + e.code); if (keep && document.activeElement !== ed) e.preventDefault(); });"
+            "document.getElementById('keep').onclick = () => { keep = !keep; log(keep ? 'keeps' : 'leaves'); };"
+            "ed.addEventListener('input', (e) => log(e.inputType));</script>").encode()
+    site = FakeWebServer(extra={"/keys": ("text/html", page)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-shortcuts") as s:
+            s.shell()
+            b = MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/keys")
+            wait_for(lambda: on_screen(s, PINK, "keys0") > 1000, 20, "the page")
+            time.sleep(1.0 * base.TIME_SCALE)
+            keep = centre_of(s, KEEP, "keys-keep")
+            said = lambda: re.findall(r"webkeys: ([^\n]*)", s.read_log("browser"))
+            asked = lambda: site.requests.count("/keys")
+            history = lambda: any(t.strip() == "History" for t in b.texts())
+            H, F, R, L, T, U, F5 = 35, 33, 19, 38, 20, 22, 63
+
+            def press(code, want, **mods):
+                """A key, and all that the page says of it."""
+                n = len(said())
+                b.key(code, **mods)
+                wait_for(lambda: len(said()) >= n + len(want), 5, f"{want}: said {said()[n:]}")
+                time.sleep(0.4 * base.TIME_SCALE)            # (told twice, or something more)
+                check(said()[n:] == want, f"the page said {said()[n:]}, not {want}")
+
+            # Kept by the page: nothing of the Browser's comes of them.
+            loads = asked()
+            press(H, ["kept Ctrl+KeyH"], ctrl=True)
+            check(not history(), "Ctrl+H, which the page kept, opened History")
+            press(F, ["kept Ctrl+KeyF"], ctrl=True)
+            press(R, ["kept Ctrl+KeyR"], ctrl=True)
+            press(F5, ["kept F5"])
+            check(asked() == loads, "a key the page kept loaded it again")
+
+            # Left by it: told once, and the Browser's.
+            b.ptr.click(*keep)
+            wait_for(lambda: said()[-1] == "leaves", 5, "the page to leave them")
+            press(H, ["heard Ctrl+KeyH"], ctrl=True)
+            wait_for(history, 5, "History")
+            b.key(H, ctrl=True)                               # (open, its keys are the Browser's: it closes)
+            wait_for(lambda: not history(), 5, "History to close")
+            check(said()[-1] == "heard Ctrl+KeyH" and said().count("heard Ctrl+KeyH") == 1, f"the page heard the list's key: {said()[-3:]}")
+            b.ptr.click(*keep)
+            wait_for(lambda: said()[-1] == "keeps", 5, "the page to keep them again")
+
+            # In the address field: not the page's, though it keeps all it hears.
+            n = len(said())
+            b.press(lambda t: t.strip().endswith("/keys"))
+            b.key(H, ctrl=True)
+            wait_for(history, 5, "History, from the address field")
+            check(len(said()) == n, f"the page heard what's typed in the address field: {said()[n:]}")
+            b.key(H, ctrl=True)
+            wait_for(lambda: not history(), 5, "History to close")
+
+            # Writing: Ctrl+U underlines, and no source is opened.
+            b.ptr.click(keep[0], keep[1] + 60)
+            b.key(30, ctrl=True)
+            tabs = len(session_pids("browser", exact=True))
+            n = len(said())
+            b.key(U, ctrl=True)
+            wait_for(lambda: "formatUnderline" in said()[n:], 5, f"Ctrl+U to underline: {said()[n:]}")
+            time.sleep(1.0 * base.TIME_SCALE)
+            check(len(session_pids("browser", exact=True)) == tabs, "Ctrl+U opened the source while writing")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_web_editor_paste(work):
     """What's copied on a page keeps how it looks when it's pasted in an editor (Ctrl+V), as that page's
     styles showed it and with nothing that runs; Ctrl+Shift+V pastes only the text; cut and put back;
