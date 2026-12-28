@@ -5742,9 +5742,9 @@ def s_assistant_panel(work):
 
         # Put right, with another key: kept as shown.
         write(1, "http://127.0.0.1:9100/v1")
-        write(3, "made-up-2")
         choose(1, "Listen for more after answering aloud")
-        app.press("Save")
+        write(3, "made-up-2")
+        app.enter()                                           # (Enter in a field is Save)
         closed()
         want = json.loads(json.dumps(first))
         want["name"] = "Friday"
@@ -6619,6 +6619,59 @@ def s_mail_draft_kept(work):
         check("early" in found() and "more" in found(), f"the draft: {found()[:200]}")
 
 
+def s_mail_keys(work):
+    """Mail by the keyboard: Enter saves an account's form and goes on through a message's
+    fields; Esc leaves the form (asking first if something was typed), keeps what's being
+    written in the drafts and closes it."""
+    ask = "Discard your changes?"
+    with Session(work, "mail-keys", strict=True) as s:
+        s.shell()
+        store = data_of(s.home, "com.freebsdx.mail", "mail")
+        found = lambda: "".join(open(f).read() for f in glob.glob(store + "/*/drafts/*.draft"))
+        d = MouseDriver(s, "mail")
+
+        def form():
+            wait_for(lambda: "+ Add Account" in d.texts(), 8, "Mail")
+            d.press("+ Add Account")
+            wait_for(lambda: "Add Email Account" in d.texts(), 5, "the account's form")
+            time.sleep(0.4 * base.TIME_SCALE)
+        form()
+        d.key(1)
+        wait_for(lambda: "Add Email Account" not in d.texts(), 5, "Esc to close an empty form")
+        check(ask not in d.texts(), "asked about an empty form")
+        form()
+        d.press("you@example.com")
+        d.type("me@example.com")
+        d.key(1)
+        wait_for(lambda: ask in d.texts(), 5, f"Esc to ask first: {d.texts()[-12:]}")
+        dialog_cancel(d)
+        wait_for(lambda: ask not in d.texts() and "me@example.com" in d.texts(), 5, "the form, still there")
+        d.press("imap.example.com")
+        d.type("localhost")
+        d.press("smtp.example.com")
+        d.type("localhost")
+        for _ in range(3):
+            d.enter()
+        wait_for(lambda: "Add Email Account" not in d.texts() and any("Compose" in t for t in d.texts()), 8, f"Enter to save: {d.texts()[-12:]}")
+        time.sleep(0.5 * base.TIME_SCALE)
+        kept = open(store + "/accounts").read()
+        check("me_example_com" in kept and "me_example_com_" not in kept, "saved more than once")
+
+        d.press(next(t for t in d.texts() if "Compose" in t))
+        wait_for(lambda: "Discard" in d.texts(), 5, "the message's form")
+        time.sleep(0.4 * base.TIME_SCALE)
+        for words in ("bob@example.com", "eve@example.com", "Lunch"):
+            d.type(words)
+            d.enter()
+            time.sleep(0.3 * base.TIME_SCALE)
+        d.type("At noon")
+        for words in ("bob@example.com", "eve@example.com", "Lunch", "At noon"):
+            wait_for(lambda: words in d.texts(), 5, f"{words}, in a field of its own: {d.texts()[-14:]}")
+        d.key(1)
+        wait_for(lambda: "Discard" not in d.texts(), 5, "Esc to close the message")
+        check(all(w in found() for w in ("bob@example.com", "eve@example.com", "Lunch", "At noon")), f"kept in the drafts: {found()[:300]}")
+
+
 def form_kept(work, name, app, add, typed, leave, saved=None):
     """What's typed in `app`'s form isn't dropped by going to something else or closing the
     window without a question; a form nothing was typed in just goes."""
@@ -6693,6 +6746,14 @@ def s_contacts_form_keys(work):
         wait_for(lambda: "Bob" in saved() and "Save" not in d.texts(), 8, f"Enter to save: {d.texts()[-12:]}")
         time.sleep(0.5 * base.TIME_SCALE)
         check(saved().count("Bob") == 1, f"saved more than once: {saved()}")
+        # Enter in the search opens the first one found.
+        form()
+        d.key(1)
+        wait_for(lambda: "Save" not in d.texts(), 5, "the form to close")
+        d.press("Search contacts…")
+        d.type("bo")
+        d.enter()
+        wait_for(lambda: "Edit" in d.texts(), 5, f"Enter to open the first found: {d.texts()[-12:]}")
 
 
 def s_contacts_form_kept(work):

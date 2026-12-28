@@ -144,6 +144,7 @@ SCENARIOS = {
     "korean-last-syllable": s_korean_last_syllable,
     "editor-on-disk": s_editor_on_disk,
     "mail-draft-kept": s_mail_draft_kept,
+    "mail-keys": s_mail_keys,
     "editor-selection": s_editor_selection,
     "capture": s_capture,
     "scene3d": s_scene3d,
