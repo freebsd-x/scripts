@@ -18,10 +18,14 @@ PLUMBING = ("scripts/headless-e2e.py", "scripts/e2e/base.py", "scripts/e2e/fakes
 # names: a change to one runs everything, but for those listed here, whose users are known.
 STARTED_BY = {"xwebview": ("xwebview", "browser")}            # the Browser's pages
 ASSUMED = 60.0        # seconds, for a scenario never timed
-# Those that mostly wait, because time itself is what they test (a reminder in two minutes, a
-# switch that stays on for one, what was long enough ago not to count): a worker of their own,
-# beside the others, as they leave the processor alone. Not to be shortened.
-WAITING = ("assistant-reminders", "assistant-repeating", "shell-crash", "shell-freeze", "dnd-stays")
+# Those that mostly wait: a worker of their own, beside the others, as they leave the processor
+# alone. The first row's test time itself (a reminder in two minutes, a switch that stays on for
+# one, what was long enough ago not to count) and aren't to be shortened. The others use few
+# programs, one after another, and stand still for most of their time (e2e/pauses.py); as many
+# of them as let this worker end when the others do. None that measures how busy a program is.
+WAITING = ("assistant-reminders", "assistant-repeating", "shell-crash", "shell-freeze", "dnd-stays",
+           "shares-nearby", "accounts", "persistence", "refresh-rate", "recovery", "mail", "update-daily",
+           "leaving-waits", "search", "terminal-clipboard", "printing", "app-tasks", "desktop", "assistant-panel")
 
 
 def repos(root):
