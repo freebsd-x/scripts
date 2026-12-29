@@ -1305,6 +1305,60 @@ def s_remote_viewer(work):
             check(gone, "one that asks for a colour map isn't put out")
             ask(plain, size, 0)
             check(exactly(plain, 16)[:4] == b"\0\0\0\x01", "the others were put out with it")
+            exactly(plain, size[0] * size[1] * 4)
+
+            # The clipboard, both ways. `plain` knows the protocol's own cut text (ISO 8859-1);
+            # `wide` the Extended Clipboard, which carries Korean.
+            TEXT, CAPS, REQUEST, PEEK, NOTIFY, PROVIDE = 1, 1 << 24, 1 << 25, 1 << 26, 1 << 27, 1 << 28
+
+            def cut(v):
+                """A cut-text message from the desktop: its text, or (flags, what's with them)."""
+                kind, length = struct.unpack(">B3xi", exactly(v, 8))
+                check(kind == 3, f"not cut text: message {kind}")
+                body = exactly(v, abs(length))
+                return body if length >= 0 else (struct.unpack(">I", body[:4])[0], body[4:])
+
+            send = lambda v, flags, more=b"": v.sendall(struct.pack(">B3xiI", 6, -(4 + len(more)), flags) + more)
+            pack = lambda text: zlib.compress(struct.pack(">I", len(text) + 1) + text + b"\0")
+
+            with contextlib.closing(r.visitor()) as wide, contextlib.closing(r.visitor()) as other:
+                for v in (wide, other):
+                    sign_in(v, r.password)
+                    codings(v, 0, 0xc0a1e5ce - (1 << 32))
+                    check(cut(v) == (CAPS | TEXT | REQUEST | PEEK | NOTIFY | PROVIDE, struct.pack(">I", 8 << 20)), "it doesn't say what it takes of the clipboard")
+                time.sleep(0.5)                                   # (all are in their loops)
+
+                # What one visitor copies is on the desktop's clipboard: the others are told,
+                # and given it when they paste.
+                plain.sendall(struct.pack(">B3xI", 6, 7) + b"caf\xe9\r\nx")
+                for v in (wide, other):
+                    check(cut(v) == (NOTIFY | TEXT, b""), "another visitor isn't told there's text")
+                send(wide, REQUEST | TEXT)
+                flags, packed = cut(wide)
+                check(flags == PROVIDE | TEXT and zlib.decompress(packed) == struct.pack(">I", 9) + "caf\u00e9\r\nx\0".encode(), f"what it's given to paste: {zlib.decompress(packed)}")
+
+                # Korean: asked for when the visitor says it has copied, whole for one that
+                # knows UTF-8, question marks for one that doesn't, and not sent back to its own.
+                korean = "\ud55c\uae00\r\n\ub458".encode()
+                send(wide, NOTIFY | TEXT)
+                check(cut(wide) == (REQUEST | TEXT, b""), "told a visitor has copied, it doesn't ask for it")
+                send(wide, PROVIDE | TEXT, pack(korean))
+                check(cut(other) == (NOTIFY | TEXT, b""), "another visitor isn't told of the Korean")
+                send(other, REQUEST | TEXT)
+                flags, packed = cut(other)
+                check(flags == PROVIDE | TEXT and zlib.decompress(packed) == struct.pack(">I", len(korean) + 1) + korean + b"\0", f"the Korean, pasted: {zlib.decompress(packed)}")
+                check(cut(plain) == b"??\n?", "one that knows only 8859-1 isn't sent it as that")
+                send(wide, PEEK)                                  # (its own didn't come back: this is next)
+                check(cut(wide) == (NOTIFY | TEXT, b""), "its own text came back to it, or a peek isn't answered")
+
+                # More than is taken: that one is put out.
+                wide.sendall(struct.pack(">B3xI", 6, 64 << 20))
+                wide.settimeout(5)
+                try:
+                    gone = wide.recv(1) == b""
+                except ConnectionResetError:
+                    gone = True
+                check(gone, "one that says it has 64 MB of text isn't put out")
         r.turn(0)
 
 
