@@ -101,6 +101,7 @@ SCENARIOS = {
     "reminder-helper": s_reminder_helper,
     "remote-off": s_remote_off,
     "remote-see": s_remote_see,
+    "remote-viewer": s_remote_viewer,
     "settings-korean": s_settings_korean,
     "licences": s_licences,
     "printers": s_printers,

@@ -1041,7 +1041,7 @@ def remote_desktop(work, name):
         st.press("Set")
         wait_for(lambda: status()[2] == 1, 5, "the password to be set")
         time.sleep(0.5 * base.TIME_SCALE)                 # (Settings hears of it)
-        yield types.SimpleNamespace(turn=turn, status=status, visitor=visitor, password=password, s=s)
+        yield types.SimpleNamespace(turn=turn, status=status, visitor=visitor, password=password, s=s, settings=st)
         st.close()
 
 
@@ -1135,6 +1135,162 @@ def s_remote_see(work):
                 gone = False
             check(gone and time.time() - since > 5, "one who says nothing isn't put out, or at once")
             check(r.status()[0] == 1, "it's off")
+        r.turn(0)
+
+
+def s_remote_viewer(work):
+    """A visitor that talks as real viewers do. It says how it wants its pixels (16 bits) and
+    that it unpacks ZRLE: the screen comes packed, much smaller, and unpacks to what's on it.
+    Asked for what's new, only the part of the screen that changed comes. One that takes
+    nothing packed gets its pixels as they are, in its own byte order; one that asks for a
+    colour map is put out."""
+    import zlib
+
+    def answer(password, challenge):
+        key = bytes(int(f"{c:08b}"[::-1], 2) for c in password.encode()[:8].ljust(8, b"\0")).hex()
+        return subprocess.run(["openssl", "enc", "-des-ede3", "-nopad", "-K", key * 3], input=challenge, capture_output=True, check=True).stdout
+
+    def exactly(c, n):
+        got = bytearray()
+        while len(got) < n:
+            part = c.recv(min(n - len(got), 1 << 20))
+            check(part, f"it hung up after {len(got)} of {n} bytes")
+            got += part
+        return bytes(got)
+
+    def sign_in(c, password):
+        c.settimeout(8)
+        c.sendall(b"RFB 003.008\n")
+        check(exactly(c, 2) == b"\x01\x02", "it doesn't ask for a password")
+        c.sendall(b"\x02")
+        c.sendall(answer(password, exactly(c, 16)))
+        check(exactly(c, 4) == b"\0\0\0\0", "the password isn't taken")
+        c.sendall(b"\x01")
+        w, h = struct.unpack(">HH", exactly(c, 24)[:4])
+        exactly(c, 9)                                     # (its name)
+        return w, h
+
+    pixels = lambda c, *f: c.sendall(struct.pack(">B3xBBBBHHHBBB3x", 0, *f))
+    codings = lambda c, *e: c.sendall(struct.pack(f">BxH{len(e)}i", 2, len(e), *e))
+    ask = lambda c, size, new: c.sendall(struct.pack(">BBHHHH", 3, new, 0, 0, *size))
+    to565 = lambda r, g, b: ((r * 31 + 127) // 255) << 11 | ((g * 63 + 127) // 255) << 5 | (b * 31 + 127) // 255
+
+    def update(c, unpacker):
+        """An update's rectangles: (x, y, w, h, coding, its 16-bit pixels a row after another)."""
+        kind, count = struct.unpack(">BxH", exactly(c, 4))
+        check(kind == 0, f"not an update: message {kind}")
+        rects = []
+        for _ in range(count):
+            x, y, w, h, coding = struct.unpack(">HHHHi", exactly(c, 12))
+            check(coding == 16, f"a rectangle that isn't packed: coding {coding}")
+            packed = exactly(c, struct.unpack(">I", exactly(c, 4))[0])
+            tiles, at, out = unpacker.decompress(packed), 0, [0] * (w * h)
+            px = lambda i: tiles[i] | tiles[i + 1] << 8
+            for ty in range(0, h, 64):
+                for tx in range(0, w, 64):
+                    tw, th = min(64, w - tx), min(64, h - ty)
+                    sub, at = tiles[at], at + 1
+                    if sub == 0:
+                        for yy in range(th):
+                            for xx in range(tw):
+                                out[(ty + yy) * w + tx + xx] = px(at)
+                                at += 2
+                    elif sub == 1:
+                        v, at = px(at), at + 2
+                        for yy in range(th):
+                            out[(ty + yy) * w + tx:(ty + yy) * w + tx + tw] = [v] * tw
+                    else:
+                        check(2 <= sub <= 16, f"a tile of a kind that isn't sent: {sub}")
+                        palette = [px(at + 2 * i) for i in range(sub)]
+                        at += 2 * sub
+                        bits = 1 if sub == 2 else 2 if sub <= 4 else 4
+                        row = (tw * bits + 7) // 8
+                        for yy in range(th):
+                            for xx in range(tw):
+                                out[(ty + yy) * w + tx + xx] = palette[(tiles[at + xx * bits // 8] >> (8 - bits - xx * bits % 8)) & ((1 << bits) - 1)]
+                            at += row
+            check(at == len(tiles), f"{len(tiles) - at} bytes over after the last tile")
+            rects.append((x, y, w, h, len(packed), out))
+        return rects
+
+    def screen(s, name):
+        """The screen as the test sees it: (w, h, its RGB bytes)."""
+        on_screen(s, (0, 0, 0), name)
+        with open(os.path.join(s.logs, name + ".ppm"), "rb") as f:
+            data = f.read()
+        head = data.split(b"\n", 3)
+        w, h = (int(n) for n in head[1].split())
+        return w, h, head[3]
+
+    with remote_desktop(work, "remote-viewer") as r:
+        r.turn(1)
+        with contextlib.closing(r.visitor()) as c, contextlib.closing(r.visitor()) as plain, contextlib.closing(r.visitor()) as mapped:
+            size = sign_in(c, r.password)
+            pixels(c, 16, 16, 0, 1, 31, 63, 31, 11, 5, 0)       # 16 bits: red 5, green 6, blue 5
+            codings(c, 16, 5, 0, -223)                            # ZRLE first, and ones we don't send
+            unpacker = zlib.decompressobj()
+            ask(c, size, 0)
+            whole = update(c, unpacker)
+            check(len(whole) == 1 and whole[0][:4] == (0, 0, *size), f"all of the screen, in one: {[w[:4] for w in whole]}")
+            check(whole[0][4] < size[0] * size[1] * 2 // 8, f"it's hardly packed: {whole[0][4]} bytes for {size[0] * size[1] * 2}")
+            w, h, rgb = screen(r.s, "remote-viewer")
+            check((w, h) == size, f"the screen is {w}x{h}, told {size}")
+            seen = whole[0][5]
+            spots = range(0, w * h, 997)
+            same = sum(seen[i] == to565(*rgb[i * 3:i * 3 + 3]) for i in spots)
+            check(same > len(spots) * 0.97, f"what unpacks isn't what's on the screen: {same} of {len(spots)} spots")
+
+            # What's new: Settings on another page, a part of the screen and not all of it;
+            # and that unpacked over the first is the screen again.
+            ask(c, size, 1)
+            r.settings.press("Display")
+            time.sleep(1.0 * base.TIME_SCALE)
+            new = update(c, unpacker)
+            for _ in range(20):                                   # (until it has stopped changing)
+                for x, y, nw, nh, _, out in new:
+                    for row in range(nh):
+                        seen[(y + row) * w + x:(y + row) * w + x + nw] = out[row * nw:(row + 1) * nw]
+                ask(c, size, 1)
+                c.settimeout(1.0 * base.TIME_SCALE)
+                try:
+                    more = update(c, unpacker)
+                except socket.timeout:
+                    more = None
+                c.settimeout(8)
+                if more is None:
+                    break
+                new += more
+            area = sum(n[2] * n[3] for n in new)
+            check(new and max(n[2] * n[3] for n in new) < size[0] * size[1] // 2, f"after Settings changed its page, {area} pixels of {size[0] * size[1]} came")
+            w, h, rgb = screen(r.s, "remote-viewer-new")
+            same = sum(seen[i] == to565(*rgb[i * 3:i * 3 + 3]) for i in spots)
+            check(same > len(spots) * 0.97, f"what's new, over what was, isn't the screen: {same} of {len(spots)} spots")
+            r.settings.press("Remote Desktop")
+            time.sleep(1.0 * base.TIME_SCALE)
+
+            # One that unpacks nothing: its own 32 bits, the high byte first, blue highest.
+            check(sign_in(plain, r.password) == size, "the second visitor is told another size")
+            pixels(plain, 32, 24, 1, 1, 255, 255, 255, 0, 8, 16)
+            codings(plain, 0)
+            ask(plain, size, 0)
+            kind, count, x, y, pw, ph, coding = struct.unpack(">BxHHHHHi", exactly(plain, 16))
+            check((kind, count, x, y, pw, ph, coding) == (0, 1, 0, 0, *size, 0), f"not the whole screen as it is: {(kind, count, x, y, pw, ph, coding)}")
+            raw = exactly(plain, pw * ph * 4)
+            w, h, rgb = screen(r.s, "remote-viewer-plain")
+            same = sum(raw[i * 4:i * 4 + 4] == bytes((0, rgb[i * 3 + 2], rgb[i * 3 + 1], rgb[i * 3])) for i in spots)
+            check(same > len(spots) * 0.97, f"its pixels aren't the screen's in its order: {same} of {len(spots)} spots")
+
+            # A colour map can't be sent: that one is put out, the others stay.
+            sign_in(mapped, r.password)
+            pixels(mapped, 8, 8, 0, 0, 7, 7, 3, 0, 3, 6)
+            mapped.settimeout(5)
+            try:
+                gone = mapped.recv(1) == b""
+            except ConnectionResetError:
+                gone = True
+            check(gone, "one that asks for a colour map isn't put out")
+            ask(plain, size, 0)
+            check(exactly(plain, 16)[:4] == b"\0\0\0\x01", "the others were put out with it")
         r.turn(0)
 
 
