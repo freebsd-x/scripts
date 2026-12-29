@@ -218,7 +218,7 @@ def s_disks(work):
                         mounted(True)
                     elif verb == "disk.unmount":
                         mounted(False)
-                    elif verb == "disk.format":
+                    elif verb in ("disk.format", "disk.erase"):
                         says("type-da9", arg.split(":")[1])
                 c.send(struct.pack("<IHHIi", magic, version, 8, serial, 0))
 
@@ -312,6 +312,33 @@ def s_disks(work):
             shows("Format complete.")
             shows("XTFS")
             asked.clear()
+
+            # By right-click: what can't be done now is there, and does nothing.
+            def right_click(what, nth=0):
+                x, y = [(x, y) for x, y, t in d.screen() if t.strip() == what][nth]
+                d.ptr.to(d.ox + x + 5, d.oy + y + 6)
+                for down in (1, 0):
+                    d.ptr._inject(INPUT_MOUSE_BUTTON, 273, down)
+                time.sleep(0.5 * base.TIME_SCALE)
+            right_click("da9", 1)                    # its partition's row
+            wait_for(lambda: d.texts().count("Format…") == 2, 8, "the partition's menu")
+            d.press("XTFS")                          # (anywhere else: it closes)
+            wait_for(lambda: d.texts().count("Format…") == 1, 8, "the menu to go")
+            check(not asked, f"a menu did something by itself: {asked}")
+
+            # All of the drive, with no partition chosen: its own question, and its own request.
+            right_click("da9")
+            wait_for(lambda: d.texts().count("Format drive…") == 2, 8, "the drive's menu")
+            x, y = [(x, y) for x, y, t in d.screen() if t.strip() == "Format drive…"][-1]
+            d.ptr.click(d.ox + x + 5, d.oy + y + 6)
+            has("Format the whole drive da9")
+            d.press("FAT32")
+            d.press("Erase and format")
+            was_asked(("disk.erase", "da9:fat32:"))
+            shows("FAT32")
+            asked.clear()
+            d.press("nda9")                          # the computer's own, mounted elsewhere: not even asked
+            shows("Partitions — nda9")
 
             # A card reader with no card in it.
             shows("Nothing in it")
