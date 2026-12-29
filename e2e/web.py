@@ -3619,11 +3619,12 @@ def s_web_shortcuts(work):
             "addEventListener('keydown', (e) => { if (e.key === 'Control' || e.key === 'Shift' || e.key === 'Alt') return;"
             "  if (e.code === 'KeyY') location.reload(); log((keep ? 'kept ' : 'heard ') + (e.ctrlKey ? 'Ctrl+' : '') + e.code); if (keep && document.activeElement !== ed) e.preventDefault(); });"
             "document.getElementById('keep').onclick = () => { keep = !keep; log(keep ? 'keeps' : 'leaves'); };"
-            "ed.addEventListener('input', (e) => log(e.inputType));</script>"
-            # A frame that takes itself out of the page, and asks for its place, as it hears of a key.
+            "ed.addEventListener('input', (e) => log(e.inputType));"
+            "addEventListener('message', () => { document.querySelector('iframe').remove(); log('taken out'); });</script>"
+            # A frame that has itself taken out of the page as it hears of a key.
             f"<iframe style='border:0;width:200px;height:60px;margin:20px 40px' srcdoc=\"<body style='margin:0;background:rgb{FRAME}'><script>"
-            "addEventListener('keydown', (e) => { if (e.key === 'Control') return; const up = parent.document; up.querySelector('iframe').remove();"
-            " up.body.getBoundingClientRect(); console.log('webkeys: gone at ' + e.code); e.preventDefault(); });</script>\"></iframe>").encode()
+            "addEventListener('keydown', (e) => { if (e.key === 'Control') return; parent.postMessage('done', '*');"
+            " console.log('webkeys: gone at ' + e.code); e.preventDefault(); });</script>\"></iframe>").encode()
     site = FakeWebServer(extra={"/keys": ("text/html", page)})
     try:
         os.environ["FBX_TEST_WEB_LOCAL"] = "1"
@@ -3688,7 +3689,7 @@ def s_web_shortcuts(work):
             # Gone while it hears of the key: a frame, and the page itself.
             Y = 21
             b.ptr.click(*centre_of(s, FRAME, "keys-frame"))
-            press(H, ["gone at KeyH"], ctrl=True)
+            press(H, ["gone at KeyH", "taken out"], ctrl=True)
             check(not history(), "Ctrl+H, which the frame kept, opened History")
             check(on_screen(s, FRAME, "keys-gone") == 0, "the frame is still there")
             b.ptr.click(*centre_of(s, PINK, "keys-top"))
