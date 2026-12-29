@@ -889,6 +889,33 @@ def s_monitor_mode(work):
         d.close()
 
 
+def s_tv_sound(work):
+    """A TV's sound goes by its name in Quick Settings: plugged in while the outputs are
+    shown, "HDMI" becomes what the TV calls itself, and "HDMI" again once it's pulled out.
+    (Only on a computer with one HDMI or DisplayPort output.)"""
+    with open("/dev/sndstat") as f:
+        hdmi = sum(1 for line in f if line.startswith("pcm") and ("HDMI" in line or "DisplayPort" in line or "(DP" in line))
+    if hdmi != 1:
+        print(f"    (skipped: {hdmi} HDMI outputs here)")
+        return
+    told = os.path.join(work, "screens-told")
+    def tell(*lines):
+        with open(told + ".new", "w") as f:
+            f.write("\n".join(lines) + "\n")
+        os.replace(told + ".new", told)
+    MONITOR = "\U0001F5A5"
+    tell("lid open")
+    with mock.patch.dict(os.environ, FBX_TEST_SCREENS=told), Session(work, "tv-sound") as s:
+        d = MouseDriver(s, "xshell")
+        d.press("\U0001F50A")                             # the sound icon: the outputs
+        wait_for(lambda: f"{MONITOR}  HDMI" in d.texts(), 5, f"HDMI among the outputs: {d.texts()[:40]}")
+        tell("monitor 1920x1080 LG-TV")
+        wait_for(lambda: f"{MONITOR}  LG-TV" in d.texts(), 5, f"the TV's name, while shown: {d.texts()[:40]}")
+        check(f"{MONITOR}  HDMI" not in d.texts(), "HDMI as well")
+        tell("lid open")
+        wait_for(lambda: f"{MONITOR}  HDMI" in d.texts(), 5, f"HDMI again, pulled out: {d.texts()[:40]}")
+
+
 def s_second_bar(work):
     """The taskbar on the second screen: with a monitor beside the laptop's screen it's along the
     monitor's bottom, with the Start button and the windows on that screen; a click on one brings
