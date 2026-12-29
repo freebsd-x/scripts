@@ -167,6 +167,7 @@ SCENARIOS = {
     "editor-korean-file": s_editor_korean_file,
     "mail-draft-kept": s_mail_draft_kept,
     "mail-keys": s_mail_keys,
+    "mail-closing": s_mail_closing,
     "editor-selection": s_editor_selection,
     "capture": s_capture,
     "scene3d": s_scene3d,

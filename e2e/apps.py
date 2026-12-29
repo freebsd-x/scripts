@@ -7048,6 +7048,54 @@ def s_mail_keys(work):
         check(all(w in found() for w in ("bob@example.com", "eve@example.com", "Lunch", "At noon")), f"kept in the drafts: {found()[:300]}")
 
 
+def s_mail_closing(work):
+    """Mail: a message sent as the window closes is sent, with its copy in Sent, and the window
+    goes then; if it's refused the window stays, and says so."""
+    ports = FakeMailServer.free_ports()
+    os.environ["FBX_TEST_CONNECT_PORTS"] = ",".join(map(str, ports))
+    server = FakeMailServer(ports=ports)
+    try:
+        with Session(work, "mail-closing", strict=True) as s:
+            s.shell()
+            store = data_of(s.home, "com.freebsdx.mail", "mail")
+            os.makedirs(store, exist_ok=True)
+            with open(os.path.join(store, "accounts"), "w") as f:
+                f.write("\t".join(["me", "Me", "me@example.com", "localhost", str(ports[0]), "0", "localhost", str(ports[2]), "0", "me", "secret"]) + "\n")
+            starting = lambda d, word: next((t for t in d.texts() if word in t), None)
+
+            def write_and_leave(subject):
+                d = MouseDriver(s, "mail")
+                wait_for(lambda: any("Hello from IMAP" in t for t in d.texts()), 15, "the sync")
+                d.press(starting(d, "Compose"))
+                wait_for(lambda: "Discard" in d.texts(), 5, "the form")
+                time.sleep(0.4 * base.TIME_SCALE)
+                for words in ("bob@example.com", "", subject):
+                    if words:
+                        d.type(words)
+                    d.enter()
+                    time.sleep(0.3 * base.TIME_SCALE)
+                d.press(starting(d, "Send"))
+                wait_for(lambda: "Sending…" in d.texts(), 5, f"it to be on its way: {d.texts()[-10:]}")
+                close_button(d)
+                return d
+            server.slow = 3 * base.TIME_SCALE
+            d = write_and_leave("Leaving")
+            time.sleep(1.0 * base.TIME_SCALE)
+            check(d.p.poll() is None, "the window went while the message was on its way")
+            wait_for(lambda: d.p.poll() is not None, 20, "the window to go once it's sent")
+            check(any("Subject: Leaving" in m for m in server.sent), f"sent: {server.sent}")
+            check(len(server.folders["Sent Messages"]) == 1, f"no copy in Sent: {server.told[-6:]}")
+
+            server.slow, server.refuse_sending = 2 * base.TIME_SCALE, True
+            d = write_and_leave("Refused")
+            wait_for(lambda: any("wasn't sent" in t or "Not sent" in t for t in d.texts()), 10, f"to be told: {d.texts()[-10:]}")
+            check(d.p.poll() is None, "the window went without a word")
+            close_button(d)
+            wait_for(lambda: d.p.poll() is not None, 8, "it to close when asked again")
+    finally:
+        server.close()
+
+
 def form_kept(work, name, app, add, typed, leave, saved=None):
     """What's typed in `app`'s form isn't dropped by going to something else or closing the
     window without a question; a form nothing was typed in just goes."""

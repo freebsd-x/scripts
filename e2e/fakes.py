@@ -273,6 +273,7 @@ class FakeMailServer:
         for message in inbox if inbox is not None else [self.hello()]:
             self.put("INBOX", message)
         self.refuse_sending = False
+        self.slow = 0                                    # seconds before a sent message is taken
         self.listen(self.IMAP_PORT, self.imap)
         self.listen(self.SMTP_PORT, self.smtp)
         if cert:
@@ -425,6 +426,7 @@ class FakeMailServer:
                 conn.sendall(b"250 ok\r\n")
             elif cmd == "DATA":
                 if self.refuse_sending:
+                    time.sleep(self.slow)
                     conn.sendall(b"554 not today\r\n")
                     continue
                 conn.sendall(b"354 go\r\n")
@@ -433,6 +435,7 @@ class FakeMailServer:
                     if part in (b".\r\n", b".\n"):
                         break
                     body += part
+                time.sleep(self.slow)
                 self.sent.append(body.decode("latin-1"))
                 conn.sendall(b"250 queued\r\n")
             elif cmd.startswith("QUIT"):
