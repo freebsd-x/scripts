@@ -48,8 +48,9 @@ What they have in common:
   keep their fixed time.
 
 Two full runs of 29–30 December (282 tests each): the one failure was chromium-window; every
-"not found" above passed in both. Not a failure, but in each run the shell ended twice by
-SIGABRT (in dmesg, `exited on signal 6`) and was started again, so no test noticed: which test,
-and why, is still to be found.
+"not found" above passed in both. The shell's two SIGABRTs in each run (dmesg: `exited on
+signal 6`) are `shell-freeze`'s, as meant: the desktop stops a frozen shell so, for its core
+(xserver main.cc). Looking for them found a real one all the same: a post while a program ends
+(xkit 785f006, PostAtExit).
 
 A new one: run it alone (`--jobs` does so by itself, and says what's written here of it), find the cause, add a line.
