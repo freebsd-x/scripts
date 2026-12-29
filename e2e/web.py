@@ -1281,13 +1281,21 @@ document.addEventListener("click", () => {{
         bx, by = ax + 400, ay
         mouse = Pointer()
 
+        def settle():
+            """Chromium asks the page if it takes it as the pointer moves, and says so at the
+            next move: a hand isn't still before it lets go either."""
+            for dx in (1, -1, 1, -1):
+                time.sleep(0.2 * base.TIME_SCALE)
+                mouse._inject(INPUT_MOUSE_MOVE, dx, 0)
+            time.sleep(0.2 * base.TIME_SCALE)
+
         def drag(dx, dy):
             mouse.to(ax, ay)
             mouse._inject(INPUT_MOUSE_BUTTON, 272, 1)
             for i in range(10):
                 mouse._inject(INPUT_MOUSE_MOVE, dx // 10, dy // 10)
                 time.sleep(0.05 * base.TIME_SCALE)
-            time.sleep(0.5 * base.TIME_SCALE)                 # (the page says whether it takes it)
+            settle()
             mouse._inject(INPUT_MOUSE_BUTTON, 272, 0)
 
         def shape():
@@ -1319,7 +1327,7 @@ document.addEventListener("click", () => {{
         for i in range(10):
             mouse._inject(INPUT_MOUSE_MOVE, (bx - 20) // 10, 0)
             time.sleep(0.05 * base.TIME_SCALE)
-        time.sleep(0.5 * base.TIME_SCALE)
+        settle()
         mouse._inject(INPUT_MOUSE_BUTTON, 272, 0)
         wait_for(lambda: on_screen(s, YELLOW, "file") > 5000, 10, "the page to get the file")
         mouse._inject(INPUT_MOUSE_WHEEL, WHEEL_NOTCH, 0)
