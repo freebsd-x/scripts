@@ -177,18 +177,7 @@ def s_webform(work):
     url = lambda path: f"http://127.0.0.1:{site.port}{path}"
 
     def centre(s, colour, tag):
-        on_screen(s, colour, tag)
-        parts = open(os.path.join(s.logs, tag + ".ppm"), "rb").read().split(b"\n", 3)
-        w, h = map(int, parts[1].split())
-        xs, ys = [], []
-        for y in range(0, h, 2):
-            row = parts[3][y * w * 3:(y + 1) * w * 3]
-            for x in range(0, w, 2):
-                if all(abs(row[x * 3 + i] - colour[i]) < 10 for i in range(3)):
-                    xs.append(x)
-                    ys.append(y)
-        check(xs, f"nothing {colour} on screen ({tag})")
-        return (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2
+        return centre_of(s, colour, tag)
 
     keys = None
     def press(code, ch=0, mods=0):
@@ -517,18 +506,7 @@ def s_webscript(work):
     url = lambda path: f"http://127.0.0.1:{site.port}{path}"
 
     def centre(s, colour, tag):
-        on_screen(s, colour, tag)
-        parts = open(os.path.join(s.logs, tag + ".ppm"), "rb").read().split(b"\n", 3)
-        w, h = map(int, parts[1].split())
-        xs, ys = [], []
-        for y in range(0, h, 2):
-            row = parts[3][y * w * 3:(y + 1) * w * 3]
-            for x in range(0, w, 2):
-                if all(abs(row[x * 3 + i] - colour[i]) < 10 for i in range(3)):
-                    xs.append(x)
-                    ys.append(y)
-        check(xs, f"nothing {colour} on screen ({tag})")
-        return (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2
+        return centre_of(s, colour, tag)
 
     try:
         os.environ["FBX_TEST_WEB_LOCAL"] = "1"
@@ -694,17 +672,7 @@ def s_webfont(work):
             # The next page using it doesn't fetch it again, and has it from its first frame.
             def aim():
                 wait_for(lambda: on_screen(s, TEAL, "aim") > 0, 15, "the link")   # (a busy machine can miss a picture)
-                parts = open(os.path.join(s.logs, "aim.ppm"), "rb").read().split(b"\n", 3)
-                w, h = map(int, parts[1].split())
-                xs, ys = [], []
-                for y in range(0, h, 2):
-                    row = parts[3][y * w * 3:(y + 1) * w * 3]
-                    for x in range(0, w, 2):
-                        if all(abs(row[x * 3 + i] - TEAL[i]) < 8 for i in range(3)):
-                            xs.append(x)
-                            ys.append(y)
-                check(xs, "no link to click")
-                return (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2
+                return centre_of(s, TEAL, "aim")
 
             mouse = Pointer()
             time.sleep(0.5)
@@ -777,18 +745,7 @@ def s_webnav(work):
 
             def spot(rgb, tag):
                 """Somewhere in the middle of a colour's pixels."""
-                on_screen(s, rgb, tag)
-                parts = open(os.path.join(s.logs, tag + ".ppm"), "rb").read().split(b"\n", 3)
-                w, h = map(int, parts[1].split())
-                xs, ys = [], []
-                for y in range(0, h, 2):
-                    row = parts[3][y * w * 3:(y + 1) * w * 3]
-                    for x in range(0, w, 2):
-                        if all(abs(row[x * 3 + i] - rgb[i]) < 8 for i in range(3)):
-                            xs.append(x)
-                            ys.append(y)
-                check(xs, f"no {rgb} on screen to click")
-                return (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2
+                return centre_of(s, rgb, tag)
 
             # A link. Clicking it has to find the right place on the page, settled.
             time.sleep(0.5)

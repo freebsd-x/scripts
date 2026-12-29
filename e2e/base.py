@@ -7,6 +7,7 @@ click-test.py: read them as base.OUT and base.TIME_SCALE, never copied.
 
 import datetime
 import argparse
+import collections
 import email
 import email.policy
 import glob
@@ -804,7 +805,9 @@ class Watcher:
 
 
 def centre_of(s, colour, tag):
-    """Where on screen `colour` is: the middle of everything that colour."""
+    """Where on screen `colour` is: the middle of everything that colour. Not of a few
+    dots of it elsewhere, as an icon in the taskbar may have: rows and columns with
+    hardly any of it don't count."""
     on_screen(s, colour, tag)
     parts = open(os.path.join(s.logs, tag + ".ppm"), "rb").read().split(b"\n", 3)
     w, h = map(int, parts[1].split())
@@ -816,7 +819,13 @@ def centre_of(s, colour, tag):
                 xs.append(x)
                 ys.append(y)
     check(xs, f"nothing {colour} on screen ({tag})")
-    return (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2
+
+    def middle(of):
+        counts = collections.Counter(of)
+        most = max(counts.values())
+        real = [at for at, n in counts.items() if n * 10 >= most]
+        return (min(real) + max(real)) // 2
+    return middle(xs), middle(ys)
 
 
 def folders_in(path):
