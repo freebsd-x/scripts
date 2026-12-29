@@ -1004,9 +1004,10 @@ def s_printers(work):
 
 
 @contextlib.contextmanager
-def remote_desktop(work, name):
+def remote_desktop(work, name, again=False):
     """A desktop with a password for Remote Desktop, typed in Settings: a new one each time, and its
-    own port, on this computer alone. (.turn(on), .status(), .visitor(), .password)"""
+    own port, on this computer alone. (.turn(on), .status(), .visitor(), .password)
+    `again`: the same desktop started once more: nothing is typed, and as it was left is looked at by the test."""
     with contextlib.closing(socket.socket()) as free:
         free.bind(("127.0.0.1", 0))
         port = free.getsockname()[1]
@@ -1041,13 +1042,15 @@ def remote_desktop(work, name):
             flip("Remote desktop")
             wait_for(lambda: status()[0] == on, 5, f"it to be {'on' if on else 'off'}")
 
-        check(status() == (0, 0, 0), f"at first: {status()}")
-        st.press("A new password")
-        password = "".join(chr(97 + b % 26) for b in os.urandom(8))
-        st.type(password)
-        st.press("Set")
-        wait_for(lambda: status()[2] == 1, 5, "the password to be set")
-        time.sleep(0.5 * base.TIME_SCALE)                 # (Settings hears of it)
+        password = None
+        if not again:
+            check(status() == (0, 0, 0), f"at first: {status()}")
+            st.press("A new password")
+            password = "".join(chr(97 + b % 26) for b in os.urandom(8))
+            st.type(password)
+            st.press("Set")
+            wait_for(lambda: status()[2] == 1, 5, "the password to be set")
+            time.sleep(0.5 * base.TIME_SCALE)                 # (Settings hears of it)
         yield types.SimpleNamespace(turn=turn, status=status, visitor=visitor, password=password, s=s, settings=st, size_file=size_file, flip=flip)
         st.close()
 
@@ -1142,6 +1145,52 @@ def s_remote_see(work):
                 gone = False
             check(gone and time.time() - since > 5, "one who says nothing isn't put out, or at once")
             check(r.status()[0] == 1, "it's off")
+        r.turn(0)
+
+
+def s_remote_kept(work):
+    """Remote Desktop over a restart of the desktop: the password is kept (in a file its owner
+    alone reads), and so is whether it was on. Left off it stays off; left on it's on again
+    without anyone signing in, and the old password is the one that's taken."""
+    def answer(password, challenge):
+        key = bytes(int(f"{c:08b}"[::-1], 2) for c in password.encode()[:8].ljust(8, b"\0")).hex()
+        return subprocess.run(["openssl", "enc", "-des-ede3", "-nopad", "-K", key * 3], input=challenge, capture_output=True, check=True).stdout
+
+    def taken(c, password):
+        c.settimeout(8)
+        c.sendall(b"RFB 003.008\n")
+        got = b""
+        while len(got) < 3:
+            got += c.recv(3 - len(got))
+        c.sendall(b"\x02")
+        challenge = b""
+        while len(challenge) < 16:
+            challenge += c.recv(16 - len(challenge))
+        c.sendall(answer(password, challenge))
+        result = b""
+        while len(result) < 4:
+            part = c.recv(4 - len(result))
+            if not part:
+                break
+            result += part
+        return result == b"\0\0\0\0"
+
+    with remote_desktop(work, "remote-kept") as r:
+        password = r.password
+        r.turn(1)
+        r.turn(0)
+        kept = [os.path.join(d, f) for d, _, fs in os.walk(r.s.home) for f in fs if f == "remote-desktop-password"]
+        check(len(kept) == 1 and os.stat(kept[0]).st_mode & 0o777 == 0o600 and open(kept[0]).read() == password, f"the password's file: {kept}")
+    with remote_desktop(work, "remote-kept", again=True) as r:
+        check(r.status() == (0, 0, 1), f"left off with a password, after a restart: {r.status()}")
+        r.turn(1)
+    with remote_desktop(work, "remote-kept", again=True) as r:
+        wait_for(lambda: r.status()[0] == 1, 5, f"it to be on again as it was left: {r.status()}")
+        check(r.status()[2] == 1, "on again without its password")
+        with contextlib.closing(r.visitor()) as c:
+            check(taken(c, password), "the password from before the restart isn't taken")
+        with contextlib.closing(r.visitor()) as c:
+            check(not taken(c, "x" + password[:5]), "a wrong password is taken after the restart")
         r.turn(0)
 
 
