@@ -125,7 +125,9 @@ def found(path):
     return hits
 
 
-NOT_COUNTED = {"theme.h"}   # the palette: where colours, sizes and radii get their names
+# (The palette: where colours, sizes and radii get their names. The start-up sound: the
+# loudness of its notes, three numbers like a colour's.)
+NOT_COUNTED = {"theme.h", "audio_player.cc"}
 
 
 def files(folder):
