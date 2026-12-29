@@ -799,7 +799,12 @@ def s_code(work):
     def shows(d, part, what, secs=8):
         wait_for(lambda: any(part in t for t in d.texts()), secs, f"{what} ({part!r} in {d.texts()[:40]})")
 
-    sdk = {"FBX_SDK_DIR": os.path.join(ROOT, "sdk", "xkit")}          # (where the examples are)
+    # The SDK's starters and examples, laid out as the package has them.
+    laid = os.path.join(work, "code", "sdk")
+    for there, of in (("template", "xkit/template"), ("template-canvas", "xkit/template-canvas"), ("examples", "xkit/examples"),
+                      ("template-game", "xgame/template"), ("template-3d", "x3d/template")):
+        shutil.copytree(os.path.join(ROOT, "sdk", *of.split("/")), os.path.join(laid, there), ignore=shutil.ignore_patterns("build", "bin"))
+    sdk = {"FBX_SDK_DIR": laid}
     with Session(work, "code") as s:
         d = MouseDriver(s, "code", env=sdk)
         shows(d, "Makefile", "the folder's files")
@@ -908,6 +913,15 @@ def s_code(work):
             d.press("New App")
             answer_picker(shell, apps)
             shows(d, "// Diary:", "the new app's own file")
+
+            # A game and a 3D app, each from its own starter.
+            for name, button in (("Comet", "New Game"), ("Teapot", "New 3D App")):
+                d.press("Examples")
+                d.press("The new app's name")
+                d.type(name)
+                d.press(button)
+                answer_picker(shell, apps)
+                shows(d, f"// {name}:", f"the {button} button's own file")
         copy = os.path.join(apps, "Counter-2")
         check(not os.listdir(os.path.join(apps, "Counter")), "it was copied over what was there")
         check(os.access(os.path.join(copy, "bundle.sh"), os.X_OK), "its script doesn't run")
@@ -915,11 +929,13 @@ def s_code(work):
         check(open(os.path.join(copy, "src", "main.cc")).read() == open(given).read(), "the copy isn't the same")
         check(sorted(n for n in os.listdir(os.path.join(apps, "Diary")) if n[0] != ".") == ["Diary.xapp", "README.md", "bundle.sh", "meson.build", "src"],
               f"what's in the new app: {os.listdir(os.path.join(apps, 'Diary'))}")
+        for name in ("Comet", "Teapot"):
+            check(os.path.isfile(os.path.join(apps, name, name + ".xapp", "manifest.json")), f"{name} isn't whole")
         shows(d, "Install", "that it can be installed")
         time.sleep(1.0 * base.TIME_SCALE)                         # (what it remembers is kept within half a second)
         d.close()
         d = MouseDriver(s, "code", env=sdk)
-        shows(d, "Diary", "the same project the next time")
+        shows(d, "Teapot", "the same project the next time")
         d.close()
 
 
