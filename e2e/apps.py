@@ -1992,6 +1992,8 @@ def s_editor_tabs(work):
         code = os.path.join(s.home, "one.c")
         ed.type("int one;")
         ctrl(31)                                      # Ctrl+S: Save As, the first time
+        wait_for(lambda: "600x520@" in (re.findall(r"Input region: (.*)", s.read_log("compositor")) or [""])[-1], 10, "where to save it")
+        time.sleep(0.5 * base.TIME_SCALE)             # (and drawn, with the keyboard in its name's field)
         ed.type("one.c")
         ed.enter()
         wait_for(lambda: os.path.exists(code) and open(code).read() == "int one;", 6, "one.c saved")
