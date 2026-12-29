@@ -3037,6 +3037,8 @@ def s_recovery(work):
     os.makedirs(os.path.join(d, "dev"), exist_ok=True)
     hashed = subprocess.run(["/usr/bin/openssl", "passwd", "-6", "-salt", "saltsalt", "correct horse"],
                             capture_output=True, text=True, check=True).stdout.strip()
+    with open(os.path.join(d, "rc.conf"), "w") as f:
+        f.write('hostname="desk.home"\nkld_list="broken"\n')
     with open(os.path.join(d, "master.passwd"), "w") as f:
         f.write(f"root:*:0:0::0:0:Charlie &:/root:/bin/sh\nsam:{hashed}:1001:1001::0:0:Sam Lee:/home/sam:/bin/sh\n"
                 f"mina:{hashed}:1002:1002::0:0:Mina Park:/home/mina:/bin/sh\n")
@@ -3209,6 +3211,11 @@ def s_recovery(work):
             ended("This computer is reset", "what=reset\n")
             log = open(status + ".log").read()
             check("zfs clone" in log and "zroot/ROOT/default@as-installed" in log and "activate reset." in log, "the reset isn't what was run")
+            # The computer's name goes along; the system's files don't (only aside, to look something up).
+            check("hostname=desk.home" in log, "the computer's name isn't kept")
+            check("kld_list" not in log, "a line of the old rc.conf went into the new system")
+            check(all(l.rstrip().endswith("/var/backups/before-reset/") for l in log.splitlines()
+                      if "/bin/cp" in l and "/etc/rc.conf" in l), "the old rc.conf was copied over the new one")
 
             # Everything removed: Recovery opened again (after a reset there's only the restart).
             s.procs[-1].terminate()
