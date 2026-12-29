@@ -234,6 +234,7 @@ class Pointer:
         time.sleep(0.05 * TIME_SCALE)
         for down in (1, 0, 1, 0):                         # (0.45 s apart at most is a double click)
             self._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, down)
+            time.sleep(0.03)                              # (two presses in one millisecond are one, to Chromium)
         time.sleep(0.15 * TIME_SCALE)
 
     def to(self, x, y):

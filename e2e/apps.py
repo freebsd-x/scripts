@@ -5979,7 +5979,7 @@ def s_assistant_speak(work):
             log = lambda: s.read_log("compositor")
             # Sounds played and stopped (the Assistant's are the only ones here).
             opened = lambda: len(re.findall(r"\[AudioService\] Stream \d+ opened by ", log()))
-            closed = lambda: len(re.findall(r"\[AudioService\] Stream \d+ closed\.", log()))
+            closed = lambda: len(re.findall(r"\[AudioService\] Stream \d+ (?:played, and )?closed\.", log()))
             said = lambda: [r["text"] for r in voice.requests]
 
             # Read aloud: the words, the first sentence on its own, and they're played.
