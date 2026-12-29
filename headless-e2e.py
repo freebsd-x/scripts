@@ -117,6 +117,7 @@ SCENARIOS = {
     "sandbox-audit": s_sandbox_audit,
     "app-paths": s_app_paths,
     "browser": s_browser,
+    "browser-long": s_browser_long,
     "webview": s_webview,
     "webnav": s_webnav,
     "webfont": s_webfont,

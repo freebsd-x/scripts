@@ -1046,6 +1046,61 @@ addEventListener("mousedown", e => document.body.style.background =
              5, "the Wayland bridge to exit with the compositor")
 
 
+def s_browser_long(work):
+    """"Open in Chromium" hands over an address longer than a launch message holds (a
+    video's page, a link with what it was followed from): whole, not cut, not refused."""
+    engine = "/usr/local/bin/chrome"
+    if not os.access(engine, os.X_OK):
+        print("  (chromium isn't installed: nothing to hand a page to)")
+        return
+    ORANGE = (230, 120, 20)
+    with Session(work, "browser-long", browser_engine=engine) as s:
+        s.shell()
+        # A local page goes as its path: 600 characters of it, in three folders.
+        folder = os.path.join(s.home, "a" * 190, "b" * 190, "c" * 190)
+        os.makedirs(folder)
+        ours = os.path.join(folder, "ours.html")
+        check(len(ours) > 600, "the test's address isn't long")
+        with open(ours, "w") as f:
+            f.write('<!doctype html><title>Ours</title><body style="margin:0;height:100vh;background:rgb(230,120,20)">')
+        chrome = lambda: session_pids("ozone-platform=wayland")
+        direct = AppDriver(s, "browser", ours)
+        wait_for(lambda: on_screen(s, ORANGE, "ours") > 5000, 30, "the page in our engine")
+        check(not chrome(), "Chromium started for a page our engine can show")
+        o = open(os.path.join(s.logs, "ours.ppm"), "rb").read().split(b"\n", 3)
+        ow, oh = map(int, o[1].split())
+        near = lambda x, y: all(abs(o[3][(y * ow + x) * 3 + i] - ORANGE[i]) < 12 for i in range(3))
+        top = min(y for y in range(0, oh, 2) if any(near(x, y) for x in range(0, ow, 16)))
+        xs = [x for x in range(ow) if near(x, top + 4)]
+        # The main menu's last row, as in s_browser.
+        mouse = Pointer()
+        mouse.click(max(xs) - 24, top - 22)
+        time.sleep(1.0 * base.TIME_SCALE)
+        mouse.click(max(xs) - 73, top + 455)
+        mouse.close()
+        wait_for(lambda: chrome(), 60, "Open in Chromium to start Chromium with a long address")
+        check("too long" not in " ".join(direct.texts()), "the Browser says the address is too long")
+        # It was told the whole address.
+        args = subprocess.run(["ps", "-ww", "-o", "args=", "-p", ",".join(str(p) for p in chrome())], capture_output=True, text=True).stdout
+        check(ours in args, "Chromium wasn't started with the whole address")
+        # Ours closed, the page still shows: Chromium has it.
+        direct.close()
+        wait_for(lambda: procs_running(os.path.join(base.OUT, "browser")) == 0, 10, "our engine's window to close")
+        wait_for(lambda: on_screen(s, ORANGE, "in-chromium") > 5000, 60, "the page in Chromium")
+        signalled = set()
+        def chrome_ended():
+            left = chrome()
+            for pid in left:
+                if pid not in signalled:
+                    signalled.add(pid)
+                    try:
+                        os.kill(int(pid), signal.SIGTERM)
+                    except ProcessLookupError:
+                        pass
+            return not left
+        wait_for(chrome_ended, 20, "Chromium to end")
+
+
 def s_webhover(work):
     """The pointer and the keyboard show on a page: a menu only :hover opens, :active and
     :focus-within, and the events scripts hear, in order. A click where there's nothing
