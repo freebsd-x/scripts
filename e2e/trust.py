@@ -130,22 +130,11 @@ def s_root_asks(work):
     why not when it isn't there (it never is here); Erase asks first; no Restore."""
     with Session(work, "root-asks") as s:
         def driver(app):
-            d = AppDriver(s, app)
-            ptr = Pointer()
-            ptr.to(960, 540)
-            time.sleep(0.5)
-            d.screen()
-            m = re.findall(r"\[ui-dump\] pointer (\d+),(\d+)", s.read_log(app))
-            ox, oy = 960 - int(m[-1][0]), 540 - int(m[-1][1])
-            def press(what):
-                hits = [(x, y) for x, y, t in d.screen() if what(t)]
-                check(hits, f"{app}: what to press isn't in view: {d.texts()[:30]}")
-                if hits:
-                    ptr.click(ox + hits[0][0] + 5, oy + hits[0][1] + 6)
-            return d, ptr, press
+            d = MouseDriver(s, app)                               # (where its window is, once it has come to rest)
+            return d, d.press
         gone = lambda d: any("xsessiond" in t for t in d.texts())
 
-        d, ptr, press = driver("diskmanager")
+        d, press = driver("diskmanager")
         part = re.compile(r"(/dev/)?(nda|ada|da|vtbd|nvd|mmcsd)\d+(p|s)\d+[a-h]?$")
         press(lambda t: t == "Mount")
         wait_for(lambda: any("Select a partition" in t for t in d.texts()), 5, "asking for a partition")
@@ -156,17 +145,15 @@ def s_root_asks(work):
         press(part.match)
         press(lambda t: t == "Mount")
         wait_for(lambda: gone(d) or any("mounted already" in t for t in d.texts()), 5, "why it isn't mounted")
-        ptr.close()
         d.close()
 
-        f, ptr, press = driver("files")
+        f, press = driver("files")
         press(lambda t: t == "Snapshots")
         until(lambda: any("isn't on ZFS" in t for t in f.texts()), 1.0)
         if not any("isn't on ZFS" in t for t in f.texts()):
             press(lambda t: t == "+ Snapshot")
             wait_for(lambda: gone(f), 5, "why there's no snapshot")
         check(not any("Restore" in t or "Rollback" in t for t in f.texts()), "Restore is still offered")
-        ptr.close()
         f.close()
 
 

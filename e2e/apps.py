@@ -2716,11 +2716,13 @@ def s_app_tasks(work):
         if any("=" in x and x != "=" for x in t):
             problems.append("calculator: typing added history entries")
         calc.enter()
+        until(lambda: "12+30 = 42" in calc.texts(), 5)
         t = calc.texts()
         if t.count("12+30 = 42") != 1:
             problems.append(f"calculator: history after Enter is {[x for x in t if ' = ' in x]}")
         calc.type("*2")
         calc.enter()
+        until(lambda: "42*2 = 84" in calc.texts(), 5)
         t = calc.texts()
         if "42*2 = 84" not in t:
             problems.append(f"calculator: the result didn't chain into the next expression ({[x for x in t if ' = ' in x]})")
@@ -6233,11 +6235,17 @@ def s_assistant_close(work):
                     time.sleep(0.05)
             super_key(35)                                           # Super+H
             wait_for(lambda: "Consent: asking" in log() or any("Test Microphone" in t for t in app.texts()), 20, "the microphone's question")
-            time.sleep(0.5 * base.TIME_SCALE)
-            if cards := re.findall(r"460x(\d+)@(\d+),(\d+)", log()):
-                h, x, y = map(int, cards[-1])
-                app.ptr.click(x + 425, y + h - 61)                  # Allow
-            wait_for(lambda: any("Test Microphone" in t for t in app.texts()), 20, f"it to listen ({app.texts()[-4:]})")
+            listening = lambda: any("Test Microphone" in t for t in app.texts())
+            for _ in range(4):                                      # (a click before the card was drawn is nobody's)
+                time.sleep(0.5 * base.TIME_SCALE)
+                regions = re.findall(r"Input region: (.*)", log())
+                if card := re.search(r"460x(\d+)@(\d+),(\d+)", regions[-1] if regions else ""):
+                    h, x, y = map(int, card.groups())
+                    app.ptr.click(x + 425, y + h - 61)              # Allow
+                until(listening, 4)
+                if listening():
+                    break
+            wait_for(listening, 20, f"it to listen ({app.texts()[-4:]})")
             time.sleep(2.0 * base.TIME_SCALE)
             if part == "transcribing":
                 super_key(35)                                       # done talking: into text now
