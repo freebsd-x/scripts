@@ -819,6 +819,128 @@ def s_screens(work):
         d.close()
 
 
+
+def s_second_bar(work):
+    """The taskbar on the second screen: with a monitor beside the laptop's screen it's along the
+    monitor's bottom, with the Start button and the windows on that screen; a click on one brings
+    it to the front or minimizes it. Turned off in Settings it goes, and comes back turned on."""
+    told = os.path.join(work, "screens-told")
+    def tell(*lines):
+        with open(told + ".new", "w") as f:
+            f.write("\n".join(lines) + "\n")
+        os.replace(told + ".new", told)
+    def sizes():
+        d = call("com.freebsdx.Display", 0x01)
+        p = struct.unpack(XBUS_FMT, d[:struct.calcsize(XBUS_FMT)])[4]
+        n, out = struct.unpack("<I", p[:4])[0], []
+        for i in range(n):
+            _, w, h, _, x = struct.unpack("<IIIIf", p[4 + 48 * i:][:20])
+            out.append((round(x), w, h))
+        return out
+    def picture(output):
+        c = connect()
+        try:
+            c.settimeout(5 * base.TIME_SCALE)
+            c.send(xbus_msg("com.freebsdx.Headless", 0x02, struct.pack("<I", output), 92))
+            while True:
+                d, fds, _, _ = socket.recv_fds(c, 4096, 4)
+                if len(d) >= 300 and struct.unpack("<I", d[4:8])[0] == 92:
+                    break
+            check(fds, f"no picture of output {output}")
+            w, h, stride, _ = struct.unpack("<IIII", struct.unpack(XBUS_FMT, d[:struct.calcsize(XBUS_FMT)])[4][:16])
+            with os.fdopen(fds[0], "rb") as f:
+                return w, h, stride, os.pread(f.fileno(), stride * h, 0)
+        finally:
+            c.close()
+    def area(pic, x0, y0, x1, y1):                                             # its average colour, (b, g, r)
+        w, h, stride, px = pic
+        sums, n = [0, 0, 0], 0
+        for y in range(y0, y1, 3):
+            for x in range(x0, x1, 3):
+                o = y * stride + x * 4
+                for k in range(3):
+                    sums[k] += px[o + k]
+                n += 1
+        return tuple(v // n for v in sums)
+    far = lambda a, b: sum(abs(p - q) for p, q in zip(a, b)) > 12             # (the bar's navy is near the wallpaper's)
+    same = lambda a, b: max(abs(p - q) for p, q in zip(a, b)) <= 4
+    made = lambda: s.read_log("compositor").count("Shell Surface CREATED (ID: 996)")
+    L, M, BAR = (1920, 1080), (2560, 1440), 72
+
+    tell("lid open")
+    with mock.patch.dict(os.environ, FBX_TEST_SCREENS=told), Session(work, "second-bar") as s:
+        s.shell()
+        wait_for(lambda: made() == 1, 10, "the shell to start the second screen's taskbar")
+        check(sizes() == [(0, *L)], f"one screen: {sizes()}")
+
+        tell("monitor 2560x1440 TV-A")
+        wait_for(lambda: sizes() == [(0, *L), (1920, *M)], 5, f"the monitor at the right: {sizes()}")
+        first_bar = area(picture(0), 600, L[1] - BAR + 8, 1300, L[1] - 8)       # (the laptop's: the same colour)
+        def bar_shown():
+            try:
+                pic = picture(1)
+            except Failed:
+                return False                                                   # (not drawn yet)
+            strip = area(pic, 400, M[1] - BAR + 8, 2400, M[1] - 8)
+            return same(strip, first_bar) and far(strip, area(pic, 400, M[1] - 300, 2400, M[1] - 120))
+        wait_for(bar_shown, 5, "a taskbar along the monitor's bottom")
+        # Started before the monitor came, it's told the monitor's width (it was stretched).
+        wait_for(lambda: f"the second screen's taskbar: {M[0]} wide" in s.read_log("compositor"), 5, "the taskbar told the monitor's width")
+        empty = area(picture(1), 80, M[1] - BAR + 14, 136, M[1] - 14)        # where a window's button goes
+
+        # A window dragged onto the monitor gets its button there.
+        d = MouseDriver(s, "calculator")
+        d.ptr.drag(d.ox + 120, d.oy - 14, 1900, 0)
+        wait_for(lambda: "migrated to output 1" in s.read_log("compositor"), 5, "the window to go onto the monitor")
+        wait_for(lambda: far(area(picture(1), 80, M[1] - BAR + 14, 136, M[1] - 14), empty), 5, "its button on the monitor's taskbar")
+
+        # Its button: it's in use, so it's minimized; again, it's back.
+        shown = lambda: area(picture(1), 400, 200, 900, 500)
+        with_it = shown()
+        d.ptr.click(L[0] + 108, M[1] - BAR // 2)
+        wait_for(lambda: far(shown(), with_it), 5, "the window to be minimized by its button")
+        d.ptr.click(L[0] + 108, M[1] - BAR // 2)
+        wait_for(lambda: not far(shown(), with_it), 5, "the window back by its button")
+
+        # Turned off in Settings (Appearance, Taskbar), it goes; turned on, it's back.
+        NAME = "Show the taskbar on all screens"
+        d.ptr.to(960, 540)                                                     # (a window opens on the screen the pointer's on)
+        st = MouseDriver(s, "settings_app", "--open", "appearance")
+        switch = lambda: next((c for c in controls(st) if c[4] == "Switch" and c[6] == NAME), None)
+        wait_for(lambda: "Wallpaper" in st.texts(), 8, "the Appearance page")
+        st.reveal(NAME)
+        wait_for(lambda: switch() and switch()[5] == "on", 5, f"its switch, on: {controls(st)[-8:]}")
+        def flip():
+            x, y, w, h = switch()[:4]
+            st.ptr.click(st.ox + x + w // 2, st.oy + y + h // 2)
+        flip()
+        wait_for(lambda: switch()[5] == "off", 5, "the switch off")
+        wait_for(lambda: not bar_shown(), 5, "the monitor's taskbar to go once it's turned off")
+        flip()
+        wait_for(lambda: made() == 2, 10, "the shell to start it again")
+        # Only one at a time: another started meanwhile ends at once.
+        again = s.start("second-bar-again", [os.path.join(base.OUT, "xshell"), "--second-bar"])
+        wait_for(lambda: again.poll() is not None, 10, "a second one to end")
+        check("runs already" in s.read_log("second-bar-again"), f"a second one: {s.read_log('second-bar-again')[-300:]}")
+        time.sleep(0.5 * base.TIME_SCALE)
+        check(made() == 2, f"two taskbars on the monitor ({made()} made)")
+        wait_for(bar_shown, 5, "the monitor's taskbar still there")
+        wait_for(bar_shown, 5, "the monitor's taskbar back")
+
+        # Its Start button opens Start on the main screen.
+        no_start = area(picture(0), 60, 450, 600, 900)            # (at the laptop's left)
+        d.ptr.click(L[0] + 14 + 8 + 24, M[1] - BAR // 2)
+        wait_for(lambda: far(area(picture(0), 60, 450, 600, 900), no_start), 5, "Start opened from the monitor's taskbar")
+        d.ptr.click(L[0] + 14 + 8 + 24, M[1] - BAR // 2)
+        wait_for(lambda: not far(area(picture(0), 60, 450, 600, 900), no_start), 5, "Start closed by it again")
+
+        # Pulled out: nothing of it on the laptop's screen.
+        first = area(picture(0), 0, L[1] - BAR + 8, 1900, L[1] - 8)
+        tell("lid open")
+        wait_for(lambda: sizes() == [(0, *L)], 5, f"the laptop's alone: {sizes()}")
+        time.sleep(0.5 * base.TIME_SCALE)
+        check(not far(area(picture(0), 0, L[1] - BAR + 8, 1900, L[1] - 8), first), "the laptop's taskbar changed")
+
 def s_notes_helper(work):
     """Notes are kept by a program of its own (xdata): killed, it takes nothing with it. The desktop
     goes on, Notes keeps showing its list, and the next question starts it again; it ends with the
