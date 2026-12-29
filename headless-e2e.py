@@ -90,6 +90,7 @@ SCENARIOS = {
     "keyboard-panels": s_keyboard_panels,
     "keyboard-place": s_keyboard_place,
     "shortcut-keys": s_shortcut_keys,
+    "workspaces": s_workspaces,
     "broadcast-numbers": s_broadcast_numbers,
     "notices-korean": s_notices_korean,
     "power-saver-lent": s_power_saver_lent,

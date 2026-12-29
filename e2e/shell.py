@@ -135,6 +135,64 @@ def s_swipes(work):
             c.close()
 
 
+def s_workspaces(work):
+    """Workspaces: Super+1..9 goes to one, where only its windows are; Super+Shift and the number
+    takes the window in use along. The taskbar has their numbers once there are several (a click
+    goes there), and an app's icon goes to where its window is. Super+D is each one's own."""
+    RED = (220, 40, 40)
+    red = os.path.join(work, "ws-red.png")
+    write_png(red, 192, 192, RED)
+    with Session(work, "workspaces", strict=True) as s:
+        bar = MouseDriver(s, "xshell")
+        log = lambda: s.read_log("compositor")
+        launch_with_file("com.freebsdx.imageviewer", red)
+        seen = lambda: on_screen(s, RED, "ws") > 5000
+        wait_for(seen, 15, "the picture, on the first workspace")
+        numbers = lambda: [t.strip() for t in bar.texts() if t.strip() in list("123456789")]
+        check(numbers() == [], f"numbers with one workspace: {numbers()}")
+
+        def go(n, take=False):                              # (as the keyboard's part of the server tells it)
+            had = log().count(f"[wm] Workspace {n}")
+            bar.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT,
+                                struct.pack(INPUT_FMT, 5, -6 if take else n - 1, n - 1 if take else 0, 9 if take else 8, 0)))
+            wait_for(lambda: log().count(f"[wm] Workspace {n}") == had + 1, 5, f"workspace {n}")
+        go(2)
+        wait_for(lambda: not seen(), 5, "the picture gone on the second")
+        wait_for(lambda: numbers() == ["1", "2"], 5, f"the numbers: {numbers()}")
+        calc = s.start("calculator", [os.path.join(base.OUT, "calculator")])
+        wait_for(lambda: log().count("App Surface CREATED") >= 2, 15, "the calculator")
+        go(1)
+        wait_for(seen, 5, "the picture again on the first")
+
+        # Super+D here leaves the other's windows as they were.
+        def super_d():
+            for state in (1, 0):
+                bar.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 32, state, 8, 0)))
+                time.sleep(0.05)
+        super_d()
+        wait_for(lambda: "the desktop shown (1 windows put away)" in log(), 5, "only this one's window put away")
+        go(2)
+        go(1)
+        check(not seen(), "a window put away came back with its workspace")
+        super_d()
+        wait_for(seen, 5, "Super+D to bring it back")
+
+        # Taken along to a third; the first is empty then.
+        go(3, take=True)
+        check(", with the window in use" in log(), "not taken along")
+        wait_for(seen, 5, "the picture on the third")
+        wait_for(lambda: numbers() == ["2", "3"], 5, f"the numbers with the first empty: {numbers()}")
+        bar.press("2")                                      # a click on a number
+        wait_for(lambda: not seen(), 5, "a click on 2 to go there")
+        wait_for(lambda: numbers() == ["2", "3"], 5, "the same numbers")
+
+        # A file opened in it, or its icon clicked, goes to where the window is.
+        launch_with_file("com.freebsdx.imageviewer", red)
+        wait_for(seen, 10, "the viewer brought up from another workspace")
+        calc.terminate()
+        wait_for(lambda: numbers() == ["3"], 8, f"the second's number to go with its window: {numbers()}")
+
+
 def s_taskbar_apps(work):
     """The taskbar: an icon for each app, brought to the front, minimized and back with a
     click, its windows' pictures over it, a menu, its place by dragging; Alt+Tab goes to the
@@ -176,20 +234,18 @@ def s_taskbar_apps(work):
         two = s.start("notes", [os.path.join(base.OUT, "notes")])
         wait_for(lambda: front(1) and not front(0), 15, "the notes' icon")
 
-        # Super and its number does as a click; Super+D shows the desktop, and again the windows.
+        # A click raises, minimizes and brings back; Super+D shows the desktop, and again the windows.
         def with_super(code):
             for state in (1, 0):
                 bar.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, code, state, 8, 0)))
                 time.sleep(0.05)
-        def number(n):                                      # (as the keyboard's part of the server tells it)
-            bar.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 55, n - 1, 0, 8, 0)))
+        number = lambda n: ptr.click(icon(n - 1), 1052)
         number(1)
-        wait_for(lambda: front(0), 10, "Super+1 to bring the calculator to the front")
+        wait_for(lambda: front(0), 10, "a click to bring the calculator to the front (1)")
         number(1)
-        wait_for(lambda: front(1) and near(mark(0), GREY), 10, "Super+1 again to minimize it")
-        number(9)                                           # (nothing there)
+        wait_for(lambda: front(1) and near(mark(0), GREY), 10, "a click again to minimize it")
         number(1)
-        wait_for(lambda: front(0), 10, "Super+1 to bring it back")
+        wait_for(lambda: front(0), 10, "a click to bring it back")
         with_super(32)
         wait_for(lambda: "[wm] Super+D: the desktop shown (2 windows put away)" in s.read_log("compositor"), 10, "the desktop from Super+D")
         wait_for(lambda: near(mark(0), GREY) and near(mark(1), GREY), 10, "both windows to be put away")
@@ -199,13 +255,13 @@ def s_taskbar_apps(work):
         with_super(32)
         wait_for(lambda: near(mark(0), GREY) and near(mark(1), GREY), 10, "the desktop again")
         number(2)
-        wait_for(lambda: front(1), 10, "Super+2 to bring the notes to the front")
+        wait_for(lambda: front(1), 10, "a click to bring the notes to the front")
         with_super(32)
         wait_for(lambda: near(mark(0), GREY) and near(mark(1), GREY), 10, "Super+D to put the notes away")
         number(1)
-        wait_for(lambda: front(0), 10, "Super+1 for the calculator")
+        wait_for(lambda: front(0), 10, "a click for the calculator")
         number(2)
-        wait_for(lambda: front(1), 10, "Super+2 for the notes")
+        wait_for(lambda: front(1), 10, "a click for the notes")
 
         # One window: to the front, minimized, back.
         ptr.click(icon(0), 1052)
