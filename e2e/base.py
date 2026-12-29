@@ -679,7 +679,11 @@ class MouseDriver(AppDriver):
 
     def __init__(self, session, name, *args, env=None, at=None):
         super().__init__(session, name, *args, env=env)
+        # (The keys go the way the clicks do: on two connections, a desktop that was busy read
+        # either first, and what was typed after a click came before it.)
         self.ptr = Pointer()
+        self.c.close()
+        self.c = self.ptr.s
         # (The shell's is found on its taskbar: the bare desktop is the desktop icons', #39.)
         # Until it says the same twice (a window that's still opening moves), and has been
         # told of the pointer at all: it says 0,0 before, which put the window at `at`.
