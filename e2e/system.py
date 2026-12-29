@@ -2669,6 +2669,8 @@ def s_sound_page(work):
                 st.ptr.wheel(st.ox + int(st.size()[0] * 0.6), st.oy + st.size()[1] // 2, WHEEL_NOTCH, 1)
                 time.sleep(0.3 * base.TIME_SCALE)
             check(sorted(c[5] for c in sliders()) == ["20%", "50%", "90%"], f"their sliders: {sliders()}")
+            check({m.group(1) for m in said()} == {os.path.basename(os.path.realpath(sys.executable))},
+                  f"called something else than their program: {[m.group(1) for m in said()]}")
             slide(st, next(c for c in sliders() if c[5] == "90%"), 0.7)
             now = wait_for(lambda: (v := app_volumes())[streams[90]] != 90 and v, 3, "the third app's volume to change")
             check(60 <= now[streams[90]] <= 80 and (now[streams[20]], now[streams[50]]) == (20, 50), f"another app's changed: {now}")
