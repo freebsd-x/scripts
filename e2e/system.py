@@ -2924,8 +2924,9 @@ def _quiet_recv(s):
 
 def s_chime(work):
     """A notification's chime plays once: each one used to open a stream the mixer
-    went round for ever (an endless beep after login) and none was closed. Now the
-    one before is closed when the next starts, so the shell keeps at most one."""
+    went round for ever (an endless beep after login) and none was closed. Now each
+    closes once it's played, so the mixer has nothing to do again. One for each (the shell
+    and the compositor both played one), and none from an app that was made silent."""
     A, N = "com.freebsdx.Audio", "com.freebsdx.Notification"
     LIST_STREAMS, POST = 0x09, 1
 
@@ -2934,7 +2935,7 @@ def s_chime(work):
         check(r is not None, "ListStreams wasn't answered")
         return struct.unpack_from("<II", struct.unpack(XBUS_FMT, r[:struct.calcsize(XBUS_FMT)])[4])[1]
 
-    with Session(work, "chime") as s:
+    with Session(work, "chime", config="notifsound.apps=com.example.mute=3\n") as s:
         s.shell()
         before = streams()
         for i in range(3):
@@ -2945,7 +2946,12 @@ def s_chime(work):
         wait_for(lambda: log().count(" opened by ") - log().count(" closed.") <= before + 1 and
                  log().count(" opened by ") >= 3, 5,
                  f"the chimes to be closed: {log().count(' opened by ')} opened, {log().count(' closed.')} closed")
-        check(streams() <= before + 1, f"{streams()} streams open after three chimes (before: {before})")
+        wait_for(lambda: streams() == before, 5, f"the last to close by itself: {streams()} open (before: {before})")
+        rung = log().count(" opened by ")
+        check(rung == 3, f"three notifications rang {rung} times")
+        check(call(N, POST, struct.pack("<II48s156s44s", 0, 0, b"Quietly", b"no chime", b"com.example.mute")) is not None, "Post wasn't answered")
+        time.sleep(1.0 * base.TIME_SCALE)
+        check(log().count(" opened by ") == rung, "an app made silent was heard")
 
 
 def s_sound_streams(work):
