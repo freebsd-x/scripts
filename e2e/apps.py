@@ -1,6 +1,7 @@
 """The built-in apps."""
 
 import contextlib
+import hashlib
 import zlib
 from . import base
 from .base import *  # the plumbing, and the modules it imports
@@ -1028,7 +1029,9 @@ def s_code(work):
         # The command that runs it: the field after the lower "Run".
         x, y = max(((x, y) for x, y, t in d.screen() if t.strip() == "Run"), key=lambda at: at[1])
         d.ptr.click(d.ox + x + 80, d.oy + y + 6)
-        d.type("./hello && " + stays)
+        # (As a shell with a prompt does, it ignores the polite request to end: its terminal
+        # has to hang up. It didn't, and such a shell stayed for good.)
+        d.type("trap '' TERM; ./hello && " + stays)
         d.key(63)                                                 # F5
         wait_for(left, 20, "what it runs to be there")
         check(os.path.exists(os.path.join(project, "hello")), "it wasn't built first")
@@ -3100,6 +3103,43 @@ def s_terminal_tabs(work):
             check(tabs(other) == ["session-1", "session-2"], f"a Terminal started again shows {tabs(other)}")
             other.close()
             term.close()
+    finally:
+        if saved_shell is None:
+            del os.environ["SHELL"]
+        else:
+            os.environ["SHELL"] = saved_shell
+
+
+def s_terminal_paste(work):
+    """A long paste into a program that isn't reading waits for that program, and only that:
+    the desktop goes on answering (its event loop wrote to the terminal, and stood still).
+    One that reads gets all of it, in order."""
+    saved_shell = os.environ.get("SHELL")
+    os.environ["SHELL"] = "/bin/sh"        # (the compositor's: zsh would stop at its first-run wizard)
+    try:
+        with Session(work, "terminal-paste") as s:
+            t = AppDriver(s, "terminal")
+            lines = lambda: [x.strip() for x in t.texts()]
+            text = "".join(f"{n:07d}\n" for n in range(12000))       # 96 000 bytes
+            whole = hashlib.md5(text.encode()).hexdigest()
+            with open(os.path.join(s.home, "long.txt"), "w") as f: f.write(text)
+            # (OSC 52: a program puts it on the clipboard. The marks are split, so that the
+            # line as typed doesn't have them.)
+            t.type("printf '\\033]52;c;%s\\a' $(openssl base64 -A -in long.txt); echo cop''ied")
+            t.enter()
+            wait_for(lambda: "copied" in lines(), 6 * base.TIME_SCALE, f"the text copied: {lines()[-6:]}")
+            t.type(f"stty raw -echo; echo rea''dy; sleep 6; head -c {len(text)} | md5; stty sane; echo do''ne")
+            t.enter()
+            wait_for(lambda: any("ready" in l for l in lines()), 5 * base.TIME_SCALE, f"the program that doesn't read: {lines()[-6:]}")
+            t.key(47, "V", shift=True, ctrl=True)
+            slowest, end = 0.0, time.time() + 3
+            while time.time() < end:
+                t0 = time.time()
+                check(call("com.freebsdx.Power", 0x01, timeout=1.5) is not None, "the desktop doesn't answer while a paste waits for a program")
+                slowest = max(slowest, time.time() - t0)
+                time.sleep(0.1)
+            print(f"        (the slowest answer while the paste waited: {slowest * 1000:.0f} ms)")
+            wait_for(lambda: any(whole in l for l in lines()), 15 * base.TIME_SCALE, f"all of the paste, in order: {lines()[-6:]}")
     finally:
         if saved_shell is None:
             del os.environ["SHELL"]

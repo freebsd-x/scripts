@@ -232,6 +232,7 @@ SCENARIOS = {
     "app-tasks": s_app_tasks,
     "terminal-exit": s_terminal_exit,
     "terminal-tabs": s_terminal_tabs,
+    "terminal-paste": s_terminal_paste,
     "terminal-clipboard": s_terminal_clipboard,
     "terminal-font": s_terminal_font,
     "vkb-korean": s_vkb_korean,
