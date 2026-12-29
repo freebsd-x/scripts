@@ -2152,7 +2152,7 @@ def s_webhistory(work):
             check(site.requests.count("/hop") == 1, f"Back went to the page that only sends on: {site.requests}")
             b.close()
 
-            # Started again at the second place: Back loads the first.
+            # Ended suddenly at the second place, started again and restored: Back loads the first.
             session = data_of(s.home, "com.freebsdx.browser", "browser", "session")
             kept = lambda: open(session, "rb").read() if os.path.exists(session) else b""
             wait_for(lambda: not session_pids(os.path.join(base.OUT, "browser")), 15, "the Browser's process to end")
@@ -2163,9 +2163,12 @@ def s_webhistory(work):
             time.sleep(1)
             b.ptr.click(960, 600)
             wait_for(lambda: b"/spa/two?t=5" in kept(), 10, f"the second place kept: {kept()[:200]!r}")
-            b.close()
-            wait_for(lambda: not session_pids(os.path.join(base.OUT, "browser")), 15, "the Browser's process to end")
+            exe = os.path.join(base.OUT, "browser")                # (ended suddenly: closed, it starts with a New tab)
+            check(kill_session(exe, signal.SIGKILL) >= 1, "the Browser's process")
+            wait_for(lambda: not session_pids(exe), 15, "the Browser's process to end")
+            b.c.close()
             b = MouseDriver(s, "browser")
+            b.press("Restore", 20)
             wait_for(lambda: "/spa/two?t=5" in site.requests, 20, f"the second place loaded: {site.requests}")
             wait_for(lambda: first + "/two?t=5" in texts(), 10, f"its address: {texts()[:12]}")
             time.sleep(1)
@@ -3779,7 +3782,7 @@ def s_tab_session(work):
 
             # Closed by the user (its close button): nothing to come back to, or to ask about.
             w, _ = b.size()
-            b.ptr.click(b.ox + w - 23, b.oy - 14)
+            b.ptr.click(b.ox + w - 23, b.oy + 20)
             wait_for(lambda: not session_pids(exe), 15, "the Browser to close")
             b.c.close()
             check(b"/cherry" not in session(), f"nothing kept: {session()[:200]!r}")

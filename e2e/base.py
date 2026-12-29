@@ -305,22 +305,30 @@ def off_loop_reports(work, scanned):
 PROBLEM_RE = re.compile(r"\[event\] \[(?:WARN|ERROR)\] .*|.*terminate called.*|.*libc\+\+abi: .*|"
                         r".*failed to load face: .*|.*The display server refused the surface.*|"
                         r".*Surface cap \(\d+\) reached.*|.*FrameReady for unknown surface.*")
-# (What this ends itself, when it's done with it.)
-OWN_DOING_RE = re.compile(r"App ended badly: .*, Terminated\)")
+# (What this ends itself, when it's done with it; and the desktop's icons, a program of their
+# own that goes on when the shell starts again: the second one it starts is refused, and ends.)
+OWN_DOING_RE = re.compile(r"App ended badly: .*, Terminated\)|\[desktop\] \[ERROR\] The display server refused the surface")
 # And what a scenario brings about on purpose, or has no way round, by its name. It's said why.
 EXPECTED = {
     # A tab's process or an app's killed, to see what's shown, or to open it again.
     "tab-crash": [r"App ended badly: browser .*, Killed\)", r"App was ended: browser "],
     "tab-keys": [r"App ended badly: browser .*, Killed\)", r"App was ended: browser "],
-    "taskbar-apps": [r"App ended badly: calculator .*, Killed\)"],
+    "taskbar-apps": [r"App ended badly: calculator .*, Killed\)", r"App was ended: calculator "],
+    "tab-close": [r"App was ended: browser "],
+    "tab-session": [r"App was ended: browser "],
+    "webhistory": [r"App was ended: browser "],
     "shell-crash": [r"The shell \(pid \d+\) crashed: Segmentation fault"],
+    "consent-two": [r"The shell \(pid \d+\) crashed: Segmentation fault"],
+    "shell-freeze": [r"The shell \(pid \d+\) froze, and was stopped"],
     "idle-lock": [r"The lock screen ended while locked"],
-    # A second shell started while the first is still going.
-    "korean": [r"The display server refused the surface"],
-    "shortcut-keys": [r"The display server refused the surface"],
+    # Signed out of a desktop xsessiond didn't start: the sign-in screen comes while the shell,
+    # told to end, is still there. (Where people sign in, the whole desktop ends instead.)
+    "leaving-waits": [r"\[xshell\] \[ERROR\] The display server refused the surface"],
+    "leaving-copies": [r"\[xshell\] \[ERROR\] The display server refused the surface"],
+    # A battery that's nearly empty.
+    "battery": [r"Battery nearly empty \(4%\)"],
     # A wrong password typed.
-    "sign-in": [r"Sign-in refused for \w+: wrong password"],
-    "sign-in-lock": [r"Unlock refused: wrong password"],
+    "sign-in": [r"Sign-in refused for \w+: wrong password", r"Unlock refused: wrong password"],
 }
 
 

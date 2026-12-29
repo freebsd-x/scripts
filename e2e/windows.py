@@ -472,7 +472,8 @@ def s_title_bar(work):
             os.kill(t.p.pid, signal.SIGSTOP)   # it hangs
             ptr.click(1920 - 69, 20)
             ptr.to(close + 60, was[1] + 60)
-            is_at(close + 60 - 18, was[1] + 40 + 34, RED, "a hanging app's window back to its size")
+            # (Its last picture squeezed to that size, its buttons too: 46 wide was 1920's, not 1200's.)
+            is_at(close + 60 + 3, was[1] + 40 + 6, RED, "a hanging app's window back to its size")
             os.kill(t.p.pid, signal.SIGCONT)
             ptr.click(close + 60, was[1] + 60)
             wait_for(lambda: t.p.poll() is not None, 10, "the close button to close the window")

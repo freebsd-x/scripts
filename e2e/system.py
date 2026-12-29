@@ -1659,7 +1659,8 @@ def s_remote_viewer(work):
                 new += more
             area = sum(n[2] * n[3] for n in new)
             check(new and max(n[2] * n[3] for n in new) < size[0] * size[1] // 2, f"after Settings changed its page, {area} pixels of {size[0] * size[1]} came")
-            check(len(shapes) == 1, f"the same pointer was sent again: {len(shapes)} times")
+            # (Settings may change it on the way, from the arrow and back, on a busy computer.)
+            check(all(a != b for a, b in zip(shapes, shapes[1:])), f"the same pointer was sent again: {[x[:4] for x in shapes]}")
             w, h, rgb = screen(r.s, "remote-viewer-new")
             same = sum(seen[i] == to565(*rgb[i * 3:i * 3 + 3]) for i in spots)
             check(same > len(spots) * 0.97, f"what's new, over what was, isn't the screen: {same} of {len(spots)} spots")

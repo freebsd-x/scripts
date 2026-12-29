@@ -502,6 +502,8 @@ def s_dnd_one(work):
         check("off" in label, f"it began {label}")
         d.ptr.click(d.ox + x, d.oy + y)
         wait_for(lambda: "Do Not Disturb, on" in tile()[2], 5, "the tile to be on")
+        d.ptr.click(200, 300)                                   # (the panel away: it takes the first click beside it)
+        wait_for(lambda: not control_at(s, d, "Choose the tiles"), 5, "Quick Settings to close")
 
         st = MouseDriver(s, "settings_app", "--open", "notifications")
         switches = lambda: [c for c in controls(st) if c[4] == "Switch" and c[6] == "Do Not Disturb"]
