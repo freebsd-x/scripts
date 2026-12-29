@@ -247,6 +247,7 @@ SCENARIOS = {
     "accounts": s_accounts,
     "reset-settings": s_reset_settings,
     "dnd-stays": s_dnd_stays,
+    "dnd-one": s_dnd_one,
     "editor-tabs": s_editor_tabs,
     "app-settings": s_app_settings,
     "app-system": s_app_system,

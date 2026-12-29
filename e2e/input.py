@@ -483,6 +483,38 @@ def s_drag_ends(work):
             p.close()
 
 
+def s_dnd_one(work):
+    """Do Not Disturb is one thing: turned on in Quick Settings it's on in Settings too, and
+    off there it's off here. Each had its own, and the one here was forgotten at a restart."""
+    with Session(work, "dnd-one") as s:
+        d = MouseDriver(s, "xshell")
+
+        def tile():
+            d.screen()
+            block = s.read_log("xshell").rsplit("[ui-dump] begin", 1)[1]
+            for x, y, w, h, label in re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in [^|\n]*\|[^|\n]*\|(Do Not Disturb[^\n]*)", block):
+                return int(x) + int(w) // 2, int(y) + int(h) // 2, label
+            raise Failed("there's no Do Not Disturb tile")
+
+        quick_tiles(s, d)
+        time.sleep(0.5 * base.TIME_SCALE)
+        x, y, label = tile()
+        check("off" in label, f"it began {label}")
+        d.ptr.click(d.ox + x, d.oy + y)
+        wait_for(lambda: "Do Not Disturb, on" in tile()[2], 5, "the tile to be on")
+
+        st = MouseDriver(s, "settings_app", "--open", "notifications")
+        switches = lambda: [c for c in controls(st) if c[4] == "Switch" and c[6] == "Do Not Disturb"]
+        wait_for(lambda: switches() and switches()[0][5] == "on", 8, f"Settings to show it on: {controls(st)[:30]}")
+        x, y, w, h = switches()[0][:4]
+        st.ptr.click(st.ox + x + w // 2, st.oy + y + h // 2)
+        wait_for(lambda: switches()[0][5] == "off", 5, "it to be off in Settings")
+        st.close()
+        quick_tiles(s, d)
+        wait_for(lambda: "Do Not Disturb, off" in tile()[2], 5, "the tile to be off again")
+        d.close()
+
+
 def s_cursor_owner(work):
     """Only the app under the pointer sets the cursor. An app's late answer (Image
     Viewer's + for a move from just before the pointer left it) stayed over the taskbar.
