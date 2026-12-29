@@ -1659,6 +1659,79 @@ def s_wifi_all(work):
         shutil.rmtree(fake, ignore_errors=True)
 
 
+def s_wifi_deaf(work):
+    """A Wi-Fi card that didn't start right hears nothing for ever ("iwm_init_hw failed" at the
+    start, 2026-12-29): looking for networks stops and starts it, once. And joining one in
+    Settings: the networks come without "Scan", choosing one asks for its password, which can't
+    be read, and Enter joins. Against a fake wpa_supplicant and root helper, as in quick-wifi."""
+    heard, started, fake, stop = [], [False], tempfile.mkdtemp(prefix="fbx-wpa."), threading.Event()
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    srv.bind(os.path.join(fake, "wlan0"))
+    srv.settimeout(0.2)
+    root = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    root.settimeout(0.2)
+    HEAD = "bssid / frequency / signal level / flags / ssid\n"
+    def serve():
+        while not stop.is_set():
+            try: cmd, who = srv.recvfrom(4096)
+            except OSError: continue
+            cmd = cmd.decode()
+            heard.append(cmd)
+            found = HEAD + ("02:00:00:00:00:01\t2412\t-50\t[WPA2-PSK-CCMP][ESS]\tHarbour\n" if started[0] else "")
+            say = {"STATUS": "wpa_state=DISCONNECTED\n", "SCAN_RESULTS": found}.get(cmd, "OK\n")
+            try: srv.sendto(say.encode(), who)
+            except OSError: pass
+    def helper():
+        while not stop.is_set():
+            try: c, _ = root.accept()
+            except OSError: continue
+            with c:
+                c.settimeout(2)
+                try:
+                    m = c.recv(4096)
+                    magic, ver, _, serial, a, b = struct.unpack("=IHHIII", m[:20])
+                    what = m[20:20 + a].decode() + " " + m[20 + a:20 + a + b].decode()
+                    heard.append("root " + what)
+                    if what == "net.wlan wlan0:1": started[0] = True
+                    c.send(struct.pack("=IHHIi", magic, ver, 8, serial, 0))
+                except (OSError, struct.error): pass
+    threading.Thread(target=serve, daemon=True).start()
+    try:
+        with mock.patch.dict(os.environ, FBX_TEST_WPA=fake), Session(work, "wifi-deaf") as s:
+            root.bind(os.path.join(s.runtime, "no-xsessiond"))
+            root.listen(4)
+            threading.Thread(target=helper, daemon=True).start()
+            st = MouseDriver(s, "settings_app", "--open", "network")
+            has = lambda what: any(what in t for t in st.texts())
+            wait_for(lambda: has("Harbour"), 20, f"the network, with the card started again: {heard}")
+            power = lambda: [h for h in heard if h.startswith("root net.wlan")]
+            check(power() == ["root net.wlan wlan0:0", "root net.wlan wlan0:1"], f"off and on again, not {power()}")
+            check("RECONNECT" in heard, f"the saved networks weren't tried again: {heard}")
+            check(not has("Connect to:"), "a password asked for before a network was chosen")
+
+            st.press(next(t for t in st.texts() if t.strip().startswith("Harbour")))
+            wait_for(lambda: has("Connect to: Harbour"), 5, f"which network the password is for: {st.texts()}")
+            time.sleep(0.5 * base.TIME_SCALE)
+            st.type("open sesame")
+            time.sleep(0.5 * base.TIME_SCALE)
+            check(not has("sesame"), "the password can be read")
+            check("ADD_NETWORK" not in heard, "joined before it was asked to")
+            st.enter()
+            wait_for(lambda: "ADD_NETWORK" in heard, 8, f"Enter to join: {heard}")
+            # (The fake takes no new network: that's said, and nothing goes on as if it did.)
+            wait_for(lambda: not has("Connecting to") and not has("Connect to:"), 8, f"an end to connecting: {st.texts()}")
+            started[0] = False                              # heard nothing again, at once: left alone
+            st.press("Scan")
+            wait_for(lambda: has("Nothing found"), 10, f"that there's none: {st.texts()}")
+            check(len(power()) == 2, f"off and on time after time: {power()}")
+            st.close()
+    finally:
+        stop.set()
+        srv.close()
+        root.close()
+        shutil.rmtree(fake, ignore_errors=True)
+
+
 def s_notifications_page(work):
     """Settings' Notifications page: the quiet hours keep their minutes when something else of
     them is changed here; a switch pressed with the keyboard keeps it; an app that has sent its

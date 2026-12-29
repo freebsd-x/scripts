@@ -95,6 +95,7 @@ SCENARIOS = {
     "notices-korean": s_notices_korean,
     "power-saver-lent": s_power_saver_lent,
     "wifi-all": s_wifi_all,
+    "wifi-deaf": s_wifi_deaf,
     "look-elsewhere": s_look_elsewhere,
     "settings-live": s_settings_live,
     "refresh-rate": s_refresh_rate,
