@@ -447,6 +447,42 @@ def s_dnd_stays(work):
         d.close()
 
 
+def s_drag_ends(work):
+    """Esc ends a drag. And one an app begins once the button is up already (it was slow to
+    notice) isn't left on the pointer, to be dropped where the next click is."""
+    def shape():
+        r = call("com.freebsdx.Headless", 0x05)
+        check(r is not None, "no answer to GetCursorShape")
+        return struct.unpack("<I", r[44:48])[0]
+    DRAGGED = (12, 13, 14)                                   # copy, move, not here
+    with Session(work, "drag-ends") as s:
+        s.shell()
+        begin = lambda: send("com.freebsdx.DnD", 0x01, struct.pack("<I4x64s184s", 0, b"text/uri-list", b"/tmp/nothing"))
+        p = Pointer()
+        try:
+            p.to(900, 400)
+            p._inject(INPUT_MOUSE_BUTTON, 272, 1)
+            begin()
+            time.sleep(0.3 * base.TIME_SCALE)
+            p._inject(INPUT_MOUSE_MOVE, 40, 0)
+            wait_for(lambda: shape() in DRAGGED, 10, "something to be dragged")
+            key = lambda state: p.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 1, state, 0, 27)))
+            key(1); key(0)
+            wait_for(lambda: shape() not in DRAGGED, 10, "Esc to end the drag")
+            p._inject(INPUT_MOUSE_MOVE, 40, 0)
+            time.sleep(0.3 * base.TIME_SCALE)
+            check(shape() not in DRAGGED, "it's dragged on after Esc")
+            p._inject(INPUT_MOUSE_BUTTON, 272, 0)
+
+            begin()                                          # no button is down
+            time.sleep(0.3 * base.TIME_SCALE)
+            p._inject(INPUT_MOUSE_MOVE, 40, 0)
+            time.sleep(0.3 * base.TIME_SCALE)
+            check(shape() not in DRAGGED, "a drag that began after the button was let go stays on the pointer")
+        finally:
+            p.close()
+
+
 def s_cursor_owner(work):
     """Only the app under the pointer sets the cursor. An app's late answer (Image
     Viewer's + for a move from just before the pointer left it) stayed over the taskbar.
