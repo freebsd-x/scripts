@@ -6584,6 +6584,13 @@ def s_removals_asked(work):
         asked(m, named(m, "Remove Pebble"), "Uninstall Pebble?", "Remove", app)
         check(os.path.exists(data), "the app's data went too")
         asked(m, named(m, "Remove Oak"), "Remove this key?", "Remove", key)
+        # A key's file named from the home folder, as it's written everywhere else.
+        with open(os.path.join(home, "birch.pub"), "w") as f:
+            f.write("untrusted comment: Birch\nRWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3\n")
+        m.press("/path/to/key.pub")
+        m.type("~/birch.pub")
+        named(m, "Import Key")()
+        wait_for(lambda: any(c[6] == "Remove Birch" for c in controls(m)), 8, f"the key from ~: {[t for t in m.texts() if 'key' in t.lower()]}")
 
         f = MouseDriver(s, "fontmanager")
         wait_for(lambda: any(t.endswith("fonts installed") for t in f.texts()), 20, "the fonts")   # (only the rows in view are there)
