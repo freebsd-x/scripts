@@ -1060,6 +1060,49 @@ def s_code(work):
 
 
 
+def s_code_korean_file(work):
+    """Code and a file in the older Korean encoding: shown in Korean, saved in the same
+    encoding, and asked about when it can't hold what was typed."""
+    home = os.path.join(work, "code-korean-file", "home")
+    project = os.path.join(home, "Old")
+    os.makedirs(project, exist_ok=True)
+    os.makedirs(os.path.join(home, ".config", "freebsd-x"), exist_ok=True)
+    path, was = os.path.join(project, "old.c"), "// 안녕하세요\r\nint a;\n".encode("cp949")
+    with open(path, "wb") as f: f.write(was)
+    with open(os.path.join(project, "cake.txt"), "w", encoding="utf-8") as f: f.write("🎂")
+    with open(os.path.join(home, ".config", "freebsd-x", "media-folders"), "w") as f: f.write(f"code\t{project}\n")
+    on_disk = lambda: open(path, "rb").read()
+    with Session(work, "code-korean-file") as s:
+        d = MouseDriver(s, "code")
+        shows = lambda part, what: wait_for(lambda: any(part in t for t in d.texts()), 8, f"{what} ({part!r} in {d.texts()[:40]})")
+        shows("cake.txt", "the folder's files")
+        d.press("cake.txt")
+        shows("🎂", "the cake")
+        time.sleep(0.5 * base.TIME_SCALE)
+        d.key(30, ctrl=True)                                      # all of it, copied
+        d.key(46, ctrl=True)
+        time.sleep(0.4 * base.TIME_SCALE)
+        d.press("old.c")
+        shows("안녕하세요", "the file in Korean")
+        time.sleep(0.5 * base.TIME_SCALE)
+
+        def save():
+            d.key(31, ctrl=True)
+            time.sleep(0.6 * base.TIME_SCALE)
+        d.type("b"); save()
+        wait_for(lambda: on_disk() == b"b" + was, 5, f"it saved as it was: {on_disk()!r}")
+        d.key(47, ctrl=True)
+        time.sleep(0.4 * base.TIME_SCALE)
+        save()
+        shows("old.c can't hold everything you typed", "the question")
+        d.press("Cancel")
+        time.sleep(0.5 * base.TIME_SCALE)
+        check(on_disk() == b"b" + was, f"saved after Cancel: {on_disk()!r}")
+        save()
+        d.press("Save as UTF-8")
+        wait_for(lambda: on_disk() == ("b🎂" + was.decode("cp949")).encode(), 5, f"it saved as UTF-8, with all of it: {on_disk()!r}")
+
+
 def s_code_libraries(work):
     """Code's Libraries page: one is found by its name, its licence and the line for
     meson.build are shown before anything is written, then it's in; and it's taken out again.
