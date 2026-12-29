@@ -111,6 +111,7 @@ SCENARIOS = {
     "licences": s_licences,
     "printers": s_printers,
     "chime": s_chime,
+    "sound-streams": s_sound_streams,
     "update-notice": s_update_notice,
     "update-daily": s_update_daily,
     "update-terminal": s_update_terminal,

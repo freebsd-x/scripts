@@ -2609,12 +2609,15 @@ def s_sound_page(work):
         threading.Thread(target=lambda: [None for _ in iter(lambda: _quiet_recv(playing), b"")], daemon=True).start()
         try:
             set_volume(40, 0)
-            for stream, level in ((7001, 20), (7002, 50), (7003, 90)):
+            streams = {}                                     # (level: the number the desktop gave it)
+            for asked, level in ((7001, 20), (7002, 50), (7003, 90)):
                 with tempfile.TemporaryFile() as ring:
                     ring.truncate(65536)
-                    socket.send_fds(playing, [xbus_msg(A, OPEN, struct.pack("<IIIII", 48000, 2, 16, 65536, 0), stream)], [ring.fileno()])
-                wait_for(lambda: stream in app_volumes(), 5, f"stream {stream} to open")
-                ask(SET_APP, struct.pack("<II248x", stream, level))
+                    socket.send_fds(playing, [xbus_msg(A, OPEN, struct.pack("<IIIII", 48000, 2, 16, 65536, 0), asked)], [ring.fileno()])
+                new = lambda: set(app_volumes()) - set(streams.values())
+                wait_for(new, 5, f"the sound of {level}% to open")
+                streams[level] = new().pop()
+                ask(SET_APP, struct.pack("<II248x", streams[level], level))
 
             st = MouseDriver(s, "settings_app", "--open", "sound", env={"XBUS_SOCKET": between.path})
             volume = lambda: value(st, "Slider", "Output Volume")
@@ -2667,11 +2670,11 @@ def s_sound_page(work):
                 time.sleep(0.3 * base.TIME_SCALE)
             check(sorted(c[5] for c in sliders()) == ["20%", "50%", "90%"], f"their sliders: {sliders()}")
             slide(st, next(c for c in sliders() if c[5] == "90%"), 0.7)
-            now = wait_for(lambda: (v := app_volumes())[7003] != 90 and v, 3, "the third app's volume to change")
-            check(60 <= now[7003] <= 80 and (now[7001], now[7002]) == (20, 50), f"another app's changed: {now}")
+            now = wait_for(lambda: (v := app_volumes())[streams[90]] != 90 and v, 3, "the third app's volume to change")
+            check(60 <= now[streams[90]] <= 80 and (now[streams[20]], now[streams[50]]) == (20, 50), f"another app's changed: {now}")
             wait_for(lambda: levels() == sorted(now.values()), 3, f"the page to say {now}, not {levels()}")
             # (Asked for again with the volume's next change, as the page does.)
-            for stream in (7001, 7002, 7003):
+            for stream in streams.values():
                 playing.send(xbus_msg(A, CLOSE, struct.pack("<I", stream)))
             wait_for(lambda: not app_volumes(), 5, "the sounds to end")
             set_volume(45, LEAVE_SHELL)
@@ -2723,6 +2726,52 @@ def s_chime(work):
                  log().count(" opened by ") >= 3, 5,
                  f"the chimes to be closed: {log().count(' opened by ')} opened, {log().count(' closed.')} closed")
         check(streams() <= before + 1, f"{streams()} streams open after three chimes (before: {before})")
+
+
+def s_sound_streams(work):
+    """Two apps whose messages are at the same count each keep their sound (the second took the
+    first's place); only its own app closes one; it goes with its app; and a sound to be played
+    once is closed after it."""
+    A = "com.freebsdx.Audio"
+    OPEN, CLOSE, LIST = 0x01, 0x02, 0x09
+    CLOCKED, ONCE = 1, 2
+
+    def payload(r):
+        return struct.unpack(XBUS_FMT, r[:struct.calcsize(XBUS_FMT)])[4]
+
+    def streams():
+        r = call(A, LIST, struct.pack("<I", 0))
+        check(r is not None, "ListStreams wasn't answered")
+        return struct.unpack_from("<II", payload(r))[1]
+
+    def play(c, flags, size=1 << 20):
+        fd = os.memfd_create("sound", 0)
+        os.ftruncate(fd, size)
+        socket.send_fds(c, [xbus_msg(A, OPEN, struct.pack("<IIIII", 44100, 2, 16, size, flags), 7)], [fd])
+        os.close(fd)
+        c.settimeout(5 * base.TIME_SCALE)
+        while True:
+            d = c.recv(4096)
+            check(d, "the desktop hung up")
+            if len(d) >= 300 and struct.unpack("<I", d[4:8])[0] == 7:
+                return struct.unpack_from("<I", payload(d))[0]
+
+    with Session(work, "sound-streams") as s:
+        before = streams()
+        one, two = connect(), connect()
+        a, b = play(one, CLOCKED), play(two, CLOCKED)
+        check(a != b, f"two apps' sounds have the same number, {a}")
+        check(streams() == before + 2, f"{streams() - before} streams of two apps")
+        two.send(xbus_msg(A, CLOSE, struct.pack("<I", a), 8))
+        time.sleep(0.5 * base.TIME_SCALE)
+        check(streams() == before + 2, "an app closed another's sound")
+        one.close()
+        wait_for(lambda: streams() == before + 1, 5, "the sound of an app that's gone to be closed")
+        play(two, CLOCKED | ONCE, 32768)                       # (0.2 s of it)
+        wait_for(lambda: streams() == before + 1, 5, "a sound played once to be closed")
+        check("played, and closed" in s.read_log("compositor"), "the sound wasn't played to its end")
+        two.close()
+        wait_for(lambda: streams() == before, 5, "the last sound to be closed")
 
 
 def s_update_notice(work):
