@@ -1028,13 +1028,17 @@ def remote_desktop(work, name):
 
         st = MouseDriver(s, "settings_app", "--open", "remote")
 
-        def turn(on):
+        def flip(label):
+            """Clicks the switch of that name on Settings' page."""
             st.screen()
             block = s.read_log("settings_app").rsplit("[ui-dump] begin", 1)[1]
             at = [(int(x) + int(w) // 2, int(y) + int(h) // 2) for x, y, w, h, l in
-                  re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in [^|\n]*\|([^\n]*)", block) if l.split("|")[-1].startswith("Remote desktop")]
-            check(at, "Settings has no switch for it")
+                  re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in [^|\n]*\|([^\n]*)", block) if l.split("|")[-1].startswith(label)]
+            check(at, f"Settings has no switch \"{label}\"")
             st.ptr.click(st.ox + at[0][0], st.oy + at[0][1])
+
+        def turn(on):
+            flip("Remote desktop")
             wait_for(lambda: status()[0] == on, 5, f"it to be {'on' if on else 'off'}")
 
         check(status() == (0, 0, 0), f"at first: {status()}")
@@ -1044,7 +1048,7 @@ def remote_desktop(work, name):
         st.press("Set")
         wait_for(lambda: status()[2] == 1, 5, "the password to be set")
         time.sleep(0.5 * base.TIME_SCALE)                 # (Settings hears of it)
-        yield types.SimpleNamespace(turn=turn, status=status, visitor=visitor, password=password, s=s, settings=st, size_file=size_file)
+        yield types.SimpleNamespace(turn=turn, status=status, visitor=visitor, password=password, s=s, settings=st, size_file=size_file, flip=flip)
         st.close()
 
 
@@ -1425,6 +1429,59 @@ def s_remote_viewer(work):
                     gone = True
                 check(gone, "asked for TLS without a password, it goes on")
 
+            # "Require encryption" in Settings: those connected are put out, the encrypted
+            # sign-in is the one way in, and one that picks the plain way anyway is put out.
+            # It's kept for the next start. Settings shows the certificate's sum.
+            def whole():
+                reply = call("com.freebsdx.RemoteDesktop", 1, timeout=4)
+                check(reply, "the desktop doesn't answer: it stands still")
+                p = struct.unpack(XBUS_FMT, reply[:struct.calcsize(XBUS_FMT)])[4]
+                return struct.unpack("<5I", p[:20]) + (p[20:120].split(b"\0")[0].decode(),)
+
+            check(whole()[4] == 0 and whole()[5].replace(":", "") == shown, f"at first not required, with the certificate's sum: {whole()}")
+            r.flip("Require encryption")
+            wait_for(lambda: whole()[4] == 1 and whole()[0] == 1, 8, f"encryption to be required, and it on again: {whole()}")
+            plain.settimeout(5)
+            try:
+                left = b"x"
+                while left:
+                    left = plain.recv(1 << 16)
+            except (ConnectionResetError, socket.timeout) as e:
+                check(not isinstance(e, socket.timeout), "one who was connected unencrypted stays")
+            with contextlib.closing(r.visitor()) as bare:
+                bare.settimeout(8)
+                bare.sendall(b"RFB 003.008\n")
+                check(exactly(bare, 2) == b"\x01\x13", "another way in than the encrypted is offered")
+                bare.sendall(b"\x02")
+                try:
+                    gone = bare.recv(1) == b""
+                except ConnectionResetError:
+                    gone = True
+                check(gone, "one that takes the plain way anyway is let go on")
+            with contextlib.closing(r.visitor()) as bare:
+                bare.settimeout(8)
+                bare.sendall(b"RFB 003.008\n")
+                exactly(bare, 2)
+                bare.sendall(b"\x13\0\x02")
+                exactly(bare, 8)
+                bare.sendall(struct.pack(">I", 261))
+                exactly(bare, 1)
+                with trust.wrap_socket(bare) as enc:
+                    check(hashlib.sha256(enc.getpeercert(True)).hexdigest().upper() == shown, "another certificate after it was turned off and on")
+                    enc.sendall(answer(r.password, exactly(enc, 16)))
+                    check(exactly(enc, 4) == b"\0\0\0\0", "the encrypted sign-in isn't taken when it's required")
+            kept = [os.path.join(d, f) for d, _, fs in os.walk(r.s.home) for f in fs if f == "remote-desktop-encrypted"]
+            check(len(kept) == 1 and open(kept[0]).read().split() == ["1"], f"it isn't kept for the next start: {kept}")
+            pairs = [shown[i:i + 2] for i in range(0, 64, 2)]
+            texts = [t for _, _, t in r.settings.screen()]
+            check(":".join(pairs[:16]) in texts and ":".join(pairs[16:]) in texts, f"Settings doesn't show the certificate's sum: {texts[-6:]}")
+            r.flip("Require encryption")
+            wait_for(lambda: whole()[4] == 0, 5, "encryption not to be required again")
+            plain = r.visitor()                                   # (for what follows: one that knows the plain way)
+            check(sign_in(plain, r.password) == size, "the plain way isn't back")
+            pixels(plain, 32, 24, 1, 1, 255, 255, 255, 0, 8, 16)
+            codings(plain, 0)
+
             # The screen becomes another size (as when another monitor is plugged in). A
             # visitor that can be told is, in an update of that alone, and then gets all of
             # the new screen; one that can't gets what fits; one who comes now is told the new.
@@ -1451,6 +1508,7 @@ def s_remote_viewer(work):
                 check(struct.unpack(">BxHHHHHi", exactly(plain, 16)) == (0, 1, 0, 0, *small, 0), "one that can't be told isn't sent what fits")
                 exactly(plain, small[0] * small[1] * 4)
                 check(sign_in(late, r.password) == small, "one who comes after isn't told the new size")
+            plain.close()
         r.turn(0)
 
 
