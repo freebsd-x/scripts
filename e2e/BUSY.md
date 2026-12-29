@@ -34,8 +34,9 @@ cause. "It was busy" is not a cause: three of these were faults a person would h
 | 2026-12-29 | assistant-close | not listening | the microphone's question was answered once, maybe before it was drawn | test | fixed (asked again), not seen again since or proven |
 | 2026-12-29 | editor-tabs | one.c not saved | its name was typed 0.8 s after Ctrl+S, before the chooser was there | test | fixed (waits for the chooser) |
 | 2026-12-29 | assistant-files | the dropped file not there (twice alone too) | Files was dragged to the screen's edge and snapped; the offer for the other half lay over the Assistant | test | fixed (not to the edge) |
-| 2026-12-29 | taskbar-clicks | the Apps menu didn't open | not found; once, passed alone. The desktop stood still for 657 ms just before | ? | |
-| 2026-12-29 | maps | `3.5665` for `37.5665`: a letter lost | not found; once. Not the field, the input method or joined messages, by reading | ? | |
+| 2026-12-29 | taskbar-clicks | the Apps menu didn't open | not found; once, passed alone. The desktop stood still for 657 ms just before | ? | passed in both full runs of 29–30 Dec |
+| 2026-12-29 | maps | `3.5665` for `37.5665`: a letter lost | not found; once. Not the field, the input method or joined messages, by reading. Maybe xserver de7fb08 (keys wait for a busy window) or 56f2495 (input in the order it happened), both later that day: not proven | ? | passed in both full runs of 29–30 Dec |
+| 2026-12-30 | chromium-window | "moving it changed its size": 1199 for 1200 | read while the window glided its last fraction of a pixel (the edge pixel 81% drawn) | test | fixed 1360fe5 (waits for its size) |
 
 What they have in common:
 
@@ -45,5 +46,10 @@ What they have in common:
   `phones` was: look there first.
 - **A thing that must not happen** (a window that mustn't move) can't be waited for: those
   keep their fixed time.
+
+Two full runs of 29–30 December (282 tests each): the one failure was chromium-window; every
+"not found" above passed in both. Not a failure, but in each run the shell ended twice by
+SIGABRT (in dmesg, `exited on signal 6`) and was started again, so no test noticed: which test,
+and why, is still to be found.
 
 A new one: run it alone (`--jobs` does so by itself, and says what's written here of it), find the cause, add a line.
