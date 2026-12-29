@@ -3722,7 +3722,7 @@ def s_web_shortcuts(work):
     """The Browser's shortcuts are the page's first: what it keeps (preventDefault) the Browser leaves,
     what it doesn't use the Browser does, and it's told once. A new tab and the address field's own
     keys aren't the page's; Ctrl+U underlines where one writes, and shows the source elsewhere."""
-    PINK, KEEP, FRAME = (230, 60, 160), (200, 240, 200), (90, 170, 250)
+    PINK, KEEP, FRAME = (230, 60, 160), (200, 240, 200), (120, 20, 160)   # (none of the desktop's icons')
     page = (f"<!doctype html><title>Keys</title><body style='margin:0;background:#fff;font:32px/40px monospace'>"
             f"<div style='height:20px;background:rgb{PINK}'></div>"
             f"<button id=keep style='display:block;border:0;width:200px;height:40px;margin:20px 40px;background:rgb{KEEP}'></button>"
