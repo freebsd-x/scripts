@@ -2008,6 +2008,82 @@ def s_web_fullscreen(work):
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
 
 
+def s_cursor_still(work):
+    """The pointer's shape is right without it moving: a banner pushes the link from under it
+    and lets it back (the hand stayed till the next move), and the wheel scrolls it away."""
+    page = b"""<!doctype html><title>Still</title><body style="margin:0;background:#36f;height:3000px"><div id=b></div>
+        <a href="/no" style="display:block;width:600px;height:150px;background:#fc0">link</a>
+        <script>let on=false;setInterval(()=>{if(scrollY<1)b.style.height=(on=!on)?'300px':'0'},2500)</script>"""
+    site = FakeWebServer(extra={"/still": ("text/html", page)})
+    def shape():
+        r = call("com.freebsdx.Headless", 0x05)
+        return struct.unpack("<I", r[44:48])[0] if r else None
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "cursor-still") as s:
+            s.shell()
+            s.start("xwebview", [os.path.join(base.OUT, "xwebview"), f"http://127.0.0.1:{site.port}/still"])
+            wait_for(lambda: on_screen(s, (0x33, 0x66, 0xff), "shown") > 2000, 30, "the page")
+            ptr = Pointer()
+            ptr.to(360 + 300, 186 + 75)
+            for want, what in [(4, "the hand on the link"), (1, "the arrow, the link pushed away"), (4, "the hand, the link back"), (1, "the arrow again"), (4, "and the hand")]:
+                wait_for(lambda: shape() == want, 8, f"{what} ({want}; it was {shape()})")
+            ptr._inject(INPUT_MOUSE_WHEEL, 0, 5 * abs(WHEEL_NOTCH))
+            time.sleep(1.0 * base.TIME_SCALE)
+            if shape() != 1:                            # (the other way is down)
+                ptr._inject(INPUT_MOUSE_WHEEL, 0, -10 * abs(WHEEL_NOTCH))
+            wait_for(lambda: shape() == 1, 5, f"the arrow, the link scrolled away (it was {shape()})")
+            time.sleep(3.0 * base.TIME_SCALE)
+            check(shape() == 1, f"it stays, over nothing ({shape()})")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
+def s_tabs_wait(work):
+    """The tabs from last time load once they're looked at: at once, six shops' took most of
+    the machine. Those that wait have their address for a title, and are still in the session."""
+    RED, BLUE, GREEN = (200, 40, 40), (40, 70, 200), (40, 170, 70)
+    page = lambda title, c: ("text/html", f"<!doctype html><title>{title}</title><body style='margin:0;background:rgb({c})'>".encode())
+    site = FakeWebServer(extra={"/apple": page("Apple", "200,40,40"), "/banana": page("Banana", "40,70,200"), "/cherry": page("Cherry", "40,170,70")})
+    exe = os.path.join(base.OUT, "browser")
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "tabs-wait") as s:
+            s.shell()
+            session = data_of(s.home, "com.freebsdx.browser", "browser", "session")
+            os.makedirs(os.path.dirname(session), exist_ok=True)
+            states = [f"xweb-handoff 1\n0\n0\n0 http://127.0.0.1:{site.port}/{n}\n" for n in ("apple", "banana", "cherry")]
+            with open(session, "w") as f:
+                f.write("xweb-session 1\n" + "".join(f"{len(st)}\n{st}" for st in states))
+            asked = lambda: [r for r in site.requests if r in ("/apple", "/banana", "/cherry")]
+            b = AppDriver(s, "browser")
+            wait_for(lambda: on_screen(s, RED, "tw1") > 20000, 20, "the first tab")
+            wait_for(lambda: len(session_pids(exe)) == 3, 20, "a process for each tab")
+            time.sleep(4.0 * base.TIME_SCALE)           # (longer than they look before they load)
+            check(asked() == ["/apple"], f"only the one in front is loaded: {asked()}")
+            check(on_screen(s, RED, "tw2") > 20000, "the first tab stays in front")
+            kept = open(session, "rb").read()
+            check(all(n in kept for n in (b"/apple", b"/banana", b"/cherry")), f"all in the session: {kept!r}")
+            b.key(3, ctrl=True)                         # Ctrl+2
+            wait_for(lambda: on_screen(s, BLUE, "tw3") > 20000, 15, "the second tab, looked at")
+            check(asked() == ["/apple", "/banana"], f"and not the third: {asked()}")
+            # Ended with one that was never looked at: it's there the next time too.
+            check(kill_session(exe) >= 3, "the tabs' processes")
+            wait_for(lambda: not session_pids(exe), 15, "the tabs' processes to end")
+            b.c.close()
+            b = AppDriver(s, "browser")
+            wait_for(lambda: len(session_pids(exe)) == 3, 20, "three tabs again")
+            time.sleep(2.0 * base.TIME_SCALE)
+            b.key(4, ctrl=True)                         # Ctrl+3
+            wait_for(lambda: on_screen(s, GREEN, "tw4") > 20000, 15, "the third tab, looked at the second time")
+            check(asked().count("/banana") == 1, f"the second not again: {asked()}")
+            b.close()
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_link_changes(work):
     """A link is followed by what it is, not by where it went when it was pressed: a page that
     changes its address as it's clicked (Naver's search results, each to its counter first:

@@ -273,6 +273,8 @@ SCENARIOS = {
     "web-pointerlock": s_web_pointerlock,
     "web-cursor": s_web_cursor,
     "link-changes": s_link_changes,
+    "cursor-still": s_cursor_still,
+    "tabs-wait": s_tabs_wait,
     "canvas-anim": s_canvas_anim,
     "tab-close": s_tab_close,
     "web-unseen": s_web_unseen,
