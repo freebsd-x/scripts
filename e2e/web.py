@@ -1209,11 +1209,17 @@ def s_terminal_link(work):
         with Session(work, "terminal-link") as s:
             s.shell()
             asked = lambda path: any(path in r for r in site.requests)
-            send("com.freebsdx.Terminal", 0x0C, f"http://127.0.0.1:{site.port}/clicked".encode() + b"\0")
-            wait_for(lambda: asked("/clicked"), 20, "the Browser to open the link")
-            term = AppDriver(s, "terminal")
-            term.type(f"$BROWSER http://127.0.0.1:{site.port}/run")
+            term = MouseDriver(s, "terminal")
+            w, h = term.size()
+            # The link on every line; then, when the Browser has come to the front, the program's.
+            term.type(f"yes http://127.0.0.1:{site.port}/clicked | head -80; until test -e go; do sleep 1; done; $BROWSER http://127.0.0.1:{site.port}/run")
             term.enter()
+            time.sleep(1.0 * base.TIME_SCALE)
+            term.ptr.to(term.ox + 100, term.oy + h // 2)
+            for down in (1, 0):
+                term.ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, down, mods=2)      # (Ctrl held)
+            wait_for(lambda: asked("/clicked"), 20, "the Browser to open the link")
+            open(os.path.join(s.home, "go"), "w").close()
             wait_for(lambda: asked("/run"), 20, "the Browser to open what a program asked for")
             term.close()
     finally:
@@ -1271,7 +1277,8 @@ document.addEventListener("click", () => {{
             assert at, f"{rgb} isn't on the screen"
             xs, ys = [p[0] for p in at], [p[1] for p in at]
             return (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2
-        (ax, ay), (bx, by) = middle(BOX), middle(HOLE)
+        ax, ay = middle(BOX)                                 # (the hole's grey is elsewhere on the screen too)
+        bx, by = ax + 400, ay
         mouse = Pointer()
 
         def drag(dx, dy):
