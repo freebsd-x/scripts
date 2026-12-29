@@ -526,3 +526,76 @@ def s_vkb_korean(work):
         c.ptr.click(40, 40)
         wait_for(lambda: not shown(), 5, "a press on the bare desktop to put the keyboard away")
         c.close()
+
+
+def s_scroll_bars(work):
+    """A scroll bar is wider under the pointer and while it's held, and thin again after: a
+    window's, a box's inside a page, a PDF's. And the wheel scrolls a PDF."""
+    html = ('<body style="margin:0;background:#fff;height:3000px"><div style="position:absolute;left:40px;top:40px;'
+            'width:300px;height:300px;overflow:auto;background:#eee"><div style="height:1500px">box</div></div>')
+    objects = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Count 8/Kids[" + b" ".join(b"%d 0 R" % i for i in range(3, 11)) + b"]>>"]
+    objects += [b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]>>"] * 8
+    pdf, at = b"%PDF-1.4\n", []
+    for n, o in enumerate(objects, 1):
+        at.append(len(pdf))
+        pdf += b"%d 0 obj\n%s\nendobj\n" % (n, o)
+    xref = len(pdf)
+    pdf += b"xref\n0 11\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % a for a in at)
+    pdf += b"trailer\n<</Size 11/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n" % xref
+    with Session(work, "scroll-bars") as s:
+        many, page, doc = (os.path.join(s.home, n) for n in ("Many", "page.html", "a.pdf"))
+        os.makedirs(many)
+        for i in range(80):
+            open(os.path.join(many, f"{i:02}.txt"), "w").close()
+        with open(page, "w") as f:
+            f.write(html)
+        with open(doc, "wb") as f:
+            f.write(pdf)
+
+        shot = os.path.join(work, "bar.ppm")
+        def picture():
+            subprocess.run([os.path.join(base.OUT, "freebsdx-headless-capture"), shot], env=s.env(), check=True, timeout=30,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            with open(shot, "rb") as f:
+                _, size, _, px = f.read().split(b"\n", 3)
+            return int(size.split()[0]), px
+
+        def thick(edge, y):
+            """How many of the 18 pixels before `edge` are the bar's (not what's behind it, nor its track):
+            6 or 10, or one less where its soft edge is hard to tell."""
+            w, px = picture()
+            row = [px[(y * w + x) * 3] for x in range(edge - 18, edge)]
+            return sum(abs(c - row[0]) > 25 for c in row)
+
+        def comes_to(pred):
+            until(pred, 5)
+            return pred()
+
+        def bar(app, what, edge, y):
+            app.ptr.to(edge - 200, y + 60)
+            check(comes_to(lambda: 4 <= thick(edge, y) < 8), f"{what} isn't thin: {thick(edge, y)}")
+            app.ptr.to(edge - 6, y)
+            check(comes_to(lambda: thick(edge, y) >= 9), f"{what} isn't wider under the pointer: {thick(edge, y)}")
+            app.ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 1)
+            app.ptr._inject(INPUT_MOUSE_MOVE, -150, 0)
+            time.sleep(0.4 * base.TIME_SCALE)
+            check(thick(edge, y) >= 9, f"{what} got thin while it was held: {thick(edge, y)}")
+            app.ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 0)
+            check(comes_to(lambda: 4 <= thick(edge, y) < 8), f"{what} stays wide: {thick(edge, y)}")
+
+        files = MouseDriver(s, "files", "--open", many)
+        bar(files, "a window's", files.ox + files.size()[0], files.oy + 152)   # (between two rows' …)
+        files.close()
+        web = MouseDriver(s, "browser", page)
+        x, y = web.ox, web.oy + 84                        # where its page is (under its tab row and toolbar)
+        wait_for(lambda: 4 <= thick(x + 340, y + 65) < 8, 15, "the page")
+        bar(web, "a box's in a page", x + 340, y + 65)
+        web.close()
+        viewer = MouseDriver(s, "pdfviewer", "--open", doc)
+        w, _ = viewer.size()
+        bar(viewer, "a PDF's", viewer.ox + w, viewer.oy + 70)
+        viewer.ptr.to(viewer.ox + w // 2, viewer.oy + 400)
+        for _ in range(4):
+            viewer.ptr._inject(INPUT_MOUSE_WHEEL, 0, WHEEL_NOTCH)
+        check(comes_to(lambda: thick(viewer.ox + w, viewer.oy + 70) < 4), "the wheel doesn't scroll a PDF")
+        viewer.close()
