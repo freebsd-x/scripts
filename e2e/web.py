@@ -1343,12 +1343,16 @@ document.addEventListener("click", () => {{
         mouse.click(ax, ay + 160)
         wait_for(lambda: on_screen(s, CYAN, "clicked-again") > 5000, 10, "a click after a drag that came to nothing")
 
-        letter = os.path.join(s.home, "a letter.txt")
+        letter = os.path.join(s.home, "가" * 70, "a letter.txt")   # (longer than fits in one message)
+        os.makedirs(os.path.dirname(letter))
         with open(letter, "w") as f:
             f.write("dear all")
         mouse.to(20, by)                                      # beside the window
         mouse._inject(INPUT_MOUSE_BUTTON, 272, 1)
-        send("com.freebsdx.DnD", 0x01, struct.pack("<I4x64s184s", 0, b"text/uri-list", letter.encode()))
+        hand, path = connect(), letter.encode()
+        for at in range(0, len(path), 248):                   # in parts, and then the drag itself
+            hand.send(xbus_msg("com.freebsdx.DnD", 0x06, struct.pack("<II248s", at, len(path), path[at:at + 248])))
+        hand.send(xbus_msg("com.freebsdx.DnD", 0x01, struct.pack("<I4x64s184s", 0, b"text/uri-list", b"")))
         time.sleep(0.2 * base.TIME_SCALE)
         for i in range(10):
             mouse._inject(INPUT_MOUSE_MOVE, (bx - 20) // 10, 0)
@@ -1356,6 +1360,7 @@ document.addEventListener("click", () => {{
         settle()
         mouse._inject(INPUT_MOUSE_BUTTON, 272, 0)
         wait_for(lambda: on_screen(s, YELLOW, "file") > 5000, 10, "the page to get the file")
+        hand.close()
         mouse._inject(INPUT_MOUSE_WHEEL, WHEEL_NOTCH, 0)
         wait_for(lambda: on_screen(s, BROWN, "across") > 5000, 10, "the page to be turned across")
         mouse.close()

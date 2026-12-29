@@ -724,6 +724,14 @@ def s_files_view(work):
         f.press("Undo")
         wait_for(lambda: has("report.txt") and not has(trash, "report.txt"), 8, "it back from the Trash")
 
+        # A name longer than fits in one message (Korean takes three bytes a syllable).
+        long = "먼" + "길" * 75 + ".txt"
+        put(long, 7, 0.5)
+        wait_for(lambda: any(t.startswith("먼길") for t in f.texts()), 8, "the long name to be listed")
+        drag(f, lambda t: t.startswith("먼길"), "Documents")
+        wait_for(lambda: has("Documents", long) and not has(long), 8, "the file with the long name to be moved")
+        os.remove(os.path.join(s.home, "Documents", long))
+
         x, y = f.where("report.txt")                      # renamed, and its old name taken meanwhile
         f.ptr.to(x, y)
         for down in (1, 0):                               # (Ctrl+click picks it)
