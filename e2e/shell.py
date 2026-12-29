@@ -1922,11 +1922,13 @@ def s_settings(work):
         wait_for(lambda: selected("Automatic"), 6, "Automatic, selected")
         check(not selected("Built-in Microphone"), "two inputs selected")
         shows(st, "Output Device")
-        st.screen()
-        block = s.read_log("settings_app").rsplit("[ui-dump] begin", 1)[1]
-        outs = [n for v, n in re.findall(r"control [^ ]+ in Radio\|([^|\n]*)\|([^\n]*)", block)
-                if v == "selected" and n not in ("Automatic", "Built-in Microphone")]
-        check(len(outs) == 1, f"not one output selected: {outs}")
+        def outs():                                            # (the page is there before the desktop has said which)
+            st.screen()
+            block = s.read_log("settings_app").rsplit("[ui-dump] begin", 1)[1]
+            return [n for v, n in re.findall(r"control [^ ]+ in Radio\|([^|\n]*)\|([^\n]*)", block)
+                    if v == "selected" and n not in ("Automatic", "Built-in Microphone")]
+        until(lambda: len(outs()) == 1, 6)
+        check(len(outs()) == 1, f"not one output selected: {outs()}")
         # Its name chooses it, not only the circle.
         hits = [(x, y) for x, y, t in st.screen() if t == "Built-in Microphone"]
         check(hits, f"Built-in Microphone isn't shown: {st.texts()[:60]}")
