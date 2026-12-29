@@ -3023,10 +3023,13 @@ def s_terminal_exit(work):
     the other takes the keys; in the last one, the window closes. (The tab used to
     stay, showing the `exit`, and took keys to no one.)"""
     saved_shell = os.environ.get("SHELL")
+    saved_browser = os.environ.pop("BROWSER", None)   # (the desktop's to set)
     os.environ["SHELL"] = "/bin/sh"        # (the compositor's: zsh would stop at its first-run wizard)
     try:
         _terminal_exit(work)
     finally:
+        if saved_browser is not None:
+            os.environ["BROWSER"] = saved_browser
         if saved_shell is None:
             del os.environ["SHELL"]
         else:
@@ -3051,6 +3054,9 @@ def _terminal_exit(work):
         term.enter()
         wait_for(lambda: os.path.realpath(s.home) in [os.path.realpath(t.strip()) for t in term.texts() if t.strip().startswith("/")],
                  5 * base.TIME_SCALE, f"the shell to be in the home folder ({[t for t in term.texts() if t.strip().startswith('/')]})")
+        term.type("basename $BROWSER")                               # what a program opens a page with
+        term.enter()
+        wait_for(lambda: "xopen" in [t.strip() for t in term.texts()], 5 * base.TIME_SCALE, "the desktop's own way to open a page")
         term.type("exit")
         term.enter()
         wait_for(lambda: term.p.poll() is not None, 8 * base.TIME_SCALE, "the window to close with the last tab")
