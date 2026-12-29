@@ -1200,13 +1200,13 @@ addEventListener("keyup", e => {{ if (e.code == "KeyX") say("held " + (times - 1
 def s_chromium_drag(work):
     """Something dragged in a page in Chromium is dropped where the page takes it, and one let
     go elsewhere is over: the mouse still works after both. And a file dragged from the desktop
-    onto the page is the page's."""
+    onto the page is the page's. Scrolled across, as on a touchpad, it hears that too."""
     engine = "/usr/local/bin/chrome"
     if not os.access(engine, os.X_OK):
         print("  (chromium isn't installed: nothing to test)")
         return
     RED, GREEN, PURPLE, CYAN, YELLOW = (220, 40, 40), (40, 200, 40), (200, 40, 200), (40, 200, 200), (220, 220, 40)
-    BOX, HOLE = (40, 40, 220), (120, 120, 120)
+    BOX, HOLE, BROWN = (40, 40, 220), (120, 120, 120), (130, 80, 30)
     with Session(work, "chromium-drag", browser_engine=engine) as s:
         s.shell()
         page = os.path.join(s.home, "drag.html")
@@ -1226,6 +1226,7 @@ b.addEventListener("drop", async e => {{
   if (file) {{ if (file.name == "a letter.txt" && await file.text() == "dear all") show("rgb{YELLOW}"); }}
   else if (e.dataTransfer.getData("text/plain") == "hello") {{ ++drops; show("rgb{GREEN}"); }}
 }});
+addEventListener("wheel", e => {{ if (e.deltaX > 0 && e.deltaY == 0) show("rgb{BROWN}"); }});
 document.addEventListener("click", () => {{
   if (ends == 1 && drops == 1) show("rgb{PURPLE}");
   if (ends == 2 && drops == 1) show("rgb{CYAN}");
@@ -1278,6 +1279,8 @@ document.addEventListener("click", () => {{
         time.sleep(0.5 * base.TIME_SCALE)
         mouse._inject(INPUT_MOUSE_BUTTON, 272, 0)
         wait_for(lambda: on_screen(s, YELLOW, "file") > 5000, 10, "the page to get the file")
+        mouse._inject(INPUT_MOUSE_WHEEL, WHEEL_NOTCH, 0)
+        wait_for(lambda: on_screen(s, BROWN, "across") > 5000, 10, "the page to be turned across")
         mouse.close()
         for pid in session_pids("ozone-platform=wayland"):
             try:
@@ -4045,7 +4048,7 @@ def s_web_snap(work):
 
             # (Its pictures are 300 wide in 400, each to the middle: at 0, 250, 550 and the end, 800.)
             b.ptr.to(x, y)
-            b.ptr._inject(INPUT_MOUSE_WHEEL, 0, WHEEL_NOTCH, mods=1)     # (Shift: across)
+            b.ptr._inject(INPUT_MOUSE_WHEEL, WHEEL_NOTCH, 0)             # (across, as on a touchpad)
             rests("row 250", "turned a notch, a third of a picture")
             wait_for(lambda: on_screen(s, GREEN, "sn2") > 10000, 5, "the second picture")
             b.ptr.click(x, y)
