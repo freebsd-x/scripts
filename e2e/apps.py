@@ -1436,6 +1436,7 @@ def s_sticks(work):
             # An XTFS one: the kernel's list of disks doesn't know its name, root reads it.
             bare = "".join(l + "\n" for l in stick(0, "x").splitlines() if " LABEL " not in l)
             open(os.path.join(at, "name-da0s1"), "w").write("휴가 2026")
+            open(os.path.join(at, "type-da0s1"), "w").write("xtfs\n")
             plug(at, bare)
             shows(d, "휴가 2026 is plugged in")
             os.unlink(os.path.join(at, "name-da0s1"))

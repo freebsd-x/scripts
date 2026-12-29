@@ -159,8 +159,10 @@ def s_root_asks(work):
 
 def s_disks(work):
     """Disk Manager with a made-up stick used whole, and a stand-in for the root daemon: mounted,
-    unmounted and mounted again without a click on its row in between; formatted as XTFS only
-    when it's unmounted, and only the very one the question names; opened by a notice or in Files, or pulled out, it's shown at once."""
+    unmounted and mounted again without a click on its row in between; what it's formatted as is said;
+    formatted as XTFS, closed first if it's open, and only the very one the question names; opened by a
+    notice or in Files, or pulled out, it's shown at once; an empty card reader says so. In Files a
+    stick's menu formats it too."""
     at = os.path.join(work, "disks-made-up")
     programs = os.path.join(at, "bin")
     os.makedirs(programs)
@@ -179,13 +181,16 @@ def s_disks(work):
     own = "0 DISK nda9 256060514304 512 hd 0 sc 0\n1 PART nda9p1 253639000064 512 i 1 o 20480 ty freebsd-zfs xs GPT xt 5\n"
 
     def plugged(there):
-        says("geom", disk("nda9", 256060514304, "Made Up") + (disk("da9", 15931539456, "Made Up Stick") if there else ""))
+        says("geom", disk("nda9", 256060514304, "Made Up") + disk("da7", 0, "Made Up Reader") + (disk("da9", 15931539456, "Made Up Stick") if there else ""))
         says("conftxt", own + ("0 DISK da9 15931539456 512 hd 255 sc 63\n" if there else ""))
 
     def mounted(is_it):
         says("mount", "/dev/nda9p1 on / (ufs, local)\n" + ("/dev/da9 on /media/da9 (xtfs, local, nosuid)\n" if is_it else ""))
     plugged(True)
     mounted(False)
+    says("type-da9", "fat32")
+    os.makedirs(os.path.join(at, "da9"))
+    open(os.path.join(at, "da9", "new.txt"), "w").write("made up\n")
 
     asked = []
     old = {k: os.environ.get(k) for k in ("PATH", "FBX_TEST_STICKS")}
@@ -213,6 +218,8 @@ def s_disks(work):
                         mounted(True)
                     elif verb == "disk.unmount":
                         mounted(False)
+                    elif verb == "disk.format":
+                        says("type-da9", arg.split(":")[1])
                 c.send(struct.pack("<IHHIi", magic, version, 8, serial, 0))
 
     def serve():
@@ -236,15 +243,20 @@ def s_disks(work):
             d.press("Mount")
             was_asked(on)
             shows("/media/da9")
-            shows("xtfs")
+            shows("FAT32")                           # as it is, not as the table of partitions has it
             d.press("Unmount")
             was_asked(on, off)
             gone("/media/da9")
             d.press("Mount")
             was_asked(on, off, on)
             shows("/media/da9")
+            has = lambda what: wait_for(lambda: any(what in t for t in d.texts()), 8, f"{what!r} in {d.texts()[:60]}")
+            lacks = lambda what: wait_for(lambda: not any(what in t for t in d.texts()), 8, f"{what!r} to go")
             d.press("Format…")
-            shows("Unmount it first.")
+            has("It's open now, and is closed first.")
+            dialog_cancel(d)
+            lacks("It's open now")
+            check(asked == [on, off, on], f"Cancel did something: {asked}")
             d.press("Unmount")
             was_asked(on, off, on, off)
             gone("/media/da9")
@@ -252,40 +264,29 @@ def s_disks(work):
             check("0%" not in d.texts(), "it says 0% is used of what isn't mounted")
             asked.clear()
 
-            # What's asked about is what is erased, or nothing: another one selected meanwhile…
-            d.press("Format…")
-            shows("Format da9 as:")
-            d.press("nda9")
-            shows("Partitions — nda9")
-            gone("Erase…")
-            d.press("da9")
-            shows("Partitions — da9")
-            wait_for(lambda: d.texts().count("da9") == 2, 8, "its row")
-
+            # What's asked about is what is erased, or nothing.
             def press_refresh():                     # (it has an icon before its name)
                 d.press(next(t for t in d.texts() if t.endswith(" Refresh")))
 
             def ask():
                 d.press("Format…")
-                shows("Format da9 as:")
+                has("Format da9")
                 d.press("XTFS")
-                d.press("Erase…")
-                shows("Erase everything on da9?")
             changed = "The drives changed, so nothing was erased."
             ask()
-            shows("Size: 14.8 GB")
-            shows("Drive: Made Up Stick (da9)")
+            has("Size: 14.8 GB")
+            has("Type: FAT32")
+            has("Drive: Made Up Stick (da9)")
+            has("can't be undone")
             d.press("nda9")                          # (behind the question: nothing happens)
-            shows("Erase everything on da9?")
+            has("Format da9")
             check("Partitions — da9" in d.texts(), "the window behind the question could be used")
-            dialog_cancel(d)                         # (the footer behind it has a Cancel too)
-            gone("Erase everything on da9?")
-            d.press("Cancel")
-            shows("Format…")
-            # …or it's pulled out while it asks…
+            dialog_cancel(d)
+            lacks("Format da9")
+            # It's pulled out while it asks…
             ask()
             plugged(False)
-            gone("Erase everything on da9?")
+            lacks("Format da9")
             shows(changed)
             plugged(True)
             shows("da9")
@@ -295,18 +296,62 @@ def s_disks(work):
             # …or there's another of its size in its place, which nobody told.
             ask()
             says("geom", disk("nda9", 256060514304, "Made Up") + disk("da9", 15931539456, "Another Stick"))
-            d.press("Erase")
+            d.press("Erase and format")
             shows(changed)
-            shows("Another Stick")
             check(not asked, f"asked for what the question wasn't about: {asked}")
             plugged(True)
             press_refresh()
             shows("Made Up Stick")
+            # Open: closed, then formatted; and it says what it is now.
+            d.press("Mount")
+            was_asked(on)
+            shows("/media/da9")
             ask()
-            d.press("Erase")
-            was_asked(("disk.format", "da9:xtfs:"))
+            d.press("Erase and format")
+            was_asked(on, off, ("disk.format", "da9:xtfs:"))
             shows("Format complete.")
+            shows("XTFS")
             asked.clear()
+
+            # A card reader with no card in it.
+            shows("Nothing in it")
+            d.press("da7")
+            has("There's no card or disk in it.")
+            d.press("Format…")
+            shows("Select a partition to format.")
+            check(not asked, f"something was asked for: {asked}")
+            d.press("da9")
+            shows("Partitions — da9")
+            wait_for(lambda: d.texts().count("da9") == 2, 8, "its row")
+
+            # In Files: what it is stands beside it, and its menu formats it; then it's open.
+            f = MouseDriver(s, "files")
+            in_files = lambda what: wait_for(lambda: any(what in t for t in f.texts()), 8, f"{what!r} in {f.texts()[:60]}")
+            in_files("16 GB USB stick")
+            in_files("XTFS")
+            x, y = f.where("16 GB USB stick")
+            f.ptr.to(x, y)
+            for down in (1, 0):
+                f.ptr._inject(INPUT_MOUSE_BUTTON, 273, down)
+            f.press("Format…")
+            in_files("Type: XTFS")
+            f.press("FAT32")
+            f.press("Name (optional)")
+            f.type("-trip")                          # (a name it can't have)
+            f.press("Erase and format")
+            in_files("A name can have up to 11 letters")
+            check(not asked, f"formatted with a name it can't have: {asked}")
+            for _ in range(5):
+                f.key(14)
+            f.type("trip")
+            f.press("Erase and format")
+            was_asked(("disk.format", "da9:fat32:trip"))
+            in_files("new.txt")                      # opened again, and shown
+            in_files("FAT32")
+            f.close()
+            os.unlink(os.path.join(at, "open-da9"))
+            asked.clear()
+            press_refresh()
 
             # Opened elsewhere, which the desktop tells: known without a click.
             mounted(True)
