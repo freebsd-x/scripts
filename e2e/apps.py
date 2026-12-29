@@ -4168,7 +4168,7 @@ def s_assistant_listen(work):
     with Session(work, "assistant-listen") as s:
         check(not glob.glob(data_of(s.home, "com.freebsdx.assistant", "assistant", "ggml-*")),
               "a speech model in the test's home: the microphone could be opened")
-        s.shell()
+        desk = MouseDriver(s, "xshell")
         c = connect()
         key_h(c, 8 | 1)                                  # Super+Shift+H
         time.sleep(1.5 * base.TIME_SCALE)
@@ -4181,6 +4181,9 @@ def s_assistant_listen(work):
         check("--open listen" in args, f"started without listening: {args!r}")
         os.kill(pid, signal.SIGTERM)
         wait_for(lambda: not session_pids("assistant", exact=True), 8, "that Assistant to close")
+        # Asked to end, as the Task Manager does: that's no crash. (Seen to, each second.)
+        time.sleep(2.5 * base.TIME_SCALE)
+        check(not any("crashed" in t for t in desk.texts()), f"said to have crashed: {desk.texts()[-8:]}")
 
         app = AppDriver(s, "assistant")                  # open already: asked to listen
         time.sleep(1.0 * base.TIME_SCALE)
@@ -7293,7 +7296,10 @@ def s_clipboard_history(work):
     """Super+V: the texts copied in an app (the Text Editor), each once, the latest first."""
     with Session(work, "clipboard-history") as s:
         d = MouseDriver(s, "xshell")
-        app = MouseDriver(s, "texteditor")
+        kept = os.path.join(s.home, "kept.txt")
+        with open(kept, "w") as f:
+            f.write("nothing yet")
+        app = MouseDriver(s, "texteditor", "--open", kept)
         time.sleep(1.0 * base.TIME_SCALE)
         for text in ("first", "second"):
             for code in (30, 0, 30, 46):                          # all (over the one before), typed, all, copied
@@ -7304,6 +7310,37 @@ def s_clipboard_history(work):
         c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 37, 0, 0, 8, 0)))
         listed = lambda: [as_typed(t) for t in d.texts() if as_typed(t) in ("first", "second")]
         wait_for(lambda: listed() == ["second", "first"], 8, f"the two texts, each once: {d.texts()[-14:]}")
+        # A long one comes back whole, not its first characters, and is listed in whole letters.
+        toggle = lambda: c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 37, 0, 0, 8, 0)))
+        toggle()                                                  # (away)
+        def keys(*codes):
+            for code in codes:
+                app.key(code, ctrl=True)
+                time.sleep(0.4 * base.TIME_SCALE)
+        keys(30)
+        app.type("가나 a")
+        for _ in range(7): keys(30, 46, 47, 47)                   # all of it copied, and pasted twice over it
+        keys(30, 46)
+        long = "가나 a" * 128
+        app.type("x")
+        keys(30, 46)
+        toggle()
+        row = lambda: sorted((y, x) for x, y, t in d.screen() if t.startswith("가나 a가나"))
+        wait_for(row, 8, f"the long one in the list: {d.texts()[-14:]}")
+        check(any(t.startswith("가나 a가나") and t.endswith("가…") for t in d.texts()), f"whole letters: {d.texts()[-14:]}")
+        y, x = row()[0]
+        d.ptr.click(d.ox + x + 5, d.oy + y + 6)
+        time.sleep(0.8 * base.TIME_SCALE)
+        keys(30, 47, 31)                                          # pasted over all, and saved
+        saved = lambda: open(kept).read().rstrip("\n")
+        wait_for(lambda: saved() == long, 8, f"all {len(long)} characters pasted, not {len(saved())}: {saved()[:30]!r}")
+        toggle()                                                  # and all of it changed, by its buttons
+        d.press("UPPER")
+        wait_for(lambda: any(t.endswith("Copied") for t in d.texts()), 8, "Copied")
+        toggle()
+        time.sleep(0.6 * base.TIME_SCALE)
+        keys(30, 47, 31)
+        wait_for(lambda: saved() == long.upper(), 8, f"all of it in capitals: {len(saved())} {saved()[:30]!r}")
         c.close()
 
 
