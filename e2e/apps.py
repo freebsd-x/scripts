@@ -7252,6 +7252,10 @@ def s_long_save_names(work):
         saving = lambda: "600x520@" in (re.findall(r"Input region: (.*)", s.read_log("compositor")) or [""])[-1]
         v = MouseDriver(s, "imageviewer", "--open", path)
         wait_for(lambda: "1 / 1" in v.texts(), 8, "the picture")
+        # Its bar has all its buttons in the window, and the name's ending.
+        x = v.where("Full Screen")[0] - v.ox
+        check(x < 1200 - 60, f"the last button is at {x}, past the window's edge")
+        check(any("…" in t and t.endswith("한.png") for t in v.texts()), f"the name, shortened: {v.texts()[:14]}")
         v.key(18)                                                  # E: changing it
         wait_for(lambda: "Save a Copy…" in v.texts(), 6, f"what can be done: {v.texts()[-8:]}")
         v.press("Save a Copy…")
@@ -7429,6 +7433,16 @@ def s_font_search(work):
         f.ptr.click(f.ox + 40, f.oy + y + 6)
         wait_for(lambda: f"Family: {family}" in f.texts(), 5, f"{family} to be picked")
         check(f"Style: {style}" in f.texts(), f"pressed {style}: {[t for t in f.texts() if t.startswith('Style')]}")
+        # The sample is in the style that's picked, not the regular one for all.
+        f.press("64pt")
+        ink = {}
+        for y, _, style in found:
+            if style not in ("Book", "Regular", "Bold"): continue
+            f.ptr.click(f.ox + 40, f.oy + y + 6)
+            wait_for(lambda: f"Style: {style}" in f.texts(), 5, f"{style} to be picked")
+            time.sleep(0.5 * base.TIME_SCALE)
+            ink[style == "Bold"] = [on_screen(s, (c, c, c), "style" + style) for c in (26, 230)]   # (either theme's text)
+        check(len(ink) == 2 and any(b > r * 1.15 for b, r in zip(ink[True], ink[False])), f"the sample in Bold isn't bolder: {ink}")
         f.close()
 
 
