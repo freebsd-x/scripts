@@ -947,6 +947,10 @@ def s_code(work):
         shows(d, "Saving puts your text in place", "the question before it's saved over")
         d.press("Save anyway")
         wait_for(lambda: "return 7;" in open(main).read(), 5, "it saved after the question")
+        time.sleep(0.5 * base.TIME_SCALE)
+        with open(main, "w") as f:                                # as it was, for what comes next
+            f.write("int main(void) {\n    return 0;\n}")
+        shows(d, "return 0;", "the file as it was")
 
         # The word at the caret, in its other places too: typed once, changed in each.
         put = os.path.join(project, "src", "names.c")
