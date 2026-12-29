@@ -1672,7 +1672,7 @@ def s_webvideo_sound(work):
                    check=True, timeout=60)
     GREY = (200, 190, 180)
     page = (f"""<!doctype html><title>Video</title><body style="margin:0">
-            <video id=v src=clip.mp4 muted autoplay loop style="display:block;width:320px;height:240px"></video>
+            <video id=v src=clip.mp4 muted autoplay loop style="display:block;width:320px;height:240px" onclick="v.pause(); console.log('paused;')"></video>
             <div id=un style="width:300px;height:120px;background:rgb{GREY}" onclick="v.muted = false; console.log('unmuted;')"></div>
             <script>setTimeout(() => {{ v.volume = 0.9; v.muted = false; v.muted = true; console.log('script turned it up;'); }}, 1500);</script>""")
     site = FakeWebServer(extra={"/video": ("text/html", page.encode()), "/clip.mp4": ("video/mp4", open(clip, "rb").read())})
@@ -1694,10 +1694,18 @@ def run_video_sound(work, site, GREY):
         wait_for(lambda: "script turned it up;" in s.read_log("browser"), 15, "the page's script")
         time.sleep(1.5)
         check(opened() == before, "a video was heard before the user clicked in the page")
+        def held():                              # does something keep the screen on
+            r = call("com.freebsdx.Idle", 0x01)
+            return struct.unpack("<I", r[44:48])[0] if r else None
+        check(held() == 0, "a silent video in a page keeps the screen on")
         ptr, OX, OY = Pointer(), 360, 186        # where a window's page is (under its tab row and toolbar)
         ptr.click(OX + 150, OY + 300)            # the page's own unmute button, under the video
         wait_for(lambda: "unmuted;" in s.read_log("browser"), 10, "the page's unmute button")
         wait_for(lambda: opened() > before, 15, "the video's sound once unmuted from the page's button")
+        wait_for(lambda: held() == 1, 10, "the screen to stay on while it's watched")
+        ptr.click(OX + 150, OY + 120)            # the video itself: paused
+        wait_for(lambda: "paused;" in s.read_log("browser"), 10, "the video to pause")
+        wait_for(lambda: held() == 0, 15, "the screen to be let go of once it's paused")
         ptr.close()
 
 
