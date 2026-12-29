@@ -3804,6 +3804,33 @@ def s_web_shortcuts(work):
         site.close()
 
 
+def s_web_caret_steps(work):
+    """An editor that deletes for itself: it asks for the character, word or line before the caret
+    (Selection.modify) and takes that out. An emoji of several parts is one; a line is one as it's shown."""
+    PINK = (230, 60, 160)
+    page = (f"<!doctype html><meta charset=utf-8><title>Steps</title><body style='margin:0;background:#fff;font:32px/40px \"DejaVu Sans Mono\",monospace'>"
+            f"<div style='height:20px;background:rgb{PINK}'></div>"
+            "<div id=ed contenteditable style='margin:20px 40px;outline:0;width:200px'><p>one <b>tw</b>o</p><p>aaaa bbbb cccc</p><p>x\U0001F468\u200D\U0001F469\u200D\U0001F467</p></div>"
+            "<script>const ed = document.getElementById('ed'), s = getSelection();"
+            "const gone = (n, o, unit) => { s.collapse(n, o); s.modify('extend', 'backward', unit); return s.getRangeAt(0).toString().length + ':' + s.getRangeAt(0).toString().replace(/[^ -~]/g, ''); };"
+            "onload = () => setTimeout(() => { const [a, b, c] = ed.children, t = b.firstChild; console.log('websteps: ' + ["
+            "gone(a.lastChild, 0, 'character'), gone(a.lastChild, 1, 'word'), gone(t, 0, 'character'), gone(t, 14, 'lineboundary'), gone(t, 4, 'lineboundary'), gone(t, 14, 'word'), gone(c.firstChild, 9, 'character')].join('|')); }, 300);"
+            "</script>").encode()
+    site = FakeWebServer(extra={"/steps": ("text/html", page)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-caret-steps") as s:
+            s.shell()
+            MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/steps")
+            said = lambda: re.findall(r"websteps: ([^\n]*)", s.read_log("browser"))
+            wait_for(lambda: said(), 20, "the page's answers")
+            # (200 px is ten characters: "aaaa bbbb" and then "cccc".)
+            check(said()[0] == "1:w|3:two|0:|4:cccc|4:aaaa|4:cccc|8:", f"what's before the caret: {said()[0]}")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_web_editor_paste(work):
     """What's copied on a page keeps how it looks when it's pasted in an editor (Ctrl+V), as that page's
     styles showed it and with nothing that runs; Ctrl+Shift+V pastes only the text; cut and put back;
