@@ -151,6 +151,40 @@ def s_key_repeat(work):
         ed.close()
 
 
+def s_busy_window(work):
+    """Text Editor is too busy to read for a while (stopped), and the mouse moves over it till
+    its queue is full: what's typed then, and the size its window gets, it still hears."""
+    with Session(work, "busy-window") as s:
+        ed = MouseDriver(s, "texteditor")
+        ed.type("a")
+        wait_for(lambda: "a" in ed.texts(), 5, "the first letter")
+        small = ed.size()
+        x, y = ed.ox + small[0] // 2, ed.oy + small[1] // 2
+        ed.ptr.to(x, y)
+        send = lambda *m: ed.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, *m)))
+        os.kill(ed.p.pid, signal.SIGSTOP)
+        try:
+            # (The kernel holds 2048 of them; the desktop takes at most 256 at a time from a test.)
+            for i in range(3000):
+                send(INPUT_MOUSE_MOVE, 1 if i % 2 else -1, 0, 0, 0)
+                if i % 50 == 49:
+                    time.sleep(0.025 * base.TIME_SCALE)
+            send(15, 0, 0, 8, 0)                                     # (SnapWindow: maximized, by its keys)
+            time.sleep(0.5 * base.TIME_SCALE)
+            for ch in "bcdefgh":
+                for state in (1, 0):
+                    send(2, 30, state, 0, ord(ch))
+                    time.sleep(0.02 * base.TIME_SCALE)
+            time.sleep(0.5 * base.TIME_SCALE)
+        finally:
+            os.kill(ed.p.pid, signal.SIGCONT)
+        until(lambda: "abcdefgh" in ed.texts(), 10)
+        check("abcdefgh" in ed.texts(), f"typed while it was busy: {[t for t in ed.texts() if t.startswith('a')]}")
+        until(lambda: ed.screen() and ed.size()[0] > small[0], 5)
+        check(ed.size()[0] > small[0], f"its window was maximized, and it still draws at {ed.size()}")
+        ed.close()
+
+
 def s_drop_file(work):
     """A click in Files opens the file; dragged onto Text Editor it opens there at once,
     without the picker, and can be saved."""
