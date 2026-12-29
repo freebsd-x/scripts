@@ -637,6 +637,12 @@ def s_files_path(work):
         f.key(1)
         wait_for(lambda: "Photos" not in [t.strip() for t in f.texts()], 5, "the window to go")
         at("Plans", "second.txt", "after a shared folder's address")
+        late = os.path.join(s.home, "Plans", "late.txt")  # another program's: seen without F5
+        with open(late, "w") as x: x.write("x")
+        at("Plans", "late.txt", "a file that came")
+        os.remove(late)
+        wait_for(lambda: "late.txt" not in [t.strip() for t in f.texts()], 8, "a file that went to leave the list")
+        at("Plans", "second.txt", "and the others stay")
         f.type("sec")                                     # letters are still the filter's
         wait_for(lambda: "sec" in [t.strip() for t in f.texts()], 5, "the filter to have the letters")
         at("Plans", "second.txt", "filtered")
