@@ -1058,6 +1058,57 @@ def s_browser_long(work):
         wait_for(chrome_ended, 20, "Chromium to end")
 
 
+def s_browser_too_long(work):
+    """"Open in Chromium" with an address past what can be handed over (8 KiB): the Browser
+    says so on the page, for a few seconds, and starts nothing."""
+    engine = "/usr/local/bin/chrome"
+    if not os.access(engine, os.X_OK):
+        print("  (chromium isn't installed: nothing to hand a page to)")
+        return
+    ORANGE = (230, 120, 20)
+
+    # The longest address the Browser keeps is 8192 characters (a page's own change to a
+    # longer one is dropped, and a longer one isn't fetched); with "chromium:" before it,
+    # the last few of those are past what the shell reads. So: a page that makes its own
+    # address 8190 long.
+    site = FakeWebServer(extra={"/long": ("text/html",
+        b'<!doctype html><title>Ours</title><body style="margin:0;height:100vh;background:rgb(230,120,20)">'
+        b'<script>var a = location.origin + "/long?q="; history.replaceState(null, "", a + "a".repeat(8190 - a.length))</script>')})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"   # (a page on this computer: only fetched for a test)
+        with Session(work, "browser-too-long", browser_engine=engine) as s:
+            s.shell()
+            url = "http://127.0.0.1:%d/long" % site.port
+            chrome = lambda: session_pids("ozone-platform=wayland")
+            direct = AppDriver(s, "browser", url)
+            wait_for(lambda: any(len(t) == 8190 for t in direct.texts()), 30, "the page's long address in the field")
+            wait_for(lambda: on_screen(s, ORANGE, "ours") > 5000, 30, "the page in our engine")
+            o = open(os.path.join(s.logs, "ours.ppm"), "rb").read().split(b"\n", 3)
+            ow, oh = map(int, o[1].split())
+            near = lambda x, y: all(abs(o[3][(y * ow + x) * 3 + i] - ORANGE[i]) < 12 for i in range(3))
+            top = min(y for y in range(0, oh, 2) if any(near(x, y) for x in range(0, ow, 16)))
+            xs = [x for x in range(ow) if near(x, top + 4)]
+            said = lambda: any("too long" in t for t in direct.texts())
+            check(not said(), "the Browser says an address is too long before it's asked")
+            # The main menu's last row, as in s_browser.
+            mouse = Pointer()
+            mouse.click(max(xs) - 24, top - 22)
+            time.sleep(1.0 * base.TIME_SCALE)
+            mouse.click(max(xs) - 73, top + 455)
+            mouse.close()
+            wait_for(said, 10, "the Browser to say the address is too long")
+            check(on_screen(s, ORANGE, "toast") > 5000, "our page went away under the message")
+            check(not chrome(), "Chromium started with an address that couldn't be handed over")
+            # Said for a few seconds, then gone; and our page is still there.
+            wait_for(lambda: not said(), 15, "the message to go away")
+            check(on_screen(s, ORANGE, "after") > 5000, "our page went away")
+            check(not chrome(), "Chromium started after the message")
+            direct.close()
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_webhover(work):
     """The pointer and the keyboard show on a page: a menu only :hover opens, :active and
     :focus-within, and the events scripts hear, in order. A click where there's nothing

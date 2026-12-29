@@ -120,6 +120,7 @@ SCENARIOS = {
     "app-paths": s_app_paths,
     "browser": s_browser,
     "browser-long": s_browser_long,
+    "browser-too-long": s_browser_too_long,
     "webview": s_webview,
     "webnav": s_webnav,
     "webfont": s_webfont,
