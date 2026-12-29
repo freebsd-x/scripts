@@ -2849,6 +2849,42 @@ def s_web_name(work):
         site.close()
 
 
+def s_web_language(work):
+    """Sites are asked for their pages in the desktop's language, and scripts are told the same: one there in
+    Korean and in English opened in English on a Korean desktop. A script that asks for another gets it."""
+    page = b"""<!doctype html><title>Language</title><body style="margin:0;background:#36f"><script>
+        fetch('/said?page=' + encodeURIComponent(navigator.languages.join()));
+        const w = new Worker('/w.js'); w.onmessage = (e) => fetch('/said?worker=' + encodeURIComponent(e.data));
+        fetch('/french', { headers: { 'Accept-Language': 'fr' } });
+        new Image().src = '/picture';</script>"""
+    want = {"ko_KR.UTF-8": ("ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7", "ko-KR,ko,en-US"), "en_US.UTF-8": ("en-US,en;q=0.9", "en-US,en")}
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        for locale, (header, languages) in want.items():
+            site = FakeWebServer(extra={"/language": ("text/html", page), "/said": ("text/plain", b"ok"), "/picture": ("text/plain", b""),
+                                        "/french": ("text/plain", b"ok"), "/w.js": ("text/javascript", b"postMessage(navigator.languages.join())")})
+            name = "web-language-" + locale[:2]
+            home = os.path.join(work, name, "home")
+            os.makedirs(home, exist_ok=True)
+            with open(os.path.join(home, ".freebsdx-locale"), "w") as f:
+                f.write(locale + "\n")
+            try:
+                with Session(work, name) as s:
+                    s.shell()
+                    s.start("xwebview", [os.path.join(base.OUT, "xwebview"), f"http://127.0.0.1:{site.port}/language"])
+                    said = lambda: {k: v for p, _ in list(site.languages) if p.startswith("/said?") for k, v in urllib.parse.parse_qsl(p.split("?", 1)[1])}
+                    wait_for(lambda: len(said()) == 2, 30, "the page and its worker to say their languages")
+                    wait_for(lambda: {"/picture", "/french"} <= {p for p, _ in site.languages}, 10, "the picture and the French")
+                    check(set(said().values()) == {languages}, f"{locale}: the scripts' {said()}")
+                    heard = {p.split("?")[0]: l for p, l in site.languages}
+                    check(heard.pop("/french") == "fr", "a script's own choice goes")
+                    check(set(heard.values()) == {header}, f"{locale}: the server heard {heard}")
+            finally:
+                site.close()
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+
+
 def s_tabs_wait(work):
     """The tabs opened again after a sudden end load once they're looked at: at once, six shops' took most of
     the machine. Those that wait have their address for a title, and are still in the session."""

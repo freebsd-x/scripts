@@ -11,6 +11,7 @@ class FakeWebServer:
         outer = self
         self.requests = []
         self.cookies = []   # (path, the Cookie header it came with)
+        self.languages = []    # and which language each asked for
         self.agents = []       # who each GET said it was
         set_cookies = set_cookies or {}   # path -> Set-Cookie values it answers with
         by_cookie = by_cookie or {}       # path -> (cookie, page if sent, page if not)
@@ -48,6 +49,7 @@ class FakeWebServer:
                 outer.requests.append(self.path)
                 outer.cookies.append((self.path, self.headers.get("Cookie", "")))
                 outer.agents.append((self.path, self.headers.get("User-Agent", "")))
+                outer.languages.append((self.path, self.headers.get("Accept-Language", "")))
                 if self.path in by_cookie:
                     want, yes, no = by_cookie[self.path]
                     body = yes if want in self.headers.get("Cookie", "") else no

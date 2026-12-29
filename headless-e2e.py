@@ -298,6 +298,7 @@ SCENARIOS = {
     "cursor-still": s_cursor_still,
     "tabs-wait": s_tabs_wait,
     "web-name": s_web_name,
+    "web-language": s_web_language,
     "canvas-anim": s_canvas_anim,
     "tab-close": s_tab_close,
     "web-unseen": s_web_unseen,
