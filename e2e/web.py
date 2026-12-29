@@ -3928,6 +3928,35 @@ def s_web_database(work):
         site.close()
 
 
+def s_web_supports(work):
+    """What a page asks with @supports, answered as this browser draws: a header that sticks and a
+    gradient are used, and a part that only a newer browser would fade in is there from the start."""
+    PINK, YES, SHOWN, HIDDEN, WRONG, RIGHT = (230, 60, 160), (40, 160, 90), (250, 120, 90), (90, 90, 240), (200, 30, 30), (120, 220, 140)
+    page = (f"<!doctype html><title>Asks</title><style>body{{margin:0;background:#fff}}div{{height:60px;margin:0 0 20px}}"
+            f".a{{background:rgb{HIDDEN}}}@supports (position:sticky) and (background:linear-gradient(red,red)) and (animation:x 1s){{.a{{background:linear-gradient(rgb{YES},rgb{YES})}}}}"
+            f".b{{background:rgb{SHOWN}}}@supports (animation-timeline:view()){{.b{{opacity:0}}}}"
+            f"input{{display:block;border:0;outline:0;width:300px;height:40px;background:rgb{RIGHT}}}input:invalid{{background:rgb{WRONG}}}</style>"
+            f"<div style='height:20px;background:rgb{PINK}'></div><div class=a></div><div class=b></div><input id=i pattern='[0-9]{{4}}' value=12345>"
+            "<script>console.log('asks: ' + CSS.supports('filter', 'blur(1px)') + ' ' + CSS.supports('(anchor-name: --a)'));"
+            "navigator.permissions.query({ name: 'geolocation' }).then((s) => console.log('asks: ' + s.state));</script>").encode()
+    site = FakeWebServer(extra={"/asks": ("text/html", page)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-supports") as s:
+            s.shell()
+            MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/asks")
+            said = lambda: re.findall(r"asks: ([^\n]*)", s.read_log("browser"))
+            wait_for(lambda: len(said()) >= 2, 20, "the page's script")
+            check(said()[:2] == ["true false", "denied"], f"the page was told {said()}")
+            wait_for(lambda: on_screen(s, YES, "supports0") > 8000, 10, "what's drawn here to be used")
+            check(on_screen(s, SHOWN, "supports1") > 8000, "a part only a newer browser would show isn't there")
+            check(on_screen(s, HIDDEN, "supports2") == 0, "the plainer one is there too")
+            check(on_screen(s, WRONG, "supports3") > 2000 and on_screen(s, RIGHT, "supports4") == 0, "a field that doesn't follow its pattern isn't red")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_web_old_forms(work):
     """A form as older pages have it: its fields by their names, a list filled again by a script when
     another changes, and a field that's red while what's typed in it is wrong (:invalid), its note with it."""

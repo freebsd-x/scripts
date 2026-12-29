@@ -294,6 +294,7 @@ SCENARIOS = {
     "web-old-forms": s_web_old_forms,
     "web-keeps-storage": s_web_keeps_storage,
     "web-database": s_web_database,
+    "web-supports": s_web_supports,
     "web-copy-button": s_web_copy_button,
     "webpdf": s_webpdf,
     "webprint": s_webprint,
