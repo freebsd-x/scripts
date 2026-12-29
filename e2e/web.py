@@ -1360,7 +1360,7 @@ def s_web_camera(work):
             check(asked() == 1, f"asked {asked()} times")
             check("Camera page" in s.read_log("compositor"), "the title")
             b.key(38, ctrl=True)                           # Ctrl+L: another page
-            b.type(f"{here}/other")
+            b.type(f"http://{here}/other")                 # (without it, https is tried)
             b.enter()
             wait_for(lambda: "/other" in site.requests, 15, "the other page")
             wait_for(lambda: not running(), 10, "the camera to go off with its page")
