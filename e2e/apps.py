@@ -6861,10 +6861,14 @@ def s_contacts_form_kept(work):
 
 def s_lists_keys(work):
     """The notes are one stop for Tab: the arrows go through them and Enter opens one."""
+    # (Before the desktop starts: its data helper runs from the first full minute on, and
+    # takes over the old file once. Written later, now and then there were no notes.)
+    home = os.path.join(work, "lists-keys", "home")
+    os.makedirs(home, exist_ok=True)
+    with open(os.path.join(home, ".freebsdx-notes"), "w") as f:
+        f.write("# FreeBSD-X Notes v1\n3|100|300|0|2|Quokka|they smile\n4|100|200|0|1|Shopping|oat milk\n5|100|100|0|1|Zebra|stripes\n")
     with Session(work, "lists-keys") as s:
         s.shell()
-        with open(os.path.join(s.home, ".freebsdx-notes"), "w") as f:
-            f.write("# FreeBSD-X Notes v1\n3|100|300|0|2|Quokka|they smile\n4|100|200|0|1|Shopping|oat milk\n5|100|100|0|1|Zebra|stripes\n")
         n = MouseDriver(s, "notes")
         wait_for(lambda: {"Quokka", "Shopping", "Zebra"} <= set(n.texts()), 10, f"the notes: {n.texts()}")
         is_open = lambda title: sum(t.strip() == title for t in n.texts()) == 2       # in the list, and beside it
