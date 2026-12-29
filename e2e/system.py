@@ -1175,13 +1175,18 @@ def s_remote_viewer(work):
     ask = lambda c, size, new: c.sendall(struct.pack(">BBHHHH", 3, new, 0, 0, *size))
     to565 = lambda r, g, b: ((r * 31 + 127) // 255) << 11 | ((g * 63 + 127) // 255) << 5 | (b * 31 + 127) // 255
 
+    shapes = []                                           # the pointer shapes sent: (hot x, hot y, w, h, pixels, mask)
+
     def update(c, unpacker):
-        """An update's rectangles: (x, y, w, h, coding, its 16-bit pixels a row after another)."""
+        """An update's rectangles of the screen (a pointer's shape goes to `shapes`): (x, y, w, h, coding, its 16-bit pixels a row after another)."""
         kind, count = struct.unpack(">BxH", exactly(c, 4))
         check(kind == 0, f"not an update: message {kind}")
         rects = []
         for _ in range(count):
             x, y, w, h, coding = struct.unpack(">HHHHi", exactly(c, 12))
+            if coding == -239:                            # the pointer's shape: pixels, then where it is
+                shapes.append((x, y, w, h, exactly(c, w * h * 2), exactly(c, (w + 7) // 8 * h)))
+                continue
             check(coding == 16, f"a rectangle that isn't packed: coding {coding}")
             packed = exactly(c, struct.unpack(">I", exactly(c, 4))[0])
             tiles, at, out = unpacker.decompress(packed), 0, [0] * (w * h)
@@ -1227,11 +1232,19 @@ def s_remote_viewer(work):
         with contextlib.closing(r.visitor()) as c, contextlib.closing(r.visitor()) as plain, contextlib.closing(r.visitor()) as mapped:
             size = sign_in(c, r.password)
             pixels(c, 16, 16, 0, 1, 31, 63, 31, 11, 5, 0)       # 16 bits: red 5, green 6, blue 5
-            codings(c, 16, 5, 0, -223)                            # ZRLE first, and ones we don't send
+            codings(c, 16, 5, 0, -223, -239)                      # ZRLE first, ones we don't send, and the pointer's shape
             unpacker = zlib.decompressobj()
             ask(c, size, 0)
             whole = update(c, unpacker)
             check(len(whole) == 1 and whole[0][:4] == (0, 0, *size), f"all of the screen, in one: {[w[:4] for w in whole]}")
+            # With it the pointer: an arrow, white with a dark edge, pointing with its top left.
+            check(len(shapes) == 1, f"the pointer's shape came {len(shapes)} times with the first picture")
+            hx, hy, sw, sh, spx, mask = shapes[0]
+            there = [(x, y) for y in range(sh) for x in range(sw) if mask[y * ((sw + 7) // 8) + x // 8] & 0x80 >> x % 8]
+            check(40 < len(there) < sw * sh // 2, f"the pointer is {len(there)} pixels of {sw}x{sh}")
+            check(hx <= min(x for x, _ in there) + 2 and hy <= min(y for _, y in there) + 2, f"an arrow that points with {hx},{hy}")
+            colours = {spx[(y * sw + x) * 2] | spx[(y * sw + x) * 2 + 1] << 8 for x, y in there}
+            check(0xffff in colours and min(colours) < 0x2104, f"it isn't white with a dark edge: {sorted(colours)[:6]}")
             check(whole[0][4] < size[0] * size[1] * 2 // 8, f"it's hardly packed: {whole[0][4]} bytes for {size[0] * size[1] * 2}")
             w, h, rgb = screen(r.s, "remote-viewer")
             check((w, h) == size, f"the screen is {w}x{h}, told {size}")
@@ -1262,6 +1275,7 @@ def s_remote_viewer(work):
                 new += more
             area = sum(n[2] * n[3] for n in new)
             check(new and max(n[2] * n[3] for n in new) < size[0] * size[1] // 2, f"after Settings changed its page, {area} pixels of {size[0] * size[1]} came")
+            check(len(shapes) == 1, f"the same pointer was sent again: {len(shapes)} times")
             w, h, rgb = screen(r.s, "remote-viewer-new")
             same = sum(seen[i] == to565(*rgb[i * 3:i * 3 + 3]) for i in spots)
             check(same > len(spots) * 0.97, f"what's new, over what was, isn't the screen: {same} of {len(spots)} spots")
@@ -1272,7 +1286,7 @@ def s_remote_viewer(work):
             check(sign_in(plain, r.password) == size, "the second visitor is told another size")
             pixels(plain, 32, 24, 1, 1, 255, 255, 255, 0, 8, 16)
             codings(plain, 0)
-            ask(plain, size, 0)
+            ask(plain, size, 0)                                   # (and no pointer: it didn't ask for one)
             kind, count, x, y, pw, ph, coding = struct.unpack(">BxHHHHHi", exactly(plain, 16))
             check((kind, count, x, y, pw, ph, coding) == (0, 1, 0, 0, *size, 0), f"not the whole screen as it is: {(kind, count, x, y, pw, ph, coding)}")
             raw = exactly(plain, pw * ph * 4)
