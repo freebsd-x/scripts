@@ -1056,14 +1056,19 @@ def s_notes_helper(work):
         check(len(first) == 1, f"one helper, not {first}")
         rss = lambda pid: int(subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout or 0) // 1024
         print(f"        (memory: helper {rss(first[0])} MB, server {rss(s.procs[0].pid)} MB)")
+        killed = time.monotonic()
         kill_session("xdata", signal.SIGKILL, exact=True)
         wait_for(lambda: helper() and helper() != first, 10, "it to be started again")
+        again = time.monotonic()
         for _ in range(5):
             check(both(), f"Notes lost its list: {d.texts()}")
             time.sleep(0.3 * base.TIME_SCALE)
         check(s.procs[0].poll() is None, "the desktop ended with it")
+        asked = time.monotonic()
         page = answer(call(NOTES, LIST, struct.pack("<I", 0).ljust(256, b"\0"), timeout=5))
         check(page[:4] + page[8:12] == struct.pack("<II", 0, 2), f"not two notes: {page[:16]}")
+        print(f"        (killed to started again: {(again - killed) * 1000:.0f} ms; "
+              f"a question then: {(time.monotonic() - asked) * 1000:.0f} ms)")
         ok = answer(call(NOTES, PIN, struct.pack("<I", 3).ljust(256, b"\0"), timeout=5))
         check(ok[:4] == struct.pack("<I", 1), "it couldn't be pinned")
         with open(data_of(s.home, "com.freebsdx.notes", "notes", "3.note")) as f:     # (answered once it's on the disk)
