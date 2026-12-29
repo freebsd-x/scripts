@@ -1095,7 +1095,7 @@ def s_remote_see(work):
         """The screen's (width, height); None: refused."""
         c.settimeout(8)
         c.sendall(b"RFB 003.008\n")
-        check(exactly(c, 2) == b"\x01\x02", "it doesn't ask for a password")
+        check(exactly(c, 3) == b"\x02\x13\x02", "it doesn't offer the encrypted sign-in and the password")
         c.sendall(b"\x02")
         c.sendall(answer(password, exactly(c, 16)))
         if exactly(c, 4) != b"\0\0\0\0":
@@ -1164,7 +1164,7 @@ def s_remote_viewer(work):
     def sign_in(c, password):
         c.settimeout(8)
         c.sendall(b"RFB 003.008\n")
-        check(exactly(c, 2) == b"\x01\x02", "it doesn't ask for a password")
+        check(exactly(c, 3) == b"\x02\x13\x02", "it doesn't offer the encrypted sign-in and the password")
         c.sendall(b"\x02")
         c.sendall(answer(password, exactly(c, 16)))
         check(exactly(c, 4) == b"\0\0\0\0", "the password isn't taken")
@@ -1362,6 +1362,68 @@ def s_remote_viewer(work):
                 except ConnectionResetError:
                     gone = True
                 check(gone, "one that says it has 64 MB of text isn't put out")
+
+            # The encrypted sign-in (VeNCrypt's X509Vnc): the connection is in TLS before the
+            # password is asked for, with the certificate the desktop says it has, and all
+            # that follows is in it. The key is in a file only its owner reads.
+            import hashlib, ssl
+            with contextlib.closing(r.visitor()) as bare:
+                bare.settimeout(8)
+                bare.sendall(b"RFB 003.008\n")
+                check(exactly(bare, 3) == b"\x02\x13\x02", "the encrypted sign-in isn't offered first")
+                bare.sendall(b"\x13")
+                check(exactly(bare, 2) == b"\0\x02", "not VeNCrypt 0.2")
+                bare.sendall(b"\0\x02")
+                check(exactly(bare, 6) == b"\0\x01" + struct.pack(">I", 261), "its version isn't taken, or the way isn't X509Vnc alone")
+                bare.sendall(struct.pack(">I", 261))
+                check(exactly(bare, 1) == b"\x01", "it doesn't say to go on")
+                trust = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                trust.check_hostname = False
+                trust.verify_mode = ssl.CERT_NONE                 # (signed by itself: checked by its sum, below)
+                with trust.wrap_socket(bare) as enc:
+                    check(enc.version() in ("TLSv1.2", "TLSv1.3"), f"an old TLS: {enc.version()}")
+                    shown = hashlib.sha256(enc.getpeercert(True)).hexdigest().upper()
+                    said = re.findall(r"certificate SHA-256 ([0-9A-F:]+)", r.s.read_log("compositor"))
+                    check(said and said[-1].replace(":", "") == shown, f"the certificate isn't the one the desktop says: {said} / {shown}")
+                    enc.sendall(answer(r.password, exactly(enc, 16)))
+                    check(exactly(enc, 4) == b"\0\0\0\0", "the password isn't taken in TLS")
+                    enc.sendall(b"\x01")
+                    check(struct.unpack(">HH", exactly(enc, 24)[:4]) == size, "told another size in TLS")
+                    exactly(enc, 9)
+                    codings(enc, 0)
+                    ask(enc, size, 0)
+                    check(struct.unpack(">BxHHHHHi", exactly(enc, 16)) == (0, 1, 0, 0, *size, 0), "not the whole screen in TLS")
+                    raw = exactly(enc, size[0] * size[1] * 4)
+                    w, h, rgb = screen(r.s, "remote-viewer-tls")
+                    same = sum(raw[i * 4:i * 4 + 3] == rgb[i * 3:i * 3 + 3][::-1] for i in spots)
+                    check(same > len(spots) * 0.97, f"the picture in TLS isn't the screen: {same} of {len(spots)} spots")
+            # A wrong password in TLS is refused as it is without.
+            with contextlib.closing(r.visitor()) as bare:
+                bare.settimeout(8)
+                bare.sendall(b"RFB 003.008\n")
+                exactly(bare, 3)
+                bare.sendall(b"\x13\0\x02")
+                exactly(bare, 8)
+                bare.sendall(struct.pack(">I", 261))
+                exactly(bare, 1)
+                with trust.wrap_socket(bare) as enc:
+                    enc.sendall(answer("wrong" + r.password[:3], exactly(enc, 16)))
+                    check(exactly(enc, 4) == b"\0\0\0\x01", "a wrong password is taken in TLS")
+            keys = [os.path.join(d, f) for d, _, fs in os.walk(r.s.home) for f in fs if f == "remote-desktop.pem"]
+            check(len(keys) == 1 and os.stat(keys[0]).st_mode & 0o777 == 0o600, f"the key's file: {[(k, oct(os.stat(k).st_mode)) for k in keys]}")
+            # One that asks for a way we don't speak (TLSNone: no password) is put out.
+            with contextlib.closing(r.visitor()) as bare:
+                bare.settimeout(8)
+                bare.sendall(b"RFB 003.008\n")
+                exactly(bare, 3)
+                bare.sendall(b"\x13\0\x02")
+                exactly(bare, 8)
+                bare.sendall(struct.pack(">I", 257))
+                try:
+                    gone = bare.recv(1) == b""
+                except ConnectionResetError:
+                    gone = True
+                check(gone, "asked for TLS without a password, it goes on")
 
             # The screen becomes another size (as when another monitor is plugged in). A
             # visitor that can be told is, in an update of that alone, and then gets all of
