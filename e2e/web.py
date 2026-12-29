@@ -1343,7 +1343,10 @@ def s_web_camera(work):
             s.shell()
             log = lambda: s.read_log("browser")
             asked = lambda: log().count("[camera] asking about ")
-            running = lambda: subprocess.run(["pgrep", "-P", str(s.procs[0].pid), "-x", "ffmpeg"], capture_output=True).returncode == 0
+            def running():                                 # (one that has ended is listed till the camera's next use)
+                pids = subprocess.run(["pgrep", "-P", str(s.procs[0].pid), "-x", "ffmpeg"], capture_output=True, text=True).stdout.split()
+                states = subprocess.run(["ps", "-o", "state=", "-p", ",".join(pids)], capture_output=True, text=True).stdout.split() if pids else []
+                return any(not state.startswith("Z") for state in states)
             b = MouseDriver(s, "browser", f"http://{here}/camera")
             wait_for(lambda: f"[camera] asking about {here}" in log(), 20, "the question, with the site's name")
             wait_for(lambda: "sound NotFoundError;" in log() and "frame NotAllowedError;" in log(), 10, "no sound, and none for the frame")
@@ -1353,8 +1356,8 @@ def s_web_camera(work):
             b.press("Allow")
             wait_for(lambda: "given live;" in log(), 15, "the camera, once allowed")
             wait_for(lambda: "playing 640x480;" in log(), 10, "its pictures")
-            on_screen(s, (0, 0, 0), "webcam-on")
             wait_for(lambda: "lit true moved true;" in log(), 10, "pictures that move, read from a canvas")
+            check(on_screen(s, (0xdc, 0xd2, 0xbe), "webcam-on") < 180000, "the page is there, but the camera's pictures aren't in it")
             wait_for(lambda: "on once more;" in log(), 15, "the camera again after it was let go of")
             check("again true;" in log() and "stopped;" in log(), "a second stream")
             check(asked() == 1, f"asked {asked()} times")
