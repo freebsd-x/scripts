@@ -687,9 +687,9 @@ def s_files_view(work):
 
 
 def s_camera(work):
-    """Camera with a stand-in: the preview moves, also while recording; a photo is saved
+    """Camera with a stand-in: the preview moves (every picture of it, 15 a second), also while recording; a photo is saved
     and shown small; switched off in Privacy, all of it ends."""
-    os.environ["FBX_TEST_CAMERA"] = "1"
+    os.environ["FBX_TEST_CAMERA"] = os.environ["FBX_FRAME_STATS"] = "1"
     try:
         granted = data_of(os.path.join(work, "camera", "home"), "desktop", "app-permissions")   # (asking is s_consent's)
         os.makedirs(os.path.dirname(granted), exist_ok=True)
@@ -708,7 +708,10 @@ def s_camera(work):
                 b = shot(what + "-2")
                 check(len(a) == len(b) and sum(x != y for x, y in zip(a[::97], b[::97])) > 50, f"{what}: the picture stands still")
             wait_for(lambda: not any("No " in t for t in cam.texts()), 10, "a camera")
-            time.sleep(2.0)
+            time.sleep(5.0)
+            sent = [int(n) / float(secs) for secs, n in re.findall(r"\[frames\] ([\d.]+) s: (\d+) frames sent", s.read_log("camera"))][-3:]
+            print(f"        (preview: {', '.join(f'{n:.1f}' for n in sent)} pictures a second of 15)")
+            check(sent and sorted(sent)[len(sent) // 2] > 12 / base.TIME_SCALE, f"the preview drew {sent} pictures a second, of 15")
             moves("preview")
             cam.press("Capture")
             photos = lambda: [f for f in os.listdir(os.path.join(s.home, "Pictures"))] if os.path.isdir(os.path.join(s.home, "Pictures")) else []
@@ -738,7 +741,7 @@ def s_camera(work):
             c.close()
             cam.close()
     finally:
-        del os.environ["FBX_TEST_CAMERA"]
+        del os.environ["FBX_TEST_CAMERA"], os.environ["FBX_FRAME_STATS"]
 
 
 def glb_box(color=(0.9, 0.1, 0.1, 1.0)):
