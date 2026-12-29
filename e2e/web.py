@@ -2184,6 +2184,32 @@ def s_cursor_still(work):
         site.close()
 
 
+def s_web_name(work):
+    """The Browser has one name: a site's server hears, for the page and all it asks for,
+    what its scripts read in navigator.userAgent (a page's and a worker's)."""
+    page = b"""<!doctype html><title>Name</title><body style="margin:0;background:#36f"><script>
+        const tell = (who, name) => fetch('/said?' + who + '=' + encodeURIComponent(name));
+        tell('page', navigator.userAgent);
+        const w = new Worker('/w.js'); w.onmessage = (e) => tell('worker', e.data);
+        new Image().src = '/picture';</script>"""
+    site = FakeWebServer(extra={"/name": ("text/html", page), "/said": ("text/plain", b"ok"), "/picture": ("text/plain", b""),
+                                "/w.js": ("text/javascript", b"postMessage(navigator.userAgent)")})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-name") as s:
+            s.shell()
+            s.start("xwebview", [os.path.join(base.OUT, "xwebview"), f"http://127.0.0.1:{site.port}/name"])
+            said = lambda: {k: v for p, _ in list(site.agents) if p.startswith("/said?") for k, v in urllib.parse.parse_qsl(p.split("?", 1)[1])}
+            wait_for(lambda: len(said()) == 2, 30, "the page and its worker to say their name")
+            wait_for(lambda: any(p == "/picture" for p, _ in site.agents), 10, "the picture to be asked for")
+            heard = {a for _, a in site.agents}
+            check(len(heard) == 1, f"one name for the server: {heard}")
+            check(set(said().values()) == heard, f"and the scripts' is the same: {said()}")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_tabs_wait(work):
     """The tabs from last time load once they're looked at: at once, six shops' took most of
     the machine. Those that wait have their address for a title, and are still in the session."""
