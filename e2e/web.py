@@ -1128,6 +1128,75 @@ addEventListener("mousemove", e => {{
         wait_for(lambda: not session_pids("ozone-platform=wayland"), 20, "Chromium to end")
 
 
+def s_chromium_typing(work):
+    """What's typed in Chromium is what the desktop's own apps would get: Hangul, Caps Lock, the
+    number pad, the layout that's set (with its AltGr); and a key held down types again at the
+    rate that's set, not that and Chromium's own on top."""
+    engine = "/usr/local/bin/chrome"
+    if not os.access(engine, os.X_OK):
+        print("  (chromium isn't installed: nothing to test)")
+        return
+    RED = (220, 40, 40)
+    with Session(work, "chromium-typing", browser_engine=engine, config="keymap.layout=de\n") as s:
+        s.shell()
+        page = os.path.join(s.home, "typing.html")
+        with open(page, "w") as f:
+            f.write(f"""<!doctype html><meta charset="utf-8"><title>empty</title>
+<body style="margin:0;height:100vh;background:rgb{RED}"><input id="t" autofocus style="font-size:40px"><script>
+const t = document.getElementById("t"), say = w => document.title = "[" + w + "]";
+let since = 0, times = 0;
+t.addEventListener("input", () => say(t.value));
+addEventListener("keydown", e => {{ if (e.code == "KeyX") {{ if (!since) since = e.timeStamp; ++times; }} }});
+addEventListener("keyup", e => {{ if (e.code == "KeyX") say("held " + (times - 1) + " in " + Math.round(e.timeStamp - since)); }});
+</script>""")
+        launch_with_file("com.freebsdx.browser", "chromium:" + page)
+        wait_for(lambda: on_screen(s, RED, "page") > 5000, 60, "the page in Chromium")
+        time.sleep(1.5 * base.TIME_SCALE)                    # (its opening animation)
+        c = connect()
+        def send(code, state, ch=0, mods=0):
+            c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, code, state, mods, ch)))
+            time.sleep(0.05 * base.TIME_SCALE)
+        def press(code, ch=0, mods=0):
+            send(code, 1, ch, mods)
+            send(code, 0, 0, mods)
+        titles = lambda: re.findall(r"title: \[(.*?)\]", open(base.SOCK + ".bridge.log", encoding="utf-8", errors="replace").read())
+        says = lambda want: wait_for(lambda: titles()[-1:] == [want], 10, f"{want!r} in the field: {titles()[-4:]}")
+        HANGUL = 122
+        press(HANGUL)
+        for code, ch in ((34, "g"), (37, "k"), (31, "s"), (19, "r"), (50, "m"), (33, "f")):
+            press(code, ord(ch))
+        press(57, 32)
+        says("한글 ")
+        press(34, ord("g")); press(37, ord("k"))
+        press(14)                                             # Backspace: the syllable's last letter
+        says("한글 ㅎ")
+        press(14)
+        says("한글 ")
+        press(HANGUL)
+        press(30, ord("A"))                                   # Caps Lock is on: turned on in another window
+        press(71, ord("7"))                                   # on the number pad
+        press(21, ord("z"))                                   # Y's place, on a German keyboard
+        send(100, 1, 0, 4)
+        press(16, ord("@"), 4)                                # AltGr+Q
+        send(100, 0)
+        press(30, ord("a"))
+        says("한글 A7z@a")
+        send(45, 1, ord("x"))
+        time.sleep(1.5 * base.TIME_SCALE)
+        send(45, 0)
+        wait_for(lambda: titles()[-1:] and titles()[-1].startswith("held "), 10, f"the held key to be let go: {titles()[-3:]}")
+        again, ms = map(int, re.findall(r"\d+", titles()[-1]))
+        most = 3 + 1.3 * max(0, ms - 500) / 33                # (as the desktop is set: after 500 ms, every 33)
+        assert 3 <= again <= most, f"a held key typed again {again} times in {ms} ms, not {most:.0f} at most"
+        c.close()
+        for pid in session_pids("ozone-platform=wayland"):
+            try:
+                os.kill(int(pid), signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        wait_for(lambda: not session_pids("ozone-platform=wayland"), 20, "Chromium to end")
+
+
 # From Chromium's page up to the middle of its own title bar: its toolbar, and half its tabs.
 CHROMIUM_BUTTONS = 56
 

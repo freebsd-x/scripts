@@ -127,6 +127,7 @@ SCENARIOS = {
     "chromium-window": s_chromium_window,
     "chromium-menus": s_chromium_menus,
     "chromium-pointer": s_chromium_pointer,
+    "chromium-typing": s_chromium_typing,
     "webview": s_webview,
     "webnav": s_webnav,
     "webfont": s_webfont,
