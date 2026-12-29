@@ -103,6 +103,7 @@ SCENARIOS = {
     "screens": s_screens,
     "second-bar": s_second_bar,
     "monitor-mode": s_monitor_mode,
+    "maximize-bar": s_maximize_bar,
     "tv-sound": s_tv_sound,
     "notes-helper": s_notes_helper,
     "reminder-helper": s_reminder_helper,

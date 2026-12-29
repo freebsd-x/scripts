@@ -535,6 +535,40 @@ def s_files_manage(work):
         check(not os.listdir(os.path.join(s.home, ".local/share/Trash/files")), "the Trash isn't empty")
         check(has("a.txt") and has("inbox/a.txt"), "more than the Trash was deleted")
 
+        def yes(label):                                   # (the question's own button: the last one so named)
+            x, y = [(x, y) for x, y, t in f.screen() if t == label][-1]
+            f.ptr.click(f.ox + x + 5, f.oy + y + 6)
+
+        f.press("Home")
+        shows("a.txt")
+        f.press("a.txt")                                  # Shift+Delete: for good, after it's asked
+        f.key(111, shift=True)
+        shows("Delete it for good?")
+        shows("not moved to the Trash")
+        f.press("Cancel")
+        time.sleep(0.5 * base.TIME_SCALE)
+        check(has("a.txt"), "deleted without a yes")
+        f.key(111, shift=True)
+        shows("Delete it for good?")
+        yes("Delete")
+        wait_for(lambda: not has("a.txt"), 5, "a.txt deleted for good")
+        check(not os.listdir(os.path.join(s.home, ".local/share/Trash/files")), "Shift+Delete put it in the Trash")
+        f.open("inbox")                                   # in the Trash, Shift+Delete deletes from there
+        shows("a.txt")
+        f.press("a.txt")
+        f.key(111)
+        wait_for(lambda: not has("inbox/a.txt"), 5, "inbox/a.txt in the Trash")
+        f.press("Trash")
+        shows("a.txt")
+        f.press("a.txt")
+        f.key(111, shift=True)
+        shows("deleted from the Trash for good")
+        yes("Delete")
+        shows("(nothing in the Trash)")
+        check(not os.listdir(os.path.join(s.home, ".local/share/Trash/files")), "still in the Trash")
+        check(has("inbox/b.txt"), "more than the one was deleted")
+        f.press("Home")
+
         f.press("Home")                                   # a big copy, stopped
         shows("big")
         click("big", button=RIGHT)
@@ -2904,7 +2938,7 @@ def s_app_tasks(work):
         files = AppDriver(s, "files")
         rows = files.screen()
         names = [(x, t.strip()) for x, _, t in rows if t.strip() in ("alpha.txt", "docs")]
-        if len(names) != 2 or any(not 180 < x < 260 for x, _ in names):   # beside the places
+        if len(names) != 2 or any(not 230 < x < 320 for x, _ in names):   # beside the places (264 wide since Files 5a1766c)
             problems.append(f"files: names not listed next to the places ({rows[:12]})")
         files.key(108); files.enter()                      # Down: the first row, docs
         time.sleep(0.7 * base.TIME_SCALE)

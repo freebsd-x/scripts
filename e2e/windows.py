@@ -184,6 +184,32 @@ def s_next_window(work):
         wait_for(lambda: "xyz" in shown(), 5, "what's typed to go to the window that's left")
 
 
+def s_maximize_bar(work):
+    """A maximized window reaches down to the taskbar: no stripe of the desktop's picture is
+    left between its bottom edge and the bar."""
+    with Session(work, "maximize-bar") as s:
+        def column(x):
+            ppm = os.path.join(s.logs, "maximized.ppm")
+            subprocess.run([os.path.join(base.OUT, "freebsdx-headless-capture"), ppm], capture_output=True, timeout=15 * base.TIME_SCALE)
+            head, dims, _, rgb = open(ppm, "rb").read().split(b"\n", 3)
+            w, h = (int(v) for v in dims.split())
+            return h, [tuple(rgb[(y * w + x) * 3:(y * w + x) * 3 + 3]) for y in range(h)]
+        sh = MouseDriver(s, "xshell")
+        d = MouseDriver(s, "settings_app")
+        before = d.size()
+        d.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 15, 0, 0, 8, 0)))   # (SnapWindow: maximized)
+        until(lambda: d.screen() and d.size()[1] > before[1], 5)
+        check(d.size()[1] > before[1], f"maximized: still {d.size()}")
+        time.sleep(1.0 * base.TIME_SCALE)                                     # (its animation)
+        h, col = column(300)                                                  # (a column with no button in the bar)
+        fill = col[h - 2]                                                     # the bar's colour
+        d.locate((960, 500))                                                  # (where it is now, maximized)
+        last = d.oy + d.size()[1] - 1                                         # the window's last row, as the app draws it
+        top = min(y for y in range(h // 2, h) if all(c == fill for c in col[y:h - 1]))   # the bar's first
+        check(top <= last + 1, f"a stripe of {top - last - 1} px between the window (to row {last}) and the bar (from row {top}): "
+                               + " ".join(f"{y}:{col[y][0]:02x}{col[y][1]:02x}{col[y][2]:02x}" for y in range(last, top + 1)))
+
+
 def s_snap(work):
     """Snap layouts and snap assist (#38): pointing at a window's maximize button for a
     moment shows the layouts; a zone clicked puts the window there and snap assist offers
@@ -790,13 +816,13 @@ def s_window_resize(work):
             mouse = Pointer()
             snap = lambda what: mouse._inject(15, what, 0)
             snap(0)
-            is_now(s, 1920, 964, "maximized")
+            is_now(s, 1920, 980, "maximized")                     # (down to the 56 px taskbar)
             check(said("wide") == ["true"], f"matchMedia said {said('wide')}")
             snap(2)
             is_now(s, 1200, 804, "restored")
             check(said("wide") == ["true", "false"], f"matchMedia said {said('wide')}")
             snap(1)
-            is_now(s, 960, 964, "snapped")
+            is_now(s, 960, 980, "snapped")
             # Its right edge, dragged out and back in: many sizes, the last the one it has.
             mouse._inject(INPUT_MOUSE_MOVE, -10000, -10000)
             mouse._inject(INPUT_MOUSE_MOVE, 960, 600)
@@ -804,10 +830,10 @@ def s_window_resize(work):
             for step in [40] * 10 + [-30] * 5:
                 mouse._inject(INPUT_MOUSE_MOVE, step, 0)
             mouse._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 0)
-            is_now(s, 960 + 250, 964, "dragged")
+            is_now(s, 960 + 250, 980, "dragged")
             # The button in its title bar.
             mouse.click(960 + 250 - 46 - 23, 14)
-            is_now(s, 1920, 964, "button")
+            is_now(s, 1920, 980, "button")
             check("Capsicum sandbox active" in s.read_log("xwebview"), "the browser isn't sandboxed")
             check("resized buffer" not in s.read_log("compositor"), "the compositor couldn't import a resized window's buffer")
     finally:
