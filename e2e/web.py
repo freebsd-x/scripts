@@ -1197,6 +1197,96 @@ addEventListener("keyup", e => {{ if (e.code == "KeyX") say("held " + (times - 1
         wait_for(lambda: not session_pids("ozone-platform=wayland"), 20, "Chromium to end")
 
 
+def s_chromium_drag(work):
+    """Something dragged in a page in Chromium is dropped where the page takes it, and one let
+    go elsewhere is over: the mouse still works after both. And a file dragged from the desktop
+    onto the page is the page's."""
+    engine = "/usr/local/bin/chrome"
+    if not os.access(engine, os.X_OK):
+        print("  (chromium isn't installed: nothing to test)")
+        return
+    RED, GREEN, PURPLE, CYAN, YELLOW = (220, 40, 40), (40, 200, 40), (200, 40, 200), (40, 200, 200), (220, 220, 40)
+    BOX, HOLE = (40, 40, 220), (120, 120, 120)
+    with Session(work, "chromium-drag", browser_engine=engine) as s:
+        s.shell()
+        page = os.path.join(s.home, "drag.html")
+        with open(page, "w") as f:
+            f.write(f"""<!doctype html><title>drag</title>
+<style>body{{margin:0;height:100vh;background:rgb{RED}}} div{{position:absolute;top:40px;width:200px;height:200px}}
+#a{{left:40px;background:rgb{BOX}}} #b{{left:440px;background:rgb{HOLE}}}</style>
+<div id="a" draggable="true"></div><div id="b"></div><script>
+const show = c => document.body.style.background = c, a = document.getElementById("a"), b = document.getElementById("b");
+let drops = 0, ends = 0;
+a.addEventListener("dragstart", e => e.dataTransfer.setData("text/plain", "hello"));
+a.addEventListener("dragend", () => ++ends);
+b.addEventListener("dragover", e => e.preventDefault());
+b.addEventListener("drop", async e => {{
+  e.preventDefault();
+  const file = e.dataTransfer.files[0];
+  if (file) {{ if (file.name == "a letter.txt" && await file.text() == "dear all") show("rgb{YELLOW}"); }}
+  else if (e.dataTransfer.getData("text/plain") == "hello") {{ ++drops; show("rgb{GREEN}"); }}
+}});
+document.addEventListener("click", () => {{
+  if (ends == 1 && drops == 1) show("rgb{PURPLE}");
+  if (ends == 2 && drops == 1) show("rgb{CYAN}");
+}});
+</script>""")
+        launch_with_file("com.freebsdx.browser", "chromium:" + page)
+        wait_for(lambda: on_screen(s, RED, "page") > 5000, 60, "the page in Chromium")
+        time.sleep(1.5 * base.TIME_SCALE)                    # (its opening animation)
+        on_screen(s, RED, "page")
+        parts = open(os.path.join(s.logs, "page.ppm"), "rb").read().split(b"\n", 3)
+        w, h = map(int, parts[1].split())
+        def middle(rgb):
+            at = [(x, y) for y in range(0, h, 4) for x in range(0, w, 4)
+                  if all(abs(parts[3][(y * w + x) * 3 + i] - rgb[i]) < 8 for i in range(3))]
+            assert at, f"{rgb} isn't on the screen"
+            xs, ys = [p[0] for p in at], [p[1] for p in at]
+            return (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2
+        (ax, ay), (bx, by) = middle(BOX), middle(HOLE)
+        mouse = Pointer()
+
+        def drag(dx, dy):
+            mouse.to(ax, ay)
+            mouse._inject(INPUT_MOUSE_BUTTON, 272, 1)
+            for i in range(10):
+                mouse._inject(INPUT_MOUSE_MOVE, dx // 10, dy // 10)
+                time.sleep(0.05 * base.TIME_SCALE)
+            time.sleep(0.5 * base.TIME_SCALE)                 # (the page says whether it takes it)
+            mouse._inject(INPUT_MOUSE_BUTTON, 272, 0)
+
+        drag(bx - ax, 0)
+        wait_for(lambda: on_screen(s, GREEN, "dropped") > 5000, 10, "the page to get what was dropped")
+        time.sleep(0.5 * base.TIME_SCALE)
+        mouse.click(ax, ay + 160)
+        wait_for(lambda: on_screen(s, PURPLE, "clicked") > 5000, 10, "a click after the drag")
+        drag(0, 160)                                          # let go where nothing takes it
+        time.sleep(0.5 * base.TIME_SCALE)
+        mouse.click(ax, ay + 160)
+        wait_for(lambda: on_screen(s, CYAN, "clicked-again") > 5000, 10, "a click after a drag that came to nothing")
+
+        letter = os.path.join(s.home, "a letter.txt")
+        with open(letter, "w") as f:
+            f.write("dear all")
+        mouse.to(20, by)                                      # beside the window
+        mouse._inject(INPUT_MOUSE_BUTTON, 272, 1)
+        send("com.freebsdx.DnD", 0x01, struct.pack("<I4x64s184s", 0, b"text/uri-list", letter.encode()))
+        time.sleep(0.2 * base.TIME_SCALE)
+        for i in range(10):
+            mouse._inject(INPUT_MOUSE_MOVE, (bx - 20) // 10, 0)
+            time.sleep(0.05 * base.TIME_SCALE)
+        time.sleep(0.5 * base.TIME_SCALE)
+        mouse._inject(INPUT_MOUSE_BUTTON, 272, 0)
+        wait_for(lambda: on_screen(s, YELLOW, "file") > 5000, 10, "the page to get the file")
+        mouse.close()
+        for pid in session_pids("ozone-platform=wayland"):
+            try:
+                os.kill(int(pid), signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        wait_for(lambda: not session_pids("ozone-platform=wayland"), 20, "Chromium to end")
+
+
 # From Chromium's page up to the middle of its own title bar: its toolbar, and half its tabs.
 CHROMIUM_BUTTONS = 56
 
