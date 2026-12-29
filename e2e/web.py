@@ -1442,7 +1442,10 @@ addEventListener("mousedown", () => document.documentElement.requestFullscreen()
         bar = first[1] - CHROMIUM_BUTTONS
         grab = first[0] + (first[2] - first[0]) * 3 // 4
         mouse.drag(grab, bar, 60, 50)
-        moved = rests("the window to be moved by its own title bar", lambda a: a[0] != first[0])
+        # (Its size as it was too: read while it glides its last fraction of a pixel, it's one
+        # short; a size really changed still fails, timed out.)
+        size = lambda a: (a[2] - a[0], a[3] - a[1])
+        moved = rests("the window to be moved by its own title bar, its size as it was", lambda a: a[0] != first[0] and size(a) == size(first))
         check(abs(moved[0] - first[0] - 60) <= 12 and abs(moved[1] - first[1] - 50) <= 12,
               f"dragged by 60, 50 it went from {first} to {moved}")
         check(moved[2] - moved[0] == first[2] - first[0] and moved[3] - moved[1] == first[3] - first[1],
