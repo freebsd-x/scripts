@@ -162,6 +162,7 @@ SCENARIOS = {
     "lists-keys": s_lists_keys,
     "calendar-form-kept": s_calendar_form_kept,
     "picture-replaced": s_picture_replaced,
+    "long-save-names": s_long_save_names,
     "korean-last-syllable": s_korean_last_syllable,
     "editor-on-disk": s_editor_on_disk,
     "editor-korean-file": s_editor_korean_file,

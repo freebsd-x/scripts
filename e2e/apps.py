@@ -7238,6 +7238,46 @@ def s_picture_replaced(work):
         check("own.png — edited" in v.texts() and open(path, "rb").read() == new, f"still edited, the new file as it was: {v.texts()[-20:]}")
 
 
+def s_long_save_names(work):
+    """The save window: a long name it suggests keeps its ending and whole letters; one that's
+    too long with its folders is refused, not cut to another file's name."""
+    with Session(work, "long-save-names", strict=True) as s:
+        d = MouseDriver(s, "xshell")
+        path = os.path.join(s.home, "한" * 50 + ".png")
+        rows = b"".join(b"\0" + b"\xc8\0\0" * 40 for _ in range(30))
+        part = lambda t, b: struct.pack(">I", len(b)) + t + b + struct.pack(">I", zlib.crc32(t + b))
+        with open(path, "wb") as f:
+            f.write(b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", 40, 30, 8, 2, 0, 0, 0))
+                    + part(b"IDAT", zlib.compress(rows)) + part(b"IEND", b""))
+        saving = lambda: "600x520@" in (re.findall(r"Input region: (.*)", s.read_log("compositor")) or [""])[-1]
+        v = MouseDriver(s, "imageviewer", "--open", path)
+        wait_for(lambda: "1 / 1" in v.texts(), 8, "the picture")
+        v.key(18)                                                  # E: changing it
+        wait_for(lambda: "Save a Copy…" in v.texts(), 6, f"what can be done: {v.texts()[-8:]}")
+        v.press("Save a Copy…")
+        name = "한" * 41 + ".png"                                  # (127 bytes there's room for)
+        wait_for(lambda: name in d.texts(), 8, f"the name to suggest, with its ending: {d.texts()[-12:]}")
+        d.key(1)
+        wait_for(lambda: not saving(), 6, "the window to go")
+        v.close()
+
+        ed = MouseDriver(s, "texteditor")
+        ed.type("hello")
+        ed.key(31, ctrl=True)
+        wait_for(saving, 10, "where to save it")
+        time.sleep(0.5 * base.TIME_SCALE)
+        before = set(os.listdir(s.home))
+        ed.type("a" * (240 - len(s.home)))                         # (one more than an answer holds, with the "/")
+        ed.enter()
+        wait_for(lambda: any("The name is too long with its folders" in t for t in d.texts()), 6, f"to be told: {d.texts()[-12:]}")
+        check(saving() and set(os.listdir(s.home)) == before, f"saved by another name: {set(os.listdir(s.home)) - before}")
+        ed.key(30, ctrl=True)
+        ed.type("short.txt")
+        ed.enter()
+        short = os.path.join(s.home, "short.txt")
+        wait_for(lambda: os.path.exists(short) and open(short).read() == "hello", 8, "a shorter one saved")
+
+
 def s_clipboard_history(work):
     """Super+V: the texts copied in an app (the Text Editor), each once, the latest first."""
     with Session(work, "clipboard-history") as s:
