@@ -1010,7 +1010,10 @@ def remote_desktop(work, name):
     with contextlib.closing(socket.socket()) as free:
         free.bind(("127.0.0.1", 0))
         port = free.getsockname()[1]
-    with mock.patch.dict(os.environ, FBX_TEST_VNC_PORT=str(port)), Session(work, name) as s:
+    size_file = os.path.join(work, name + "-size.txt")       # (written: the screen is that size to a visitor)
+    if os.path.exists(size_file):
+        os.remove(size_file)
+    with mock.patch.dict(os.environ, FBX_TEST_VNC_PORT=str(port), FBX_TEST_VNC_SIZE=size_file), Session(work, name) as s:
         def status():
             """(is it on, how many are connected, has it a password)"""
             r = call("com.freebsdx.RemoteDesktop", 1, timeout=4)
@@ -1041,7 +1044,7 @@ def remote_desktop(work, name):
         st.press("Set")
         wait_for(lambda: status()[2] == 1, 5, "the password to be set")
         time.sleep(0.5 * base.TIME_SCALE)                 # (Settings hears of it)
-        yield types.SimpleNamespace(turn=turn, status=status, visitor=visitor, password=password, s=s, settings=st)
+        yield types.SimpleNamespace(turn=turn, status=status, visitor=visitor, password=password, s=s, settings=st, size_file=size_file)
         st.close()
 
 
@@ -1359,6 +1362,33 @@ def s_remote_viewer(work):
                 except ConnectionResetError:
                     gone = True
                 check(gone, "one that says it has 64 MB of text isn't put out")
+
+            # The screen becomes another size (as when another monitor is plugged in). A
+            # visitor that can be told is, in an update of that alone, and then gets all of
+            # the new screen; one that can't gets what fits; one who comes now is told the new.
+            with contextlib.closing(r.visitor()) as sized, contextlib.closing(r.visitor()) as late:
+                check(sign_in(sized, r.password) == size, "told another size before it changed")
+                codings(sized, 0, -223)
+                ask(sized, size, 0)
+                check(struct.unpack(">BxHHHHHi", exactly(sized, 16)) == (0, 1, 0, 0, *size, 0), "not the whole screen at first")
+                exactly(sized, size[0] * size[1] * 4)
+                small = (800, 600)
+                with open(r.size_file + ".new", "w") as f:
+                    f.write("%d %d\n" % small)
+                os.replace(r.size_file + ".new", r.size_file)
+                ask(sized, size, 1)
+                check(struct.unpack(">BxHHHHHi", exactly(sized, 16)) == (0, 1, 0, 0, *small, -223), "it isn't told the screen's new size")
+                ask(sized, small, 1)                              # (what's new: all of it, as it has none of it)
+                check(struct.unpack(">BxHHHHHi", exactly(sized, 16)) == (0, 1, 0, 0, *small, 0), "after the new size, not all of the new screen")
+                raw = exactly(sized, small[0] * small[1] * 4)
+                w, h, rgb = screen(r.s, "remote-viewer-small")
+                at = [(x, y) for y in range(3, small[1], 41) for x in range(5, small[0], 37)]
+                same = sum(raw[(y * small[0] + x) * 4:(y * small[0] + x) * 4 + 3] == rgb[(y * w + x) * 3:(y * w + x) * 3 + 3][::-1] for x, y in at)
+                check(same > len(at) * 0.97, f"the new screen's picture isn't its top left: {same} of {len(at)} spots")
+                ask(plain, size, 0)
+                check(struct.unpack(">BxHHHHHi", exactly(plain, 16)) == (0, 1, 0, 0, *small, 0), "one that can't be told isn't sent what fits")
+                exactly(plain, small[0] * small[1] * 4)
+                check(sign_in(late, r.password) == small, "one who comes after isn't told the new size")
         r.turn(0)
 
 
