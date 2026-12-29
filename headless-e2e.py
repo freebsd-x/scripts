@@ -535,6 +535,7 @@ def main():
     work = tempfile.mkdtemp(prefix="fbx-e2e.")
     scanned = set()
     loop_scanned = set()
+    log_scanned = set()
     failed = 0
     names = args.scenarios or (ASAN_DEFAULT if args.asan and not args.all else list(SCENARIOS))
     times_file = os.path.join(base.OUT, "e2e-times.txt")
@@ -567,6 +568,8 @@ def main():
             SCENARIOS[name](work)
             slow = off_loop_reports(work, loop_scanned)
             check(not slow, "on the compositor's loop again: " + "; ".join(slow[:3]))
+            wrong = log_problems(work, log_scanned, name)
+            check(not wrong, f"the desktop's log says {len(wrong)} thing(s) went wrong: " + "; ".join(wrong[:3]))
             if args.asan:
                 reports = sanitizer_reports(work, scanned)
                 check(not reports, f"{len(reports)} sanitizer report(s): " + "; ".join(reports[:3]))
@@ -576,6 +579,7 @@ def main():
         except Failed as e:
             failed += 1
             print(f"  FAIL  {name:18} {time.time() - t0:5.1f}s  {e}")
+            log_problems(work, log_scanned, name)   # (its own, not the next one's)
         except Exception as e:   # a broken scenario shouldn't hide the others
             failed += 1
             where = traceback.extract_tb(e.__traceback__)[-1]

@@ -300,6 +300,55 @@ def off_loop_reports(work, scanned):
     return found
 
 
+# What the desktop says when something's wrong, whatever a scenario looked at itself: one that
+# did all it was to, with an app gone down behind it, passed.
+PROBLEM_RE = re.compile(r"\[event\] \[(?:WARN|ERROR)\] .*|.*terminate called.*|.*libc\+\+abi: .*|"
+                        r".*failed to load face: .*|.*The display server refused the surface.*|"
+                        r".*Surface cap \(\d+\) reached.*|.*FrameReady for unknown surface.*")
+# (What this ends itself, when it's done with it.)
+OWN_DOING_RE = re.compile(r"App ended badly: .*, Terminated\)")
+# And what a scenario brings about on purpose, or has no way round, by its name. It's said why.
+EXPECTED = {
+    # A tab's process or an app's killed, to see what's shown, or to open it again.
+    "tab-crash": [r"App ended badly: browser .*, Killed\)", r"App was ended: browser "],
+    "tab-keys": [r"App ended badly: browser .*, Killed\)", r"App was ended: browser "],
+    "taskbar-apps": [r"App ended badly: calculator .*, Killed\)"],
+    "shell-crash": [r"The shell \(pid \d+\) crashed: Segmentation fault"],
+    "idle-lock": [r"The lock screen ended while locked"],
+    # A second shell started while the first is still going.
+    "korean": [r"The display server refused the surface"],
+    "shortcut-keys": [r"The display server refused the surface"],
+    # A wrong password typed.
+    "sign-in": [r"Sign-in refused for \w+: wrong password"],
+    "sign-in-lock": [r"Unlock refused: wrong password"],
+}
+
+
+def log_problems(work, scanned, name):
+    """Distinct problem lines ("<log>: <line>") in logs not yet scanned, but for those `name` expects."""
+    expected = [re.compile(e) for e in EXPECTED.get(name, [])] + [OWN_DOING_RE]
+    found = []
+    for dirpath, _, files in os.walk(work):
+        for fn in files:
+            path = os.path.join(dirpath, fn)
+            if not fn.endswith(".log") or path in scanned:
+                continue
+            scanned.add(path)
+            seen = set()
+            with open(path, errors="replace") as f:
+                for line in f:
+                    line = re.sub(r"\x1b\[[0-9;]*m", "", line).strip()
+                    # (Not what's drawn on the screen, which --keep's dumps write out too.)
+                    if len(line) > 600 or line.startswith("[ui-dump]") or not PROBLEM_RE.fullmatch(line):
+                        continue
+                    key = re.sub(r"0x[0-9a-f]+|\d+", "#", line)
+                    if key in seen or any(e.search(line) for e in expected):
+                        continue
+                    seen.add(key)
+                    found.append(f"{os.path.relpath(path, work)}: {line[:160]}")
+    return found
+
+
 def sanitizer_reports(work, scanned):
     """Distinct sanitizer reports ("<log>: <first line>") in logs not yet scanned."""
     found = []
