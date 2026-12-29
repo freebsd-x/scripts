@@ -630,6 +630,13 @@ def s_files_path(work):
         wait_for(lambda: any(t.strip() == "/nowhere" for t in f.texts()), 5, f"what was typed to stay, to be put right: {f.texts()[:40]}")
         f.key(1)                                          # Esc: as it was
         at("Plans", "second.txt", "after a wrong path")
+        f.type("\\\\PC\\Photos")                          # a folder shared by a Windows PC: asked as whom
+        f.enter()
+        wait_for(lambda: {"A folder another computer shares", "PC", "Photos"} <= {t.strip() for t in f.texts()}, 5,
+                 f"the window for a shared folder, with its address: {f.texts()[:60]}")
+        f.key(1)
+        wait_for(lambda: "Photos" not in [t.strip() for t in f.texts()], 5, "the window to go")
+        at("Plans", "second.txt", "after a shared folder's address")
         f.type("sec")                                     # letters are still the filter's
         wait_for(lambda: "sec" in [t.strip() for t in f.texts()], 5, "the filter to have the letters")
         at("Plans", "second.txt", "filtered")
