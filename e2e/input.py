@@ -401,8 +401,9 @@ def s_shell_keyboard(work):
 
         # Super on its own: the launcher, and away again; in place of search if that's open.
         # (Start is 640x680 at the bottom left; only the taskbar's band is left when it's away.)
+        # (Its place, once it has come up into it: it used to stay 14 lower, where that begins.)
         LAUNCHER = 48
-        START = "640x680@14,338"
+        START = "640x680@14,324"
         def region():
             return re.findall(r"\[Shell\] Input region:.*", s.read_log("compositor"))[-1]
         def bare():
