@@ -3874,6 +3874,60 @@ def s_web_keeps_storage(work):
         site.close()
 
 
+def s_web_database(work):
+    """What a site keeps with IndexedDB is there after its page is closed, and what a transaction
+    that was given up did isn't; two pages of a site share it, and another address has its own.
+    In a file only the user can read; gone once cookies are cleared."""
+    page = (b"<!doctype html><title>Kept</title><body><script>const q = location.search; if ((localStorage.seen || '').includes(q)) throw 0; localStorage.seen = (localStorage.seen || '') + q; const no = (e) => console.log('db: failed ' + e);"
+            b"const r = indexedDB.open('notes', 2);"
+            b"r.onupgradeneeded = (e) => { console.log('db: made from ' + e.oldVersion); r.result.createObjectStore('visits', { keyPath: 'id', autoIncrement: true }).createIndex('who', 'who'); };"
+            b"r.onerror = () => no(r.error); r.onsuccess = () => { const db = r.result, t = db.transaction('visits', 'readwrite'), s = t.objectStore('visits');"
+            b" s.add({ who: '\\uAC00', when: new Date(5), what: new Uint8Array([1, 2, 3]) }); t.onabort = () => no(t.error);"
+            b" t.oncomplete = () => { const u = db.transaction('visits', 'readwrite'); u.objectStore('visits').add({ who: 'nobody' }).onsuccess = () => u.abort();"
+            b"  u.onabort = () => { const q = db.transaction('visits').objectStore('visits').index('who').getAll('\\uAC00'), a = q.transaction.objectStore('visits').count();"
+            b"   a.onsuccess = () => { const l = q.result.at(-1); console.log('db: ' + q.result.length + ' of ' + a.result + ', ' + l.id + ' ' + l.when.getTime() + ' ' + l.what.join('')); }; }; }; };</script>")
+    site = FakeWebServer(extra={f"/db?{c}": ("text/html", page) for c in "abcdefgh"})
+    said = lambda s, name: re.findall(r"db: ([^\n]*)", s.read_log(name))
+    visits = iter("abcdefgh")   # (each its own address, as in web-keeps-storage)
+    def visit(s, host, *want):
+        p = s.start("xwebview", [os.path.join(base.OUT, "xwebview"), f"http://{host}:{site.port}/db?{next(visits)}"])
+        wait_for(lambda: len(said(s, "xwebview")) >= len(want), 30, "the page's database")
+        check(said(s, "xwebview") == list(want), f"{host}: {said(s, 'xwebview')}, not {want}")
+        return p
+    def close(p):
+        p.terminate()
+        p.wait(timeout=10)
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-database") as s:
+            s.shell()
+            folder = data_of(s.home, "desktop", "site-databases")
+            close(visit(s, "localhost", "made from 0", "1 of 1, 1 5 123"))
+            first = visit(s, "localhost", "2 of 2, 2 5 123")                     # (the number given up is given again)
+            close(visit(s, "localhost", "3 of 3, 3 5 123"))                      # with the other still open
+            close(first)
+            close(visit(s, "127.0.0.1", "made from 0", "1 of 1, 1 5 123"))       # another site: its own
+            names = [n for n in os.listdir(folder) if not n.endswith(("-wal", "-shm", "-journal"))]
+            check(sorted(names) == sorted([f"http~localhost~{site.port}", f"http~127.0.0.1~{site.port}"]), f"files: {os.listdir(folder)}")
+            check(all(os.stat(os.path.join(folder, n)).st_mode & 0o077 == 0 for n in os.listdir(folder)) and os.stat(folder).st_mode & 0o077 == 0, "others may read what's kept")
+            b = MouseDriver(s, "browser", f"http://localhost:{site.port}/db?{next(visits)}")
+            wait_for(lambda: said(s, "browser"), 30, "the page in the Browser")
+            check(said(s, "browser") == ["4 of 4, 4 5 123"], f"in the Browser: {said(s, 'browser')}")
+            b.press("⋮")
+            b.press("Favourites")
+            menu_gone(b)
+            b.press("Settings")
+            b.press("Clear cookies")
+            wait_for(lambda: any("clears what sites saved" in t for t in b.texts()), 5, "being asked again")
+            b.press("Clear cookies")
+            wait_for(lambda: "[settings] cookies cleared" in s.read_log("browser"), 10, "cookies to be cleared")
+            check(os.listdir(folder) == [], f"left after clearing: {os.listdir(folder)}")
+            close(visit(s, "localhost", "made from 0", "1 of 1, 1 5 123"))
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_web_old_forms(work):
     """A form as older pages have it: its fields by their names, a list filled again by a script when
     another changes, and a field that's red while what's typed in it is wrong (:invalid), its note with it."""
