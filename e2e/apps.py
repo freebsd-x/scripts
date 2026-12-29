@@ -817,6 +817,20 @@ def s_code(work):
         d.press("\u25b8")
         shows(d, "return missing;", "the block again")
 
+        # A terminal below: the person's shell, in the project's folder; it ends with `exit`.
+        d.press("Terminal")
+        time.sleep(1.5 * base.TIME_SCALE)
+        d.type("echo $((40+2))-$(basename $PWD)")
+        d.enter()
+        shows(d, "42-Hello", "what was typed to the shell answered")
+        d.press("Terminal")
+        wait_for(lambda: not any("42-Hello" in t for t in d.texts()), 5, "the terminal out of the way")
+        d.press("Terminal")
+        shows(d, "42-Hello", "the same shell again")
+        d.type("exit")
+        d.enter()
+        wait_for(lambda: not any("42-Hello" in t for t in d.texts()), 5, "the panel gone with its shell")
+
         d.press("Build")
         shows(d, "Do you trust", "the question before anything runs")
         dialog_cancel(d)
