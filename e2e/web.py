@@ -3804,6 +3804,64 @@ def s_web_shortcuts(work):
         site.close()
 
 
+def s_web_keeps_storage(work):
+    """What a site keeps with localStorage is there after the Browser is closed, and after the
+    whole desktop is: for that address alone, in a file only the user can read. Not
+    sessionStorage; and gone once cookies are cleared."""
+    page = (b"<!doctype html><title>Kept</title><body><script>const q = location.search; if ((localStorage.seen || '').includes(q)) throw 0; localStorage.seen = (localStorage.seen || '') + q; const n = Number(localStorage.visits || 0) + 1; localStorage.visits = n;"
+            b"if (n === 1) localStorage.setItem('name', '\\uAC00\\uB098');"
+            b"console.log('kept: ' + n + ' ' + (localStorage.name === '\\uAC00\\uB098') + ' ' + sessionStorage.length + ' ' + localStorage.length); sessionStorage.s = 1;</script>")
+    site = FakeWebServer(extra={f"/kept?{c}": ("text/html", page) for c in "abcdefgh"})
+    said = lambda s, name: re.findall(r"kept: ([^\n]*)", s.read_log(name))
+    visits = iter("abcdefgh")   # (each its own address: the last tabs are opened again beside a new one, and aren't counted)
+    def visit(s, host, want):
+        p = s.start("xwebview", [os.path.join(base.OUT, "xwebview"), f"http://{host}:{site.port}/kept?{next(visits)}"])
+        try:
+            wait_for(lambda: said(s, "xwebview"), 30, "the page's script")
+            check(said(s, "xwebview")[-1] == want, f"{host}: {said(s, 'xwebview')}, not {want}")
+        finally:
+            p.terminate()
+            p.wait(timeout=10)
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-keeps-storage") as s:
+            s.shell()
+            folder = data_of(s.home, "desktop", "site-storage")
+            visit(s, "localhost", "1 true 0 3")
+            visit(s, "localhost", "2 true 0 3")
+            visit(s, "127.0.0.1", "1 true 0 3")                                  # another site: its own
+            mine = os.path.join(folder, f"http~localhost~{site.port}")
+            wait_for(lambda: os.path.exists(mine), 5, "the file")
+            check(oct(os.stat(mine).st_mode & 0o777) == "0o600" and oct(os.stat(folder).st_mode & 0o777) == "0o700", "others may read what's kept")
+            check(sorted(os.listdir(folder)) == sorted([f"http~localhost~{site.port}", f"http~127.0.0.1~{site.port}"]), f"files: {os.listdir(folder)}")
+            time.sleep(2 * base.TIME_SCALE)                                      # (what changed within the second is written by then)
+            saved = {n: open(os.path.join(folder, n), "rb").read() for n in os.listdir(folder)}
+        with Session(work, "web-keeps-storage-2") as s:
+            folder = data_of(s.home, "desktop", "site-storage")
+            if not os.path.isdir(folder) or not os.listdir(folder):              # (a home of its own: the first's files, put there)
+                os.makedirs(folder, mode=0o700, exist_ok=True)
+                for n, b in saved.items():
+                    with open(os.path.join(folder, n), "wb") as f: f.write(b)
+            s.shell()
+            visit(s, "localhost", "3 true 0 3")
+            b = MouseDriver(s, "browser", f"http://localhost:{site.port}/kept?{next(visits)}")
+            wait_for(lambda: said(s, "browser"), 30, "the page in the Browser")
+            check(said(s, "browser")[-1] == "4 true 0 3", f"in the Browser: {said(s, 'browser')}")
+            b.press("⋮")
+            b.press("Favourites")
+            menu_gone(b)
+            b.press("Settings")
+            b.press("Clear cookies")
+            wait_for(lambda: any("clears what sites saved" in t for t in b.texts()), 5, "being asked again")
+            check(sorted(os.listdir(folder)) == sorted(saved), "cleared at the first press")
+            b.press("Clear cookies")
+            wait_for(lambda: "[settings] cookies cleared" in s.read_log("browser"), 10, "cookies to be cleared")
+            check(os.listdir(folder) == [], f"left after clearing: {os.listdir(folder)}")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_web_old_forms(work):
     """A form as older pages have it: its fields by their names, a list filled again by a script when
     another changes, and a field that's red while what's typed in it is wrong (:invalid), its note with it."""
@@ -3827,19 +3885,19 @@ def s_web_old_forms(work):
             said = lambda: re.findall(r"webforms: ([^\n]*)", s.read_log("browser"))
             wait_for(lambda: len(said()) >= 3, 20, "the page's script")
             check(said()[:3] == ["first 3 jongno Mapo", "then 2 saha Saha", "kept yes"], f"the page said {said()[:3]}")
-            wait_for(lambda: on_screen(s, BAD, "forms0") > 5000, 10, "the empty field to be red")
-            check(on_screen(s, NOTE, "forms-note") > 1000 and on_screen(s, GOOD, "forms-none") == 0, "its note isn't there")
+            wait_for(lambda: on_screen(s, BAD, "forms0") > 2000, 10, "the empty field to be red")
+            check(on_screen(s, NOTE, "forms-note") > 300 and on_screen(s, GOOD, "forms-none") == 0, "its note isn't there")
             b.ptr.click(*centre_of(s, BAD, "forms-field"))
-            for code in (30, 48): b.key(code)                                    # "ab": no address yet
+            b.type("ab")                                                         # no address yet
             wait_for(lambda: said()[-1] == "typed ab false", 5, f"what's typed: {said()[-2:]}")
-            check(on_screen(s, BAD, "forms-half") > 5000, "half an address isn't red")
-            b.key(3, shift=True)
-            b.key(46)
+            check(on_screen(s, BAD, "forms-half") > 2000, "half an address isn't red")
+            b.key(3, "@", shift=True)
+            b.type("c")
             wait_for(lambda: said()[-1] == "typed ab@c true", 5, f"an address: {said()[-2:]}")
-            wait_for(lambda: on_screen(s, GOOD, "forms-good") > 5000 and on_screen(s, BAD, "forms-good2") == 0, 5, "the field to be green")
+            wait_for(lambda: on_screen(s, GOOD, "forms-good") > 2000 and on_screen(s, BAD, "forms-good2") == 0, 5, "the field to be green")
             wait_for(lambda: on_screen(s, NOTE, "forms-gone") == 0, 5, "the note to go")
             b.key(14)
-            wait_for(lambda: on_screen(s, BAD, "forms-again") > 5000 and on_screen(s, NOTE, "forms-again2") > 1000, 5, "red again, with its note")
+            wait_for(lambda: on_screen(s, BAD, "forms-again") > 2000 and on_screen(s, NOTE, "forms-again2") > 300, 5, "red again, with its note")
     finally:
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
         site.close()

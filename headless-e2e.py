@@ -290,6 +290,7 @@ SCENARIOS = {
     "web-editor-paste": s_web_editor_paste,
     "web-caret-steps": s_web_caret_steps,
     "web-old-forms": s_web_old_forms,
+    "web-keeps-storage": s_web_keeps_storage,
     "web-copy-button": s_web_copy_button,
     "webpdf": s_webpdf,
     "webprint": s_webprint,
