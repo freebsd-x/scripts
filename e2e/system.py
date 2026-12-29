@@ -1496,6 +1496,7 @@ def s_remote_viewer(work):
                     f.write("%d %d\n" % small)
                 os.replace(r.size_file + ".new", r.size_file)
                 ask(sized, size, 1)
+                r.settings.press("Display")                       # (drawn again, as a screen of a new size is)
                 check(struct.unpack(">BxHHHHHi", exactly(sized, 16)) == (0, 1, 0, 0, *small, -223), "it isn't told the screen's new size")
                 ask(sized, small, 1)                              # (what's new: all of it, as it has none of it)
                 check(struct.unpack(">BxHHHHHi", exactly(sized, 16)) == (0, 1, 0, 0, *small, 0), "after the new size, not all of the new screen")
@@ -1509,6 +1510,24 @@ def s_remote_viewer(work):
                 exactly(plain, small[0] * small[1] * 4)
                 check(sign_in(late, r.password) == small, "one who comes after isn't told the new size")
             plain.close()
+
+            # A still screen, with a visitor waiting for what's new: no pictures of it are
+            # taken meanwhile (they were, twenty a second). And what then changes comes.
+            with contextlib.closing(r.visitor()) as still:
+                now = sign_in(still, r.password)
+                codings(still, 0)
+                ask(still, now, 0)
+                check(struct.unpack(">BxHHHHHi", exactly(still, 16)) == (0, 1, 0, 0, *now, 0), "not the whole screen for the one who waits")
+                exactly(still, now[0] * now[1] * 4)
+                ask(still, now, 1)
+                taken = lambda: r.s.read_log("compositor").count("captureToShm:")
+                time.sleep(1.5)
+                before = taken()
+                time.sleep(3.0)
+                check(taken() - before <= 12, f"{taken() - before} pictures of a still screen were taken in three seconds")
+                r.settings.press("Remote Desktop")
+                kind, count = struct.unpack(">BxH", exactly(still, 4))
+                check(kind == 0 and count >= 1, "after a still while, what changes doesn't come")
         r.turn(0)
 
 
