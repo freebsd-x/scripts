@@ -1275,6 +1275,87 @@ def s_web_clearkey(work):
         site.close()
 
 
+def s_web_camera(work):
+    """A page has the camera once the user allows its site: asked once, its pictures move in a
+    <video> and can be read from a canvas; a frame gets none, and there's no microphone; it's
+    off with the page's stop(), and as another page is shown."""
+    page = b"""<!doctype html><title>Camera page</title><body style="margin:0;background:#dcd2be">
+        <video id=v autoplay playsinline style="display:block;width:640px;height:480px;margin-top:120px"></video>
+        <iframe src="/framed" style="width:20px;height:20px;border:0"></iframe>
+        <script>
+        const say = m => console.log(m + ';'), D = navigator.mediaDevices;
+        window.onmessage = e => say('frame ' + e.data);
+        const look = () => { const c = document.createElement('canvas'); c.width = 64; c.height = 48; const x = c.getContext('2d');
+                             x.drawImage(v, 0, 0, 64, 48); return Array.from(x.getImageData(0, 0, 64, 48).data); };
+        (async () => {
+          await D.getUserMedia({audio: true}).catch(e => say('sound ' + e.name));
+          let s;
+          try { s = await D.getUserMedia({video: {facingMode: 'user'}}); } catch (e) { return say('refused ' + e.name); }
+          say('given ' + s.getTracks()[0].readyState);
+          v.srcObject = s;
+          v.onplaying = async () => {
+            v.onplaying = null;
+            say('playing ' + v.videoWidth + 'x' + v.videoHeight);
+            const a = look();
+            await new Promise(r => setTimeout(r, 1500));
+            const b = look();
+            say('lit ' + (a.filter((x, i) => i % 4 < 3 && x > 40).length > 1000) + ' moved ' + (a.filter((x, i) => Math.abs(x - b[i]) > 20).length > 10));
+            const again = await D.getUserMedia({video: true});
+            say('again ' + again.active);
+            s.getTracks()[0].stop(); again.getTracks()[0].stop();
+            say('stopped');
+            const last = await D.getUserMedia({video: true});
+            say('on once more');
+          };
+        })();
+        </script>"""
+    framed = b"<script>navigator.mediaDevices.getUserMedia({video: true}).then(() => parent.postMessage('had it', '*'), e => parent.postMessage(e.name, '*'))</script>"
+    site = FakeWebServer(extra={"/camera": ("text/html", page), "/framed": ("text/html", framed), "/other": ("text/html", b"<title>Other</title>Nothing here")})
+    here = f"127.0.0.1:{site.port}"
+    os.environ["FBX_TEST_CAMERA"] = os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+    try:
+        granted = data_of(os.path.join(work, "web-camera", "home"), "desktop", "app-permissions")   # (the desktop's own asking is s_consent's)
+        os.makedirs(os.path.dirname(granted), exist_ok=True)
+        with open(granted, "w") as f:
+            f.write("com.freebsdx.browser - 1 - - - -\n")
+        with Session(work, "web-camera") as s:
+            s.shell()
+            log = lambda: s.read_log("browser")
+            asked = lambda: log().count("[camera] asking about ")
+            running = lambda: subprocess.run(["pgrep", "-P", str(s.procs[0].pid), "-x", "ffmpeg"], capture_output=True).returncode == 0
+            b = MouseDriver(s, "browser", f"http://{here}/camera")
+            wait_for(lambda: f"[camera] asking about {here}" in log(), 20, "the question, with the site's name")
+            wait_for(lambda: "sound NotFoundError;" in log() and "frame NotAllowedError;" in log(), 10, "no sound, and none for the frame")
+            time.sleep(1.0 * base.TIME_SCALE)
+            check(not running() and "given" not in log(), "the camera was on before the user said")
+            on_screen(s, (0, 0, 0), "webcam-question")     # (kept: how the question looks)
+            b.press("Allow")
+            wait_for(lambda: "given live;" in log(), 15, "the camera, once allowed")
+            wait_for(lambda: "playing 640x480;" in log(), 10, "its pictures")
+            on_screen(s, (0, 0, 0), "webcam-on")
+            wait_for(lambda: "lit true moved true;" in log(), 10, "pictures that move, read from a canvas")
+            wait_for(lambda: "on once more;" in log(), 15, "the camera again after it was let go of")
+            check("again true;" in log() and "stopped;" in log(), "a second stream")
+            check(asked() == 1, f"asked {asked()} times")
+            check("Camera page" in s.read_log("compositor"), "the title")
+            b.key(38, ctrl=True)                           # Ctrl+L: another page
+            b.type(f"{here}/other")
+            b.enter()
+            wait_for(lambda: "/other" in site.requests, 15, "the other page")
+            wait_for(lambda: not running(), 10, "the camera to go off with its page")
+            b.close()
+            # Allowed the last time: not asked again, in a new Browser too.
+            b = AppDriver(s, "browser", f"http://{here}/camera")
+            wait_for(lambda: "on once more;" in log(), 30, "the camera for a site that was allowed")
+            check(asked() == 0, "asked about a site that was allowed")
+            check(running(), "the camera's on")
+            b.close()
+    finally:
+        for k in ("FBX_TEST_CAMERA", "FBX_TEST_WEB_LOCAL"):
+            os.environ.pop(k, None)
+        site.close()
+
+
 def s_webaudio(work):
     """A page's sound with no pictures plays: an <audio> element the page's button plays is
     heard, its time moves on and it ends; and one a script makes (new Audio) is heard too.
