@@ -186,9 +186,9 @@ def s_workspaces(work):
         wait_for(lambda: not seen(), 5, "a click on 2 to go there")
         wait_for(lambda: numbers() == ["2", "3"], 5, "the same numbers")
 
-        # A file opened in it, or its icon clicked, goes to where the window is.
-        launch_with_file("com.freebsdx.imageviewer", red)
-        wait_for(seen, 10, "the viewer brought up from another workspace")
+        # Its icon on the taskbar goes to where the window is.
+        bar.ptr.click(*control_at(s, bar, "Image Viewer, open"))
+        wait_for(seen, 10, "the viewer's icon to go to its workspace")
         calc.terminate()
         wait_for(lambda: numbers() == ["3"], 8, f"the second's number to go with its window: {numbers()}")
 
