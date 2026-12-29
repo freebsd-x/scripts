@@ -2968,6 +2968,59 @@ def _terminal_exit(work):
         term.c.close()
 
 
+def s_terminal_tabs(work):
+    """The Terminal's tabs by the keyboard, and a closed tab stays closed: Ctrl+Tab and
+    Ctrl+Page Down go to the next (round from the last), Ctrl+Shift+Tab and Ctrl+Page Up to
+    the one before; Ctrl+Shift+W closes the tab and ends its session, so a Terminal started
+    again has only what was left. (A closed tab was only detached: every one came back, tab
+    after tab, at each start.)"""
+    saved_shell = os.environ.get("SHELL")
+    os.environ["SHELL"] = "/bin/sh"
+    try:
+        with Session(work, "terminal-tabs") as s:
+            term = AppDriver(s, "terminal")
+            tabs = lambda t=None: sorted(x.strip() for x in (t or term).texts() if re.fullmatch(r"session-\d+", x.strip()))
+            said = lambda word: word in [t.strip() for t in term.texts()]
+            def here(word):          # what the tab that has the keys says
+                term.type(f"echo {word}")
+                term.enter()
+                wait_for(lambda: said(word), 5 * base.TIME_SCALE, f"'{word}' typed in a tab")
+            here("one1")
+            for n in (2, 3):
+                term.key(49, "N", shift=True, ctrl=True)
+                wait_for(lambda: len(tabs()) == n, 5 * base.TIME_SCALE, f"tab {n}")
+                here(f"tab{n}{n}")
+            check(said("tab33") and not said("one1"), "the third tab isn't the one shown")
+            for code, shift, shows, what in ((15, False, "one1", "Ctrl+Tab from the last goes round to the first"),
+                                             (15, False, "tab22", "Ctrl+Tab goes to the next"),
+                                             (15, True, "one1", "Ctrl+Shift+Tab goes to the one before"),
+                                             (15, True, "tab33", "Ctrl+Shift+Tab from the first goes round to the last"),
+                                             (104, False, "tab22", "Ctrl+Page Up goes to the one before"),
+                                             (109, False, "tab33", "Ctrl+Page Down goes to the next")):
+                term.key(code, "", shift=shift, ctrl=True)
+                wait_for(lambda: said(shows), 5 * base.TIME_SCALE, what)
+                check(sum(said(w) for w in ("one1", "tab22", "tab33")) == 1, f"{what}: more than one tab's text shows")
+            check(len(tabs()) == 3, f"moving between tabs changed them: {tabs()}")
+            # The tab shown (the third) closed by its keys: its session is ended.
+            term.key(17, "W", shift=True, ctrl=True)
+            wait_for(lambda: len(tabs()) == 2, 5 * base.TIME_SCALE, f"the closed tab to go ({tabs()})")
+            wait_for(lambda: "Session 3 ended" in s.read_log("compositor") or "Destroyed session 3" in s.read_log("compositor"),
+                     5 * base.TIME_SCALE, "the closed tab's session to end")
+            here("left4")                                           # another tab has the keys
+            # A second Terminal sees the two that are left, not three.
+            other = AppDriver(s, "terminal")
+            wait_for(lambda: len(tabs(other)) >= 1, 5 * base.TIME_SCALE, "the second Terminal's tabs")
+            time.sleep(1.0 * base.TIME_SCALE)
+            check(tabs(other) == ["session-1", "session-2"], f"a Terminal started again shows {tabs(other)}")
+            other.close()
+            term.close()
+    finally:
+        if saved_shell is None:
+            del os.environ["SHELL"]
+        else:
+            os.environ["SHELL"] = saved_shell
+
+
 def s_terminal_clipboard(work):
     """Copy and paste in the Terminal: a line selected (three clicks) is copied by
     Ctrl+Shift+C and pasted back by Ctrl+Shift+V; Ctrl+C is the program's ^C even with a
