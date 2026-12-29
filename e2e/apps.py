@@ -812,6 +812,10 @@ def s_code(work):
         d.press("main.c")
         shows(d, "return missing;", "the file")
         shows(d, "Ln 1, Col 1", "where the caret is")
+        d.press("\u25be")                                         # the arrow beside a block folds it away
+        wait_for(lambda: not any("return missing;" in t for t in d.texts()), 5, "the block folded")
+        d.press("\u25b8")
+        shows(d, "return missing;", "the block again")
 
         d.press("Build")
         shows(d, "Do you trust", "the question before anything runs")
