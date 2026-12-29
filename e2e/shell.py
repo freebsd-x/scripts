@@ -2867,10 +2867,22 @@ def s_installer(work):
                     time.sleep(0.2 * base.TIME_SCALE)
                 if t:
                     a.type(t)
+                if i == 1:
+                    # The sign-in name made of the full one can be emptied, and another typed.
+                    check("sam" in a.texts(), f"no sign-in name from the full one: {a.texts()}")
+                    for _ in range(4):
+                        a.key(14)
+                    wait_for(lambda: "sam" not in a.texts(), 4, "the sign-in name emptied")
+                    time.sleep(0.5 * base.TIME_SCALE)
+                    check("sam" not in a.texts(), "the emptied sign-in name came back")
+                    a.type("lee7")
+                    wait_for(lambda: "lee7" in a.texts(), 4, "a sign-in name of one's own")
             a.press("Next")
             shows("Step 4 of 5")
             time.sleep(0.5 * base.TIME_SCALE)
-            a.type("seoul")
+            # By its country, chosen as it's typed.
+            a.type("korea")
+            shows("the time in Seoul")
             a.key(28, "\r")
             shows("the time in Seoul")
             shows("own clock keeps local time")
@@ -2960,7 +2972,7 @@ def s_installer(work):
 
             got = dict(l.split("=", 1) for l in open(said).read().splitlines())
             want = {"disk": "nda0", "disk_bytes": "256060514304", "disk_model": "Made-up Disk 256", "disk_serial": "FBX0001",
-                    "login": "sam", "full_name": "Sam Lee", "root_password": "0",
+                    "login": "lee7", "full_name": "Sam Lee", "root_password": "0",
                     "hostname": "freebsd-x", "keyboard": "us", "locale": "en_US.UTF-8", "timezone": "Asia/Seoul", "clock_local": "0", "disk_password": "battery staple"}
             check({k: got.get(k) for k in want} == want, f"the answers: {got}")
             check(got["password_hash"].startswith("$6$") and len(got["password_hash"]) > 90, "the password's hash")
