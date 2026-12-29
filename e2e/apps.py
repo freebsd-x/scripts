@@ -3127,7 +3127,7 @@ def s_terminal_paste(work):
             t = AppDriver(s, "terminal")
             lines = lambda: [x.strip() for x in t.texts()]
             text = "".join(f"{n:07d}\n" for n in range(12000))       # 96 000 bytes
-            whole = hashlib.md5(text.encode()).hexdigest()
+            whole = hashlib.md5(text.replace("\n", "\r").encode()).hexdigest()   # (each line's end is pasted as Enter)
             with open(os.path.join(s.home, "long.txt"), "w") as f: f.write(text)
             # (OSC 52: a program puts it on the clipboard. The marks are split, so that the
             # line as typed doesn't have them.)
