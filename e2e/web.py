@@ -2466,6 +2466,48 @@ def s_tab_close(work):
         site.close()
 
 
+def s_tabs_at_once(work):
+    """Several tabs opened quickly from one page, while the first is still on its way to the
+    front: that one comes in front and the rest go behind it. (Each of the rest came up by
+    itself five seconds later, a window of its own over the others.)"""
+    GREEN, BLUE = (40, 180, 60), (40, 40, 220)
+    rgb = lambda c: "rgb(%d,%d,%d)" % c
+    one = ("<!doctype html><title>Tab One</title><body style='margin:0'>"
+           f"<a href=/two target=_blank style='display:block;height:600px;background:{rgb(GREEN)}'>two</a>").encode()
+    two = f"<!doctype html><title>Tab Two</title><body style='margin:0;height:100vh;background:{rgb(BLUE)}'>".encode()
+    site = FakeWebServer(extra={"/one": ("text/html", one), "/two": ("text/html", two)})
+    browser = os.path.join(base.OUT, "browser")
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "tabs-at-once") as s:
+            s.start("xshell", [os.path.join(base.OUT, "xshell")])
+            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            time.sleep(2.0 * base.TIME_SCALE)
+            tabs = lambda: len(session_pids(browser))
+            b = MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/one")
+            wait_for(lambda: on_screen(s, GREEN, "ta0") > 20000, 20, "the first page")
+            b.ptr.to(660, 186 + 200)
+            time.sleep(0.2)
+            for _ in range(4):
+                for down in (1, 0):
+                    b.ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, INPUT_MOUSE_BUTTON, BTN_LEFT, down, 0, 0)))
+                    time.sleep(0.03)
+            wait_for(lambda: on_screen(s, BLUE, "ta1") > 20000, 20, "a new tab in front")
+            opened = tabs()
+            check(opened >= 3, f"several tabs opened: {opened}")
+            time.sleep(7.0)                                     # (past the five seconds a window is held)
+            log = s.read_log("compositor")
+            check("handoff that didn't come" not in log, "no tab was left waiting for its place")
+            check(on_screen(s, BLUE, "ta2") > 20000, "the new tab is still in front")
+            b.key(2, ctrl=True)                                 # Ctrl+1: the first page
+            wait_for(lambda: on_screen(s, GREEN, "ta3") > 20000, 10, "the first tab in front")
+            check(on_screen(s, BLUE, "ta4") < 2000, "no other window beside it")
+            check(tabs() == opened, f"every tab still there: {tabs()} of {opened}")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_tab_menu(work):
     """The right button on a tab opens its menu: New tab, Reopen closed tab, Close tab and,
     with more than one tab, Close other tabs. Close tab closes the tab it was opened on, in

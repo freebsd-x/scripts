@@ -283,6 +283,7 @@ SCENARIOS = {
     "tab-crash": s_tab_crash,
     "tab-keys": s_tab_keys,
     "tab-menu": s_tab_menu,
+    "tabs-at-once": s_tabs_at_once,
     "tab-session": s_tab_session,
     "homepage": s_homepage,
     "unseen-apps": s_unseen_apps,
