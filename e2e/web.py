@@ -1408,7 +1408,8 @@ addEventListener("mousedown", () => document.documentElement.requestFullscreen()
               f"moving it changed its size: {first} to {moved}")
 
         # A double click there maximizes it, over the taskbar's top at most, and another undoes that.
-        mouse.double_click(grab + 60, bar + 50)
+        # (Where the window is now: it follows from a few pixels after the drag began.)
+        mouse.double_click(moved[0] + (moved[2] - moved[0]) * 3 // 4, moved[1] - CHROMIUM_BUTTONS)
         big = rests("a double click on its title bar to maximize it", lambda a: a[0] == 0 and a[2] == W)
         check(moved[3] < big[3] < H, f"maximized, the page is at {big}")
         check(big[1] < first[1] - 28 or big[1] < 100, f"maximized, there's something above its title bar: {big}")
