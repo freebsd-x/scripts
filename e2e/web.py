@@ -2850,7 +2850,7 @@ def s_web_name(work):
 
 
 def s_tabs_wait(work):
-    """The tabs from last time load once they're looked at: at once, six shops' took most of
+    """The tabs opened again after a sudden end load once they're looked at: at once, six shops' took most of
     the machine. Those that wait have their address for a title, and are still in the session."""
     RED, BLUE, GREEN = (200, 40, 40), (40, 70, 200), (40, 170, 70)
     page = lambda title, c: ("text/html", f"<!doctype html><title>{title}</title><body style='margin:0;background:rgb({c})'>".encode())
@@ -2866,7 +2866,8 @@ def s_tabs_wait(work):
             with open(session, "w") as f:
                 f.write("xweb-session 1\n" + "".join(f"{len(st)}\n{st}" for st in states))
             asked = lambda: [r for r in site.requests if r in ("/apple", "/banana", "/cherry")]
-            b = AppDriver(s, "browser")
+            b = MouseDriver(s, "browser")
+            b.press("Restore", 15)
             wait_for(lambda: on_screen(s, RED, "tw1") > 20000, 20, "the first tab")
             wait_for(lambda: len(session_pids(exe)) == 3, 20, "a process for each tab")
             time.sleep(4.0 * base.TIME_SCALE)           # (longer than they look before they load)
@@ -2881,7 +2882,8 @@ def s_tabs_wait(work):
             check(kill_session(exe) >= 3, "the tabs' processes")
             wait_for(lambda: not session_pids(exe), 15, "the tabs' processes to end")
             b.c.close()
-            b = AppDriver(s, "browser")
+            b = MouseDriver(s, "browser")
+            b.press("Restore", 15)
             wait_for(lambda: len(session_pids(exe)) == 3, 20, "three tabs again")
             time.sleep(2.0 * base.TIME_SCALE)
             b.key(4, ctrl=True)                         # Ctrl+3
@@ -3544,7 +3546,7 @@ def s_web_private_log(work):
 
 def s_homepage(work):
     """The Home button opens the New tab page, or the page picked in Settings ("This page");
-    the Browser starts with the tabs it had, or with the home page if that's picked. Both
+    the Browser starts with a New tab, or with the home page if that's picked. Both
     are kept for the next start."""
     RED, GREEN = (200, 40, 40), (40, 180, 90)
     page = lambda c: f"<!doctype html><title>P</title><body style='margin:0;background:rgb({c})'>".encode()
@@ -3591,12 +3593,13 @@ def s_homepage(work):
             b.key(102, alt=True)
             shows(GREEN, "the home page picked")
 
-            # The next start: the tabs it had, until the home page is picked for that.
+            # The next start: a New tab, until the home page is picked for that.
             goes(b, "/red")
             shows(RED, "another page again")
             ends(b)
             b = MouseDriver(s, "browser")
-            shows(RED, "the tab from last time")
+            wait_for(lambda: "New tab" in [t.strip() for t in b.texts()], 15, "a New tab at the start")
+            check(on_screen(s, RED, "hp-new") < 100, "not the page from last time")
             settings(b)
             b.press("The home page")
             b.key(1)
@@ -3647,9 +3650,9 @@ def s_viewsource(work):
 
 def s_tab_session(work):
     """The Browser's tabs kept for later, as in Edge: a tab closed with Ctrl+W comes back
-    with Ctrl+Shift+T, its history too; the tabs open when the Browser ends come back
-    when it starts on its own, in their order; started with an address, it opens with
-    them behind it. Alt+D goes to the address field; Esc there puts the page's address back."""
+    with Ctrl+Shift+T, its history too. Closed by the user, the Browser starts with a New tab
+    the next time; ended suddenly, it asks whether to open the tabs it had, in their order,
+    and still asks after going to another page. Alt+D goes to the address field; Esc there puts the page's address back."""
     RED, BLUE, GREEN = (200, 40, 40), (40, 70, 200), (40, 170, 70)
     page = lambda title, c: (f"<!doctype html><title>{title}</title><body style='margin:0;background:rgb({c})'>"
                              "<div style='height:2000px'></div>").encode()
@@ -3699,40 +3702,68 @@ def s_tab_session(work):
             wait_for(lambda: on_screen(s, BLUE, "ts3") > 20000, 20, "the closed tab back")
             wait_for(lambda: b"/banana" in session(), 5, "it in the session again")
 
-            # The window closes (no tab closed by itself): both come back on a start of its own.
-            # (Started again soon after: the tabs just ended, though the compositor may not
-            # have let go of them yet, aren't another Browser open.)
-            check(kill_session(os.path.join(base.OUT, "browser")) >= 2, "the two tabs' processes")
-            # Ended, not a while: under load a tab takes more than a moment to.
-            wait_for(lambda: not session_pids(os.path.join(base.OUT, "browser")), 15, "the tabs' processes to end")
-            b.c.close()
-            b = AppDriver(s, "browser")
-            shown = lambda: [t.strip() for t in b.texts()]
+            exe = os.path.join(base.OUT, "browser")
+            asks = lambda: any(t.startswith("The Browser ended suddenly") for t in shown())
+
+            def ended_suddenly(n):
+                """All its processes at once, as in a crash; and it's started again."""
+                check(kill_session(exe, signal.SIGKILL) >= n, f"the {n} tabs' processes")
+                wait_for(lambda: not session_pids(exe), 15, "the tabs' processes to end")
+                b.c.close()
+
+            # Ended suddenly: a New tab, with the question; both come back, in their order.
+            ended_suddenly(2)
+            b = MouseDriver(s, "browser")
+            wait_for(lambda: asks() and "New tab" in shown(), 20, f"the question over a New tab: {shown()[:20]}")
+            check("The Browser ended suddenly. Open the 2 tabs you had open?" in shown(), f"how many: {shown()[:20]}")
+            time.sleep(1.0 * base.TIME_SCALE)
+            on_screen(s, RED, "ts-asks")                        # (a picture, to look at)
+            check(len(session_pids(exe)) == 1, "nothing opened before the answer")
+            # (Not answered, and ended suddenly again: they're still there to ask about.)
+            ended_suddenly(1)
+            b = MouseDriver(s, "browser")
+            wait_for(asks, 20, f"the question again: {shown()[:20]}")
+            b.press("Restore")
             wait_for(lambda: on_screen(s, RED, "ts4") > 20000, 20, "the first tab back, in front")
-            wait_for(lambda: len(session_pids(os.path.join(base.OUT, "browser"))) >= 2, 20, "the second tab's process")
+            wait_for(lambda: len(session_pids(exe)) == 2, 20, "the second tab's process, and no New tab left")
+            check(not asks(), "the question went")
             time.sleep(2.0 * base.TIME_SCALE)
             b.key(3, ctrl=True)                                 # Ctrl+2: the second, as it was
             wait_for(lambda: on_screen(s, BLUE, "ts5") > 20000, 15, "the second tab back, second")
 
-            # Started with an address while they're open: they stay, it's a new start's only.
-            check(kill_session(os.path.join(base.OUT, "browser")) >= 2, "the tabs' processes again")
-            wait_for(lambda: not session_pids(os.path.join(base.OUT, "browser")), 15, "the tabs' processes to end")
+            # Started with an address: it opens, with the question; "No, thanks" ends that.
+            ended_suddenly(2)
+            b = MouseDriver(s, "browser", u("/cherry"))
+            wait_for(lambda: on_screen(s, GREEN, "ts6") > 20000, 20, "the address it was started with")
+            wait_for(asks, 10, f"the question there too: {shown()[:20]}")
+            b.press("No, thanks")
+            wait_for(lambda: not asks(), 5, "the question to go")
+            wait_for(lambda: b"/apple" not in session() and b"/cherry" in session(), 5, f"only the page open kept: {session()[:200]!r}")
+            check(len(session_pids(exe)) == 1, "no tab opened")
+
+            # Closed by the user (its close button): nothing to come back to, or to ask about.
+            w, _ = b.size()
+            b.ptr.click(b.ox + w - 23, b.oy - 14)
+            wait_for(lambda: not session_pids(exe), 15, "the Browser to close")
             b.c.close()
-            b = AppDriver(s, "browser", u("/cherry"))
-            shown = lambda: [t.strip() for t in b.texts()]
-            wait_for(lambda: on_screen(s, GREEN, "ts6") > 20000, 20, "the address it was started with, in front")
-            wait_for(lambda: len(session_pids(os.path.join(base.OUT, "browser"))) >= 3, 20, "the session's tabs with it")
-            time.sleep(2.0 * base.TIME_SCALE)
-            b.key(3, ctrl=True)                                 # after it, in their order
-            wait_for(lambda: on_screen(s, RED, "ts7") > 20000, 15, "the session's first tab, second")
-            b.key(4, ctrl=True)
-            wait_for(lambda: on_screen(s, BLUE, "ts8") > 20000, 15, "the session's second tab, third")
-            kill_session(os.path.join(base.OUT, "browser"))
-            b.c.close()
+            check(b"/cherry" not in session(), f"nothing kept: {session()[:200]!r}")
+            b = MouseDriver(s, "browser")
+            wait_for(lambda: "New tab" in shown(), 20, f"a New tab: {shown()[:12]}")
+            time.sleep(1.5 * base.TIME_SCALE)
+            check(not asks(), "no question after closing it")
+            b.key(20, ctrl=True, shift=True)                    # Ctrl+Shift+T: the closed window's page, though
+            wait_for(lambda: on_screen(s, GREEN, "ts7") > 20000, 20, "the page closed with the window")
+            wait_for(lambda: b"/cherry" in session(), 5, "it's in the session")
 
             # Another program asks for the session: refused.
             r = call("com.freebsdx.Fetch", 0x13, b"\0" * 256)
             check(r is None or struct.unpack("<i", r[44:48])[0] != 0, "another program got the session")
+
+            # The desktop ended as asked, with the Browser open: no sudden end either.
+            s.procs[0].send_signal(signal.SIGTERM)
+            s.procs[0].wait(20)
+            check(b"/cherry" not in session(), f"nothing kept when the desktop ends: {session()[:200]!r}")
+            b.c.close()
     finally:
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
         site.close()
