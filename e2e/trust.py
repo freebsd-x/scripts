@@ -341,7 +341,7 @@ def s_disks(work):
             shows("Partitions — nda9")
 
             # A card reader with no card in it.
-            shows("Nothing in it")
+            has("Nothing in it")
             d.press("da7")
             has("There's no card or disk in it.")
             d.press("Format…")
