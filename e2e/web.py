@@ -1122,7 +1122,7 @@ def s_long_address(work):
             wait_for(lambda: on_screen(s, (230, 120, 20), "long") > 5000, 30, "the page of a long address")
             wait_for(lambda: any(len(t) == len(base_url) + 3 + 30000 for t in direct.texts()), 20, "the page's own longer address in the field")
             check(any("a" * 20000 in p for p in site.requests), "the server never got the whole address")
-            tap("F5")
+            direct.key(63)                                      # F5: Reload
             wait_for(lambda: any("b" * 30000 in p for p in site.requests), 20, "Reload to ask for the longer address")
             direct.close()
     finally:
