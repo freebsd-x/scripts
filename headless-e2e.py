@@ -193,6 +193,7 @@ SCENARIOS = {
     "ctrl-space": s_ctrl_space,
     "cursor-owner": s_cursor_owner,
     "drag-ends": s_drag_ends,
+    "next-window": s_next_window,
     "power": s_power,
     "tasks": s_tasks,
     "drop-file": s_drop_file,

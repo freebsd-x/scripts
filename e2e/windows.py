@@ -163,6 +163,27 @@ def s_capture(work):
         bar.close()
 
 
+def s_next_window(work):
+    """When the window in use is put away or ends, what's typed goes to the one that's in
+    front then. (It went nowhere until that was clicked.)"""
+    with Session(work, "next-window") as s:
+        ed = MouseDriver(s, "texteditor")
+        notes = MouseDriver(s, "notes")
+        shown = lambda: "".join(ed.texts())
+        w, _ = notes.size()
+        notes.ptr.click(notes.ox + w - 115, notes.oy - 14)    # its minimize button
+        time.sleep(1.0 * base.TIME_SCALE)
+        ed.type("abc")
+        wait_for(lambda: "abc" in shown(), 5, "what's typed to go to the window left in front")
+        clock = AppDriver(s, "clock")
+        time.sleep(1.0 * base.TIME_SCALE)
+        clock.p.kill()                                        # (a window that ends with its app)
+        clock.p.wait()
+        time.sleep(1.0 * base.TIME_SCALE)
+        ed.type("xyz")
+        wait_for(lambda: "xyz" in shown(), 5, "what's typed to go to the window that's left")
+
+
 def s_snap(work):
     """Snap layouts and snap assist (#38): pointing at a window's maximize button for a
     moment shows the layouts; a zone clicked puts the window there and snap assist offers
