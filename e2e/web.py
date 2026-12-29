@@ -815,9 +815,6 @@ addEventListener("keydown",   () => document.body.style.background = "rgb(40,40,
 </script>""")
         launch_with_file("com.freebsdx.browser", "chromium:" + page)
         wait_for(lambda: on_screen(s, RED, "page") > 5000, 60, "the page's pixels on screen")
-        # A new profile leaves the window's buttons to the desktop.
-        with open(os.path.join(s.home, ".config/chromium/Default/Preferences")) as f:
-            check(re.search(r'"custom_chrome_frame":\s*false', f.read()), "Chromium draws its own close button")
         # The clicks below aim by this capture, so it has to show the window at rest,
         # not still animating open.
         size = [0]
@@ -940,7 +937,7 @@ addEventListener("mousedown", e => document.body.style.background =
         chrome = lambda: session_pids("ozone-platform=wayland")
         check(chrome(), "the browser isn't running before closing")
         mouse = Pointer()
-        mouse.click(cols[-1] - 22, window_top(ppm, cols[0], red_rows[0]))
+        mouse.click(cols[-1] - 22, red_rows[0] - CHROMIUM_BUTTONS)
         mouse.close()
         wait_for(lambda: not chrome(), 20, "the close button to end the browser")
         wait_for(lambda: on_screen(s, (230, 180, 30), "closed") < 100, 5, "the closed window to leave the screen")
@@ -1001,6 +998,109 @@ addEventListener("mousedown", e => document.body.style.background =
     # using a whole CPU core, until someone noticed.)
     wait_for(lambda: not session_pids("xwayland-bridge", exact=True),
              5, "the Wayland bridge to exit with the compositor")
+
+
+# From Chromium's page up to the middle of its own title bar: its toolbar, and half its tabs.
+CHROMIUM_BUTTONS = 56
+
+
+def s_chromium_window(work):
+    """Chromium's window is as much its own as on any desktop: it draws the title bar (and we
+    no second one), which moves it, maximizes it and closes it; and a page or F11
+    covers the whole screen, and gives it back. All of these did nothing."""
+    engine = "/usr/local/bin/chrome"
+    if not os.access(engine, os.X_OK):
+        print("  (chromium isn't installed: nothing to test)")
+        return
+    RED = (220, 40, 40)
+    with Session(work, "chromium-window", browser_engine=engine) as s:
+        s.shell()
+        page = os.path.join(s.home, "page.html")
+        with open(page, "w") as f:
+            f.write("""<!doctype html><title>Whole screen</title>
+<body style="margin:0;height:100vh;background:rgb(220,40,40)"><script>
+addEventListener("mousedown", () => document.documentElement.requestFullscreen());
+</script>""")
+        launch_with_file("com.freebsdx.browser", "chromium:" + page)
+
+        def area(tag="page"):
+            """The page on the screen, as (left, top, right, bottom), and the screen's size."""
+            on_screen(s, RED, tag)
+            parts = open(os.path.join(s.logs, tag + ".ppm"), "rb").read().split(b"\n", 3)
+            w, h = map(int, parts[1].split())
+            px = parts[3]
+            red = lambda x, y: all(abs(px[(y * w + x) * 3 + i] - RED[i]) < 12 for i in range(3))
+            rows = [y for y in range(h) if sum(red(x, y) for x in range(0, w, 32)) >= 6]
+            if not rows:
+                return None, (w, h)
+            middle = rows[len(rows) // 2]
+            cols = [x for x in range(w) if red(x, middle)]
+            return (cols[0], rows[0], cols[-1] + 1, rows[-1] + 1), (w, h)
+
+        def rests(what, right, most=20):
+            """The page where `right` says it should be, and staying there."""
+            last = [None]
+            def there():
+                now, _ = area()
+                same, last[0] = now == last[0], now
+                return now is not None and same and right(now)
+            try:
+                wait_for(there, most, what)
+            except Exception:
+                print(f"    the page is at {last[0]}", flush=True)
+                raise
+            return last[0]
+
+        W, H = area()[1]
+        whole = (0, 0, W, H)
+        first = rests("the page in Chromium", lambda a: True, 60)
+        check(first != whole, "it opened over the whole screen")
+
+        keys = Keys()
+        mouse = Pointer()
+        esc, f11 = 1, 87
+
+        # A page asks for the whole screen, and Esc gives it back.
+        mouse.click((first[0] + first[2]) // 2, (first[1] + first[3]) // 2)
+        rests("a page to cover the whole screen", lambda a: a == whole)
+        keys.press(esc)
+        rests("Esc to put the window back as it was", lambda a: a == first)
+        # F11 as well.
+        keys.press(f11)
+        rests("F11 to cover the whole screen", lambda a: a == whole)
+        keys.press(f11)
+        rests("F11 to put the window back", lambda a: a == first)
+
+        # Moved by its own title bar: an empty part of its row of tabs.
+        bar = first[1] - CHROMIUM_BUTTONS
+        grab = first[0] + (first[2] - first[0]) * 3 // 4
+        mouse.drag(grab, bar, 60, 50)
+        moved = rests("the window to be moved by its own title bar", lambda a: a[0] != first[0])
+        check(abs(moved[0] - first[0] - 60) <= 12 and abs(moved[1] - first[1] - 50) <= 12,
+              f"dragged by 60, 50 it went from {first} to {moved}")
+        check(moved[2] - moved[0] == first[2] - first[0] and moved[3] - moved[1] == first[3] - first[1],
+              f"moving it changed its size: {first} to {moved}")
+
+        # A double click there maximizes it, over the taskbar's top at most, and another undoes that.
+        mouse.double_click(grab + 60, bar + 50)
+        big = rests("a double click on its title bar to maximize it", lambda a: a[0] == 0 and a[2] == W)
+        check(moved[3] < big[3] < H, f"maximized, the page is at {big}")
+        check(big[1] < first[1] - 28 or big[1] < 100, f"maximized, there's something above its title bar: {big}")
+        # (From the whole screen it comes back maximized.)
+        keys.press(f11)
+        rests("F11 to cover the whole screen when maximized", lambda a: a == whole)
+        keys.press(f11)
+        rests("F11 to put it back maximized", lambda a: a == big)
+        mouse.double_click(W * 3 // 4, big[1] - CHROMIUM_BUTTONS)
+        rests("a second double click to put it back", lambda a: a == moved)
+
+        # Its own close button ends it.
+        chrome = lambda: session_pids("ozone-platform=wayland")
+        check(chrome(), "Chromium isn't running before closing")
+        mouse.click(moved[2] - 22, moved[1] - CHROMIUM_BUTTONS)
+        wait_for(lambda: not chrome(), 20, "its own close button to end Chromium")
+        mouse.close()
+        keys.close()
 
 
 def s_browser_long(work):
