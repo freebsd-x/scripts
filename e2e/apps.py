@@ -6777,6 +6777,48 @@ def s_editor_on_disk(work):
         check(any(t.startswith("* memo.txt") for t in ed.texts()), f"still marked as changed: {ed.texts()[:12]}")
 
 
+def s_editor_korean_file(work):
+    """Text Editor and a file in the older Korean encoding: shown in Korean, saved in the same
+    encoding, and asked about when it can't hold what was typed."""
+    with Session(work, "editor-korean-file", strict=True) as s:
+        s.shell()
+        path, cake = os.path.join(s.home, "memo.txt"), os.path.join(s.home, "cake.txt")
+        was = "안녕하세요\r\n둘째 줄".encode("cp949")
+        with open(path, "wb") as f: f.write(was)
+        with open(cake, "w", encoding="utf-8") as f: f.write("🎂")
+        on_disk = lambda: open(path, "rb").read()
+        other = MouseDriver(s, "texteditor", "--open", cake)
+        time.sleep(0.5 * base.TIME_SCALE)
+        other.key(30, ctrl=True)                                  # all of it, copied
+        other.key(46, ctrl=True)
+        time.sleep(0.4 * base.TIME_SCALE)
+        close_button(other)
+        time.sleep(0.5 * base.TIME_SCALE)
+
+        ed = MouseDriver(s, "texteditor", "--open", path)
+        wait_for(lambda: any("안녕하세요" in t for t in ed.texts()), 8, f"the file in Korean: {ed.texts()[:12]}")
+        check(any("EUC-KR" in t for t in ed.texts()), f"nothing says what it is: {ed.texts()}")
+
+        def save():
+            ed.key(31, ctrl=True)
+            time.sleep(0.6 * base.TIME_SCALE)
+        ed.type("a"); save()
+        wait_for(lambda: on_disk() in (b"a" + was, was + b"a"), 5, f"it saved as it was: {on_disk()!r}")
+        kept = on_disk()
+
+        ed.key(47, ctrl=True)
+        wait_for(lambda: any("🎂" in t for t in ed.texts()), 5, f"the cake: {ed.texts()[:12]}")
+        save()
+        wait_for(lambda: "memo.txt can't hold everything you typed" in ed.texts(), 5, f"the question: {ed.texts()[-8:]}")
+        ed.press("Cancel")
+        time.sleep(0.5 * base.TIME_SCALE)
+        check(on_disk() == kept, f"saved after Cancel: {on_disk()!r}")
+        save()
+        ed.press("Save as UTF-8")
+        wait_for(lambda: "🎂".encode() in on_disk(), 5, f"it saved as UTF-8: {on_disk()!r}")
+        check(on_disk().decode("utf-8").replace("🎂", "").replace("a", "") == was.decode("cp949"), f"all of it kept: {on_disk()!r}")
+
+
 def s_mail_draft_kept(work):
     """Mail: what's being written isn't dropped when it can't be kept: with a drafts folder
     that can't be written to, and before there's an account, whose draft it becomes."""
