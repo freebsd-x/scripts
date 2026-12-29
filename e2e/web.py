@@ -2008,6 +2008,50 @@ def s_web_fullscreen(work):
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
 
 
+def s_link_changes(work):
+    """A link is followed by what it is, not by where it went when it was pressed: a page that
+    changes its address as it's clicked (Naver's search results, each to its counter first:
+    none of them opened), or takes it away (a menu that closes), or makes it anew in between."""
+    page = b"""<!doctype html><title>Links</title><body style="margin:0;background:#36f">
+        <style>a{position:absolute;top:0;width:100px;height:100px;background:#fc0}</style>
+        <a style="left:0" href="/no#1" target="_blank" onclick="this.href='/counted'">1</a>
+        <a style="left:100px" href="/taken" target="_blank" onclick="this.remove()">2</a>
+        <a style="left:200px" href="/anew" target="_blank" onmousedown="const c=this.cloneNode(true);this.replaceWith(c)">3</a>
+        <a style="left:300px" href="/no#4" onclick="this.removeAttribute('href')">4</a>
+        <a style="left:400px" href="/no#5">5</a><a style="left:500px" href="/no#6">6</a>
+        <iframe srcdoc="<body style='margin:0'><a href='/no#7' target='_blank' onclick='this.href=&quot;/framed&quot;' style='display:block;height:100px;background:#0c6'>7</a>"
+            style="position:absolute;top:0;left:600px;width:100px;height:100px;border:0"></iframe>"""
+    there = ("text/html", b"<title>there</title>there")
+    site = FakeWebServer(extra={"/links": ("text/html", page), "/counted": there, "/taken": there, "/anew": there, "/framed": there, "/no": there})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "link-changes") as s:
+            s.shell()
+            s.start("xwebview", [os.path.join(base.OUT, "xwebview"), f"http://127.0.0.1:{site.port}/links"])
+            wait_for(lambda: on_screen(s, (0x33, 0x66, 0xff), "shown") > 2000, 30, "the page")
+            ptr = Pointer()
+            x, y = 360, 186   # where the page starts
+            def went(before):
+                return [r for r in site.requests[before:] if "favicon" not in r]
+            # Those that go nowhere first: what the others open is in front of the page.
+            before = len(site.requests)
+            ptr.click(x + 350, y + 50)
+            ptr.drag(x + 450, y + 50, 100, 0)          # pressed on one, let go on another
+            time.sleep(1.5 * base.TIME_SCALE)
+            check(not went(before), f"no link now, and two links: went to {went(before)}")
+            for at, to in [(50, "/counted"), (150, "/taken"), (250, "/anew"), (650, "/framed")]:
+                before = len(site.requests)
+                ptr.click(x + at, y + 50)
+                wait_for(lambda: to in went(before), 15, f"{to} (went to {went(before)})")
+                check(went(before) == [to], f"only {to}: {went(before)}")
+                for state in (1, 0):                   # Ctrl+W
+                    send("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 17, state, 2, 0))
+                wait_for(lambda: on_screen(s, (0x33, 0x66, 0xff), "back") > 2000, 15, "the page again")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_web_cursor(work):
     """The page says the pointer's shape: over a map's open hand, closed while it drags, none
     over a game's; a button's and a link's own; in a frame as well."""

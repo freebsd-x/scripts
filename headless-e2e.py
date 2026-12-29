@@ -272,6 +272,7 @@ SCENARIOS = {
     "web-fullscreen": s_web_fullscreen,
     "web-pointerlock": s_web_pointerlock,
     "web-cursor": s_web_cursor,
+    "link-changes": s_link_changes,
     "canvas-anim": s_canvas_anim,
     "tab-close": s_tab_close,
     "web-unseen": s_web_unseen,
