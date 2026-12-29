@@ -1067,10 +1067,8 @@ def s_browser_too_long(work):
         return
     ORANGE = (230, 120, 20)
 
-    # The longest address the Browser keeps is 8192 characters (a page's own change to a
-    # longer one is dropped, and a longer one isn't fetched); with "chromium:" before it,
-    # the last few of those are past what the shell reads. So: a page that makes its own
-    # address 8190 long.
+    # The Browser keeps far longer addresses than the 8 KiB the shell reads: a page that
+    # makes its own 8190 long, past that with "chromium:" before it.
     site = FakeWebServer(extra={"/long": ("text/html",
         b'<!doctype html><title>Ours</title><body style="margin:0;height:100vh;background:rgb(230,120,20)">'
         b'<script>var a = location.origin + "/long?q="; history.replaceState(null, "", a + "a".repeat(8190 - a.length))</script>')})
@@ -1103,6 +1101,29 @@ def s_browser_too_long(work):
             wait_for(lambda: not said(), 15, "the message to go away")
             check(on_screen(s, ORANGE, "after") > 5000, "our page went away")
             check(not chrome(), "Chromium started after the message")
+            direct.close()
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
+def s_long_address(work):
+    """An address of 20000 characters is fetched, shown, and changed by its page to a longer
+    one, which Reload asks for."""
+    site = FakeWebServer(extra={"/long": ("text/html",
+        b'<!doctype html><title>Long</title><body style="margin:0;height:100vh;background:rgb(230,120,20)">'
+        b'<script>if (!location.search.startsWith("?b")) history.replaceState(null, "", "/long?b=" + "b".repeat(30000));</script>')})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "long-address") as s:
+            s.shell()
+            base_url = "http://127.0.0.1:%d/long" % site.port
+            direct = AppDriver(s, "browser", base_url + "?a=" + "a" * 20000)
+            wait_for(lambda: on_screen(s, (230, 120, 20), "long") > 5000, 30, "the page of a long address")
+            wait_for(lambda: any(len(t) == len(base_url) + 3 + 30000 for t in direct.texts()), 20, "the page's own longer address in the field")
+            check(any("a" * 20000 in p for p in site.requests), "the server never got the whole address")
+            tap("F5")
+            wait_for(lambda: any("b" * 30000 in p for p in site.requests), 20, "Reload to ask for the longer address")
             direct.close()
     finally:
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
