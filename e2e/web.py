@@ -3804,6 +3804,47 @@ def s_web_shortcuts(work):
         site.close()
 
 
+def s_web_old_forms(work):
+    """A form as older pages have it: its fields by their names, a list filled again by a script when
+    another changes, and a field that's red while what's typed in it is wrong (:invalid), its note with it."""
+    PINK, BAD, GOOD, NOTE = (230, 60, 160), (250, 120, 90), (120, 220, 140), (90, 90, 240)
+    page = (f"<!doctype html><title>Form</title><style>input{{display:block;border:0;outline:0;width:300px;height:40px;margin:20px 40px;font:24px monospace}}"
+            f"input:valid{{background:rgb{GOOD}}}input:invalid{{background:rgb{BAD}}}i{{display:none;width:100px;height:20px;margin-left:40px;background:rgb{NOTE}}}input:invalid + i{{display:block}}</style>"
+            f"<body style='margin:0;background:#fff'><div style='height:20px;background:rgb{PINK}'></div>"
+            "<form name=join><input name=email type=email required><i></i><select name=city><option value=s>Seoul<option value=b>Busan</select><select name=gu><option>-</select></form>"
+            "<script>const f = document.join, fill = () => { const o = f.gu.options; o.length = 0;"
+            " for (const g of { s: ['Jongno', 'Mapo', 'Guro'], b: ['Haeundae', 'Saha'] }[f.city.value]) o[o.length] = new Option(g, g.toLowerCase()); };"
+            "f.city.onchange = fill; fill(); const say = (w) => console.log('webforms: ' + w + ' ' + f.gu.length + ' ' + f.gu.value + ' ' + f.gu[1].text);"
+            "say('first'); f.city.value = 'b'; f.city.onchange(); f.gu.selectedIndex = 1; say('then');"
+            "localStorage.joined = 'yes'; console.log('webforms: kept ' + localStorage.getItem('joined'));"
+            "f.email.addEventListener('input', () => console.log('webforms: typed ' + f.elements.email.value + ' ' + f.checkValidity()));</script>").encode()
+    site = FakeWebServer(extra={"/join": ("text/html", page)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-old-forms") as s:
+            s.shell()
+            b = MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/join")
+            said = lambda: re.findall(r"webforms: ([^\n]*)", s.read_log("browser"))
+            wait_for(lambda: len(said()) >= 3, 20, "the page's script")
+            check(said()[:3] == ["first 3 jongno Mapo", "then 2 saha Saha", "kept yes"], f"the page said {said()[:3]}")
+            wait_for(lambda: on_screen(s, BAD, "forms0") > 5000, 10, "the empty field to be red")
+            check(on_screen(s, NOTE, "forms-note") > 1000 and on_screen(s, GOOD, "forms-none") == 0, "its note isn't there")
+            b.ptr.click(*centre_of(s, BAD, "forms-field"))
+            for code in (30, 48): b.key(code)                                    # "ab": no address yet
+            wait_for(lambda: said()[-1] == "typed ab false", 5, f"what's typed: {said()[-2:]}")
+            check(on_screen(s, BAD, "forms-half") > 5000, "half an address isn't red")
+            b.key(3, shift=True)
+            b.key(46)
+            wait_for(lambda: said()[-1] == "typed ab@c true", 5, f"an address: {said()[-2:]}")
+            wait_for(lambda: on_screen(s, GOOD, "forms-good") > 5000 and on_screen(s, BAD, "forms-good2") == 0, 5, "the field to be green")
+            wait_for(lambda: on_screen(s, NOTE, "forms-gone") == 0, 5, "the note to go")
+            b.key(14)
+            wait_for(lambda: on_screen(s, BAD, "forms-again") > 5000 and on_screen(s, NOTE, "forms-again2") > 1000, 5, "red again, with its note")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_web_caret_steps(work):
     """An editor that deletes for itself: it asks for the character, word or line before the caret
     (Selection.modify) and takes that out. An emoji of several parts is one; a line is one as it's shown."""
