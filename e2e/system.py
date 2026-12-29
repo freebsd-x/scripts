@@ -2509,6 +2509,62 @@ def s_notices_korean(work):
         told("이름 서버를 바꾸지 못함")
 
 
+def s_startup_sound(work):
+    """The start-up sound: the first sign-in screen of a desktop is told to play it, and
+    plays it; a sign-in screen after that isn't. Switched off (Settings > Sound), nobody is
+    told. Made-up people; a test desktop's sound goes nowhere."""
+    A = "com.freebsdx.Audio"
+    LIST_STREAMS, GET_STARTUP, SET_STARTUP = 0x09, 0x0F, 0x10
+    ASKED = "The start-up sound is asked for"
+
+    def ask(opcode, payload=b""):
+        r = call(A, opcode, payload)
+        check(r is not None, f"Audio {opcode:#x} wasn't answered")
+        return struct.unpack(XBUS_FMT, r[:struct.calcsize(XBUS_FMT)])[4]
+
+    def playing():
+        _, _, _, valid, _, _ = struct.unpack_from("<IIIIII", ask(LIST_STREAMS, struct.pack("<I", 0)))
+        return bool(valid)
+
+    people = os.path.join(work, "passwd")
+    with open(people, "w") as f:
+        f.write("sam:*:1001:1001:Sam Lee,,,:/home/sam:/bin/sh\n")
+    os.environ["FBX_TEST_PASSWD"] = people
+    try:
+        with Session(work, "startup-sound") as s:
+            asked = lambda: s.read_log("compositor").count(ASKED)
+            check(struct.unpack_from("<I", ask(GET_STARTUP))[0] == 1, "the start-up sound isn't on as it comes")
+            check(not playing(), "a sound is playing before the sign-in screen")
+            first = MouseDriver(s, "xlogin")
+            wait_for(lambda: asked() == 1, 10, "the first sign-in screen to be told to play it")
+            wait_for(playing, 10, "the sign-in screen to play it")
+            wait_for(lambda: not playing(), 15, "the sound to end")
+            first.close()
+            # Another sign-in screen, the computer not started again: quiet.
+            again = MouseDriver(s, "xlogin")
+            again.screen()
+            time.sleep(2.0 * base.TIME_SCALE)
+            check(asked() == 1, "a later sign-in screen was told to play it too")
+            check(not playing(), "a later sign-in screen played a sound")
+            again.close()
+            # The switch is kept, and said back.
+            ask(SET_STARTUP, struct.pack("<I", 0))
+            check(struct.unpack_from("<I", ask(GET_STARTUP))[0] == 0, "switched off, it's still said to be on")
+            ask(SET_STARTUP, struct.pack("<I", 1))
+            check(struct.unpack_from("<I", ask(GET_STARTUP))[0] == 1, "switched on again, it's said to be off")
+        # Switched off before the first sign-in screen: nobody is told.
+        with Session(work, "startup-sound-off") as s:
+            ask(SET_STARTUP, struct.pack("<I", 0))
+            off = MouseDriver(s, "xlogin")
+            off.screen()
+            time.sleep(2.0 * base.TIME_SCALE)
+            check(s.read_log("compositor").count(ASKED) == 0, "switched off, the sign-in screen was told to play it")
+            check(not playing(), "switched off, a sound played")
+            off.close()
+    finally:
+        os.environ.pop("FBX_TEST_PASSWD", None)
+
+
 def s_sound_page(work):
     """Settings' Sound page says how it is: the volume and the mute changed from the taskbar,
     by the mute key or by itself (turned up, it's heard again) show there; every app that
