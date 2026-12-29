@@ -102,6 +102,7 @@ SCENARIOS = {
     "refresh-rate": s_refresh_rate,
     "screens": s_screens,
     "second-bar": s_second_bar,
+    "monitor-mode": s_monitor_mode,
     "notes-helper": s_notes_helper,
     "reminder-helper": s_reminder_helper,
     "remote-off": s_remote_off,

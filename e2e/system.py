@@ -820,6 +820,75 @@ def s_screens(work):
 
 
 
+def s_monitor_mode(work):
+    """The monitor's resolution, in Settings > Display: what it offers, the one it prefers marked.
+    Chosen, the monitor is that large at once, and it goes back unless it's kept; kept, it's that
+    large whenever it's plugged in again. Only Settings may choose it."""
+    SCREENS, SET_MODE = "com.freebsdx.Screens", 0x07
+    told = os.path.join(work, "screens-told")
+    def tell(*lines):
+        with open(told + ".new", "w") as f:
+            f.write("\n".join(lines) + "\n")
+        os.replace(told + ".new", told)
+    def sizes():
+        d = call("com.freebsdx.Display", 0x01)
+        p = struct.unpack(XBUS_FMT, d[:struct.calcsize(XBUS_FMT)])[4]
+        n, out = struct.unpack("<I", p[:4])[0], []
+        for i in range(n):
+            _, w, h, _, x = struct.unpack("<IIIIf", p[4 + 48 * i:][:20])
+            out.append((round(x), w, h))
+        return out
+    L, TV = (1920, 1080), "monitor 1920x1080 LG-TV"
+    MODES = "modes 3840x2160@30 3840x2160@24 2560x1440@60 1280x720@60"
+    tell("lid open")
+    with mock.patch.dict(os.environ, FBX_TEST_SCREENS=told), Session(work, "monitor-mode") as s:
+        s.shell()
+        d = MouseDriver(s, "settings_app", "--open", "display")
+        wait_for(lambda: "Night Shift" in d.texts(), 8, "the Display page")
+        check("Resolution of the monitor" not in d.texts(), "a resolution to choose, without a monitor")
+        tell(TV, MODES)
+        wait_for(lambda: sizes() == [(0, *L), (1920, *L)], 5, f"the monitor beside: {sizes()}")
+        flat = lambda: [t.replace("▾", "").strip() for t in d.texts()]
+        wait_for(lambda: "Resolution of the monitor" in flat(), 5, f"its resolution to choose: {d.texts()}")
+        now = lambda: next((t for t in d.texts() if "×" in t and t.endswith("▾")), "")
+        check(now().startswith("1920 × 1080, 60 Hz (recommended)"), f"the one it prefers, marked: {now()!r}")
+
+        def choose(what):
+            d.reveal("Resolution of the monitor")
+            d.press(now())
+            time.sleep(0.4 * base.TIME_SCALE)
+            d.press(what)
+        asks = lambda: any(t.startswith("Keep it so?") for t in d.texts())
+        choose("3840 × 2160, 30 Hz")
+        wait_for(lambda: sizes() == [(0, *L), (1920, 3840, 2160)], 5, f"the monitor at 4K: {sizes()}")
+        wait_for(asks, 5, "to be asked whether to keep it")
+        check(any("At 30 Hz" in t for t in d.texts()), f"told it's less smooth: {d.texts()}")
+        wait_for(lambda: not asks() and sizes() == [(0, *L), (1920, *L)], 25, f"it to go back when nobody answers: {sizes()}")
+
+        choose("3840 × 2160, 30 Hz")
+        wait_for(asks, 5, "to be asked again")
+        d.locate((960, 540))
+        d.press("Keep")
+        wait_for(lambda: not asks(), 5, "it to be kept")
+        time.sleep(1.0 * base.TIME_SCALE)
+        check(sizes() == [(0, *L), (1920, 3840, 2160)], f"kept at 4K: {sizes()}")
+
+        tell("lid open")
+        wait_for(lambda: sizes() == [(0, *L)], 5, f"pulled out: {sizes()}")
+        tell(TV, MODES)
+        wait_for(lambda: sizes() == [(0, *L), (1920, 3840, 2160)], 5, f"plugged in again, at 4K: {sizes()}")
+        tell("monitor 2560x1440 Other", "modes 1920x1080@60")
+        wait_for(lambda: sizes() == [(0, *L), (1920, 2560, 1440)], 5, f"another monitor, at its own: {sizes()}")
+        tell(TV, MODES)
+        wait_for(lambda: sizes() == [(0, *L), (1920, 3840, 2160)], 5, f"the TV again at 4K: {sizes()}")
+
+        with contextlib.closing(connect()) as app:                             # (not Settings)
+            app.send(xbus_msg(SCREENS, SET_MODE, struct.pack("<HHH", 1280, 720, 60).ljust(256, b"\0"), 78), socket.MSG_EOR)
+        time.sleep(1.0 * base.TIME_SCALE)
+        check(sizes() == [(0, *L), (1920, 3840, 2160)], f"another program chose a resolution: {sizes()}")
+        d.close()
+
+
 def s_second_bar(work):
     """The taskbar on the second screen: with a monitor beside the laptop's screen it's along the
     monitor's bottom, with the Start button and the windows on that screen; a click on one brings
