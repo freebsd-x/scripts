@@ -1229,6 +1229,27 @@ def s_terminal_link(work):
         site.close()
 
 
+def s_chromium_open(work):
+    """What Chromium asks xdg-open for (a download's Open, and Show in folder) opens in this
+    desktop's own apps. The engine here is a script that asks as Chromium does."""
+    engine = os.path.join(work, "asks.sh")
+    with open(engine, "w") as f:
+        f.write('#!/bin/sh\nxdg-open "$HOME/a letter.txt"\nxdg-open "file://$HOME/My%20Files"\nxdg-open "$HOME/none.txt" 2>"$HOME/said"\necho $? >"$HOME/done"\n')
+    os.chmod(engine, 0o755)
+    with Session(work, "chromium-open", browser_engine=engine) as s:
+        s.shell()
+        with open(os.path.join(s.home, "a letter.txt"), "w") as f:
+            f.write("dear all")
+        os.makedirs(os.path.join(s.home, "My Files"))
+        files = set(session_pids("files", exact=True))        # (the desktop's icons are one)
+        launch_with_file("com.freebsdx.browser", "chromium:https://example.invalid/")
+        wait_for(lambda: session_pids("texteditor", exact=True), 15, "the file to open in Text Editor")
+        wait_for(lambda: set(session_pids("files", exact=True)) - files, 15, "the folder to open in Files")
+        done = os.path.join(s.home, "done")
+        wait_for(lambda: os.path.exists(done) and open(done).read().strip(), 10, "xdg-open to end")
+        check(open(done).read().strip() != "0", "a file that isn't there was said to be opened")
+
+
 def s_chromium_drag(work):
     """Something dragged in a page in Chromium is dropped where the page takes it, and one let
     go elsewhere is over: the mouse still works after both. And a file dragged from the desktop
