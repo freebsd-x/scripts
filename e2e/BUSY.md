@@ -28,6 +28,14 @@ cause. "It was busy" is not a cause: three of these were faults a person would h
 | 2026-12-28 | phones | "It was taken out." for "can be taken out now" | the list of devices was read again before Eject's answer came | **Files** | fixed Files 73dec87 |
 | 2026-12-28 | websearch | "timed out waiting for the settings" | the menu, still closing, has a "Settings" too: that one was pressed, not the panel's | test | fixed (`menu_gone`) |
 | 2026-12-28 | own-desktop | the environment was only "-" | for about one program in 30 the kernel never tells it | test | fixed (read from what it started) |
+| 2026-12-29 | root-asks | "Mount" pressed, nothing asked | the window's place was measured once, while it still opened: the press missed | test | fixed (`MouseDriver`) |
+| 2026-12-29 | power | "Cancel left the question there" | looked at once, 0.3 s after the press | test | fixed (`until`) |
+| 2026-12-29 | app-tasks | the calculator's history without the sum | looked at once, right after Enter | test | fixed (`until`) |
+| 2026-12-29 | assistant-close | not listening | the microphone's question was answered once, maybe before it was drawn | test | fixed (asked again), not seen again since or proven |
+| 2026-12-29 | editor-tabs | one.c not saved | its name was typed 0.8 s after Ctrl+S, before the chooser was there | test | fixed (waits for the chooser) |
+| 2026-12-29 | assistant-files | the dropped file not there (twice alone too) | Files was dragged to the screen's edge and snapped; the offer for the other half lay over the Assistant | test | fixed (not to the edge) |
+| 2026-12-29 | taskbar-clicks | the Apps menu didn't open | not found; once, passed alone. The desktop stood still for 657 ms just before | ? | |
+| 2026-12-29 | maps | `3.5665` for `37.5665`: a letter lost | not found; once. Not the field, the input method or joined messages, by reading | ? | |
 
 What they have in common:
 
