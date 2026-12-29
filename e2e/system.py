@@ -712,6 +712,113 @@ def s_refresh_rate(work):
         d.close()
 
 
+def s_screens(work):
+    """Settings' Screens: nothing of them without a monitor; with one, both screens or one, the same
+    on both, which is the main one and which side. What turns a screen off goes back unless it's
+    kept. Each monitor keeps its own choice; the lid shut, the monitor is all there is."""
+    SCREENS, GET, SET = "com.freebsdx.Screens", 0x01, 0x02
+    told = os.path.join(work, "screens-told")
+    def tell(*lines):
+        with open(told + ".new", "w") as f:
+            f.write("\n".join(lines) + "\n")
+        os.replace(told + ".new", told)
+    def sizes():                                                               # the desktop's screens: [(x, w, h)]
+        d = call("com.freebsdx.Display", 0x01)
+        p = struct.unpack(XBUS_FMT, d[:struct.calcsize(XBUS_FMT)])[4]
+        n, out = struct.unpack("<I", p[:4])[0], []
+        for i in range(n):
+            _, w, h, _, x = struct.unpack("<IIIIf", p[4 + 48 * i:][:20])
+            out.append((round(x), w, h))
+        return out
+    def picture(output):
+        c = connect()
+        try:
+            c.settimeout(5 * base.TIME_SCALE)
+            c.send(xbus_msg("com.freebsdx.Headless", 0x02, struct.pack("<I", output), 91))
+            while True:
+                d, fds, _, _ = socket.recv_fds(c, 4096, 4)                    # (room for one is too little on FreeBSD)
+                if len(d) >= 300 and struct.unpack("<I", d[4:8])[0] == 91:
+                    break
+            check(fds, f"no picture of output {output}")
+            w, h, stride, _ = struct.unpack("<IIII", struct.unpack(XBUS_FMT, d[:struct.calcsize(XBUS_FMT)])[4][:16])
+            with os.fdopen(fds[0], "rb") as f:
+                return w, h, os.pread(f.fileno(), stride * h, 0)
+        finally:
+            c.close()
+    L, M = (1920, 1080), (2560, 1440)
+    tell("lid open")
+    with mock.patch.dict(os.environ, FBX_TEST_SCREENS=told), Session(work, "screens") as s:
+        s.shell()
+        d = MouseDriver(s, "settings_app", "--open", "display")
+        wait_for(lambda: "Night Shift" in d.texts(), 8, "the Display page")
+        check("Main screen" not in d.texts() and sizes() == [(0, *L)], f"screens to choose from, without a monitor: {d.texts()}")
+
+        tell("monitor 2560x1440 TV-A")
+        wait_for(lambda: sizes() == [(0, *L), (1920, *M)], 5, f"the monitor at the right: {sizes()}")
+        wait_for(lambda: {"Main screen", "Where the monitor stands", "Both screens"} <= {t.replace("▾", "").strip() for t in d.texts()}, 5, f"the choices: {d.texts()}")
+        first, second = picture(0), picture(1)
+        check(first[:2] == L and second[:2] == M, f"pictures of {first[:2]} and {second[:2]}")
+
+        # Which side: chosen, then dragged back in the picture.
+        d.reveal("Left")
+        d.press("Left")
+        wait_for(lambda: sizes() == [(0, *L), (-2560, *M)], 5, f"the monitor at the left: {sizes()}")
+        d.ox += 2560                                                           # (the pointer is counted from the leftmost edge)
+        at = {c[6]: c[:4] for c in controls(d)}                                # (the picture is above "Left", as wide as the page)
+        middle, y = at["Brightness"][0] + at["Brightness"][2] // 2, at["Left"][1] - 83
+        d.ptr.drag(d.ox + middle - 130, d.oy + y, 260, 0)
+        wait_for(lambda: sizes() == [(0, *L), (1920, *M)], 5, f"it dragged to the right: {sizes()}")
+        d.ox -= 2560
+
+        # The main one: the window stays where it is, on the laptop's.
+        d.reveal("Main screen")
+        d.press("Monitor")
+        wait_for(lambda: sizes() == [(0, *M), (-1920, *L)], 5, f"the monitor as the main one: {sizes()}")
+        time.sleep(0.5 * base.TIME_SCALE)
+        d.press("Laptop")
+        wait_for(lambda: sizes() == [(0, *L), (1920, *M)], 5, f"the laptop's again: {sizes()}")
+
+        # The same on both: kept only if it's said.
+        def choose(what):
+            now = next(t for t in d.texts() if t.endswith("▾") and any(n in t for n in ("Both", "same", "only")))
+            d.press(now)
+            time.sleep(0.4 * base.TIME_SCALE)
+            d.press(what)
+        asks = lambda: any(t.startswith("Keep it so?") for t in d.texts())
+        d.reveal("Screens")
+        choose("The same on both")
+        wait_for(asks, 5, "to be asked whether to keep it")
+        check(sizes() == [(0, *L)], f"it's one screen to the desktop: {sizes()}")
+        time.sleep(1.0 * base.TIME_SCALE)
+        a, b = picture(0), picture(1)
+        check(a[:2] == b[:2] == L and a[2] == b[2], "the two don't show the same")
+        wait_for(lambda: not asks() and len(sizes()) == 2, 25, "it to go back when nobody answers")
+        choose("The monitor only")
+        wait_for(asks, 5, "to be asked again")
+        check(sizes() == [(0, *M)], f"the monitor alone: {sizes()}")
+        d.locate((960, 540))
+        d.press("Keep")
+        wait_for(lambda: not asks(), 5, "it to be kept")
+
+        tell("monitor 1920x1200 TV-B")
+        wait_for(lambda: sizes() == [(0, *L), (1920, 1920, 1200)], 5, f"another monitor, used beside: {sizes()}")
+        tell("monitor 2560x1440 TV-A")
+        wait_for(lambda: sizes() == [(0, *M)], 5, f"the first one as it was kept: {sizes()}")
+        tell("lid open")
+        wait_for(lambda: sizes() == [(0, *L)], 5, f"the laptop's, once it's pulled out: {sizes()}")
+        tell("monitor 1920x1200 TV-B", "lid shut")
+        wait_for(lambda: sizes() == [(0, 1920, 1200)], 5, f"the monitor alone with the lid shut: {sizes()}")
+        wait_for(lambda: any("lid is shut" in t for t in d.texts()), 5, "that said")
+        tell("monitor 1920x1200 TV-B")
+        wait_for(lambda: len(sizes()) == 2, 5, "both with it open")
+
+        with contextlib.closing(connect()) as app:                             # (not Settings)
+            app.send(xbus_msg(SCREENS, SET, struct.pack("<III", 2, 0, 0).ljust(256, b"\0"), 77), socket.MSG_EOR)
+        time.sleep(1.0 * base.TIME_SCALE)
+        check(len(sizes()) == 2, "another program turned a screen off")
+        d.close()
+
+
 def s_notes_helper(work):
     """Notes are kept by a program of its own (xdata): killed, it takes nothing with it. The desktop
     goes on, Notes keeps showing its list, and the next question starts it again; it ends with the

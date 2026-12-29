@@ -99,6 +99,7 @@ SCENARIOS = {
     "look-elsewhere": s_look_elsewhere,
     "settings-live": s_settings_live,
     "refresh-rate": s_refresh_rate,
+    "screens": s_screens,
     "notes-helper": s_notes_helper,
     "reminder-helper": s_reminder_helper,
     "remote-off": s_remote_off,
