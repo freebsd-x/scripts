@@ -111,6 +111,7 @@ SCENARIOS = {
     "remote-see": s_remote_see,
     "remote-viewer": s_remote_viewer,
     "remote-kept": s_remote_kept,
+    "remote-type": s_remote_type,
     "settings-korean": s_settings_korean,
     "licences": s_licences,
     "printers": s_printers,

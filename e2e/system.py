@@ -1511,6 +1511,84 @@ def s_remote_see(work):
         r.turn(0)
 
 
+def s_remote_type(work):
+    """A visitor types and clicks: its Ctrl is Ctrl (Ctrl+C typed a "c"), Return makes a line, the
+    pointer is where it points though this computer's own mouse has moved, and a key it still held
+    when it left is let go."""
+    def exactly(c, n):
+        got = b""
+        while len(got) < n:
+            part = c.recv(n - len(got))
+            check(part, f"it hung up after {len(got)} of {n} bytes")
+            got += part
+        return got
+
+    with remote_desktop(work, "remote-type") as r:
+        r.turn(1)
+        ed = MouseDriver(r.s, "texteditor")
+        c = r.visitor()
+        c.settimeout(8)
+        c.sendall(b"RFB 003.008\n")
+        exactly(c, 3)
+        c.sendall(b"\x02")
+        key = bytes(int(f"{b:08b}"[::-1], 2) for b in r.password.encode()[:8].ljust(8, b"\0")).hex()
+        c.sendall(subprocess.run(["openssl", "enc", "-des-ede3", "-nopad", "-K", key * 3], input=exactly(c, 16), capture_output=True, check=True).stdout)
+        check(exactly(c, 4) == b"\0\0\0\0", "the password isn't taken")
+        c.sendall(b"\x01")
+
+        def key(sym, down):
+            c.sendall(struct.pack(">BBHI", 4, down, 0, sym))
+            time.sleep(0.03 * base.TIME_SCALE)
+
+        def tap(sym, *held):
+            for k in held: key(k, 1)
+            key(sym, 1)
+            key(sym, 0)
+            for k in reversed(held): key(k, 0)
+
+        def point(x, y, buttons=0):
+            c.sendall(struct.pack(">BBHH", 5, buttons, x, y))
+            time.sleep(0.05 * base.TIME_SCALE)
+
+        def pointer():
+            reply = call("com.freebsdx.Headless", 4, timeout=4)
+            return tuple(round(v) for v in struct.unpack("<2f", struct.unpack(XBUS_FMT, reply[:struct.calcsize(XBUS_FMT)])[4][:8]))
+
+        w, h = ed.size()
+        x, y = ed.ox + w // 2, ed.oy + h // 2
+        for own, to in (((40, 50), (x + 3, y + 2)), ((700, 300), (x, y))):
+            ed.ptr.to(*own)
+            time.sleep(0.1 * base.TIME_SCALE)
+            point(*to)
+            wait_for(lambda: pointer() == to, 3, f"the pointer at {to}, not {pointer()}")
+        ed.ptr.to(40, 50)
+        time.sleep(0.1 * base.TIME_SCALE)
+        point(x, y, 1)                                    # (a click where it was: said again)
+        point(x, y, 0)
+        check(pointer() == (x, y), f"it clicked at {pointer()}, not {(x, y)}")
+        CTRL, SHIFT, RETURN, END = 0xFFE3, 0xFFE1, 0xFF0D, 0xFF57
+        for ch in "ab": tap(ord(ch))
+        tap(ord("C"), SHIFT)
+        wait_for(lambda: "abC" in ed.texts(), 5, f"what it typed: {ed.texts()[-6:]}")
+        tap(ord("a"), CTRL)
+        tap(ord("c"), CTRL)
+        tap(END)
+        tap(RETURN)
+        tap(ord("v"), CTRL)
+        wait_for(lambda: ed.texts().count("abC") == 2, 5, f"copied and pasted on another line: {ed.texts()[-6:]}")
+        # It leaves with a letter down: the letter isn't typed for ever.
+        key(ord("z"), 1)
+        c.close()
+        wait_for(lambda: r.status()[1] == 0, 5, "nobody to be counted")
+        time.sleep(0.3 * base.TIME_SCALE)
+        zs = lambda: sum(t.count("z") for t in ed.texts() if t.startswith("abC"))
+        first = zs()
+        time.sleep(1.2 * base.TIME_SCALE)
+        check(1 <= zs() == first, f"the key it held goes on being typed: {first}, then {zs()}")
+        ed.close()
+        r.turn(0)
+
+
 def s_remote_kept(work):
     """Remote Desktop over a restart of the desktop: the password is kept (in a file its owner
     alone reads), and so is whether it was on. Left off it stays off; left on it's on again
