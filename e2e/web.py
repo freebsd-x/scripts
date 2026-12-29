@@ -1197,6 +1197,32 @@ addEventListener("keyup", e => {{ if (e.code == "KeyX") say("held " + (times - 1
         wait_for(lambda: not session_pids("ozone-platform=wayland"), 20, "Chromium to end")
 
 
+def s_terminal_link(work):
+    """A link clicked in the Terminal opens in the Browser, and so does what a program there
+    opens (by $BROWSER)."""
+    site = FakeWebServer(extra={"/clicked": ("text/html", b"<!doctype html>clicked"), "/run": ("text/html", b"<!doctype html>run")})
+    saved = {k: os.environ.get(k) for k in ("SHELL", "BROWSER")}
+    os.environ["SHELL"] = "/bin/sh"
+    os.environ.pop("BROWSER", None)
+    os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+    try:
+        with Session(work, "terminal-link") as s:
+            s.shell()
+            asked = lambda path: any(path in r for r in site.requests)
+            send("com.freebsdx.Terminal", 0x0C, f"http://127.0.0.1:{site.port}/clicked".encode() + b"\0")
+            wait_for(lambda: asked("/clicked"), 20, "the Browser to open the link")
+            term = AppDriver(s, "terminal")
+            term.type(f"$BROWSER http://127.0.0.1:{site.port}/run")
+            term.enter()
+            wait_for(lambda: asked("/run"), 20, "the Browser to open what a program asked for")
+            term.close()
+    finally:
+        for k, v in saved.items():
+            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_chromium_drag(work):
     """Something dragged in a page in Chromium is dropped where the page takes it, and one let
     go elsewhere is over: the mouse still works after both. And a file dragged from the desktop
