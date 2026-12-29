@@ -1200,7 +1200,8 @@ addEventListener("keyup", e => {{ if (e.code == "KeyX") say("held " + (times - 1
 def s_chromium_drag(work):
     """Something dragged in a page in Chromium is dropped where the page takes it, and one let
     go elsewhere is over: the mouse still works after both. And a file dragged from the desktop
-    onto the page is the page's. Scrolled across, as on a touchpad, it hears that too."""
+    onto the page is the page's. Scrolled across, as on a touchpad, it hears that too.
+    And where the page has no pointer, there is none."""
     engine = "/usr/local/bin/chrome"
     if not os.access(engine, os.X_OK):
         print("  (chromium isn't installed: nothing to test)")
@@ -1213,8 +1214,8 @@ def s_chromium_drag(work):
         with open(page, "w") as f:
             f.write(f"""<!doctype html><title>drag</title>
 <style>body{{margin:0;height:100vh;background:rgb{RED}}} div{{position:absolute;top:40px;width:200px;height:200px}}
-#a{{left:40px;background:rgb{BOX}}} #b{{left:440px;background:rgb{HOLE}}}</style>
-<div id="a" draggable="true"></div><div id="b"></div><script>
+#c{{left:290px;width:100px;cursor:none}} #a{{left:40px;background:rgb{BOX}}} #b{{left:440px;background:rgb{HOLE}}}</style>
+<div id="c"></div><div id="a" draggable="true"></div><div id="b"></div><script>
 const show = c => document.body.style.background = c, a = document.getElementById("a"), b = document.getElementById("b");
 let drops = 0, ends = 0;
 a.addEventListener("dragstart", e => e.dataTransfer.setData("text/plain", "hello"));
@@ -1255,6 +1256,15 @@ document.addEventListener("click", () => {{
                 time.sleep(0.05 * base.TIME_SCALE)
             time.sleep(0.5 * base.TIME_SCALE)                 # (the page says whether it takes it)
             mouse._inject(INPUT_MOUSE_BUTTON, 272, 0)
+
+        def shape():
+            r = call("com.freebsdx.Headless", 0x05)
+            return struct.unpack("<I", r[44:48])[0] if r else None
+
+        mouse.to((ax + bx) // 2, ay)
+        wait_for(lambda: shape() == 35, 10, "the pointer to be hidden where the page hides it")
+        mouse.to((ax + bx) // 2, ay + 160)
+        wait_for(lambda: shape() == 1, 10, "the pointer to be back beside it")
 
         drag(bx - ax, 0)
         wait_for(lambda: on_screen(s, GREEN, "dropped") > 5000, 10, "the page to get what was dropped")
