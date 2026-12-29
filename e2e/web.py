@@ -2139,6 +2139,106 @@ def s_tab_close(work):
         site.close()
 
 
+def s_tab_menu(work):
+    """The right button on a tab opens its menu: New tab, Reopen closed tab, Close tab and,
+    with more than one tab, Close other tabs. Close tab closes the tab it was opened on, in
+    front or behind; Close other tabs leaves that one alone, the tab in front closed too
+    when it's another's."""
+    GREEN, BLUE, RED = (40, 180, 60), (40, 40, 220), (210, 40, 40)
+    rgb = lambda c: "rgb(%d,%d,%d)" % c
+    links = "".join(f"<a href={to} style='display:block;height:300px;background:{rgb(GREEN)}'>{to}</a>" for to in ("/two", "/three"))
+    one = f"<!doctype html><title>Tab One</title><body style='margin:0'>{links}".encode()
+    two = f"<!doctype html><title>Tab Two</title><body style='margin:0;height:100vh;background:{rgb(BLUE)}'>".encode()
+    three = f"<!doctype html><title>Tab Three</title><body style='margin:0;height:100vh;background:{rgb(RED)}'>".encode()
+    site = FakeWebServer(extra={"/one": ("text/html", one), "/two": ("text/html", two), "/three": ("text/html", three)})
+    browser = os.path.join(base.OUT, "browser")
+    TOP = 186 - 84                                              # the window's top: its tab row and toolbar are 84 tall
+    tab = lambda i: (360 + 6 + 240 * i + 100, TOP + 23)         # on tab i, left of its close sign
+    RIGHT = 273
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "tab-menu") as s:
+            s.start("xshell", [os.path.join(base.OUT, "xshell")])
+            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            time.sleep(2.0 * base.TIME_SCALE)
+            tabs = lambda: len(session_pids(browser))
+            b = MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/one")
+            wait_for(lambda: on_screen(s, GREEN, "tm0") > 20000, 20, "the first page")
+            ptr = b.ptr
+
+            def press(button, mods=0):
+                for down in (1, 0):
+                    ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, INPUT_MOUSE_BUTTON, button, down, mods, 0)))
+                    time.sleep(0.1)
+
+            def behind(path, y):
+                """The link's page in a tab behind (Ctrl+click)."""
+                asked = site.requests.count(path)
+                ptr.to(660, 186 + y)
+                time.sleep(0.2)
+                press(BTN_LEFT, 2)
+                wait_for(lambda: site.requests.count(path) > asked, 15, f"{path} to be asked for")
+                time.sleep(3.0 * base.TIME_SCALE)
+                check(on_screen(s, GREEN, "tmb") > 20000, "the first tab stays in front")
+
+            def menu_on(i):
+                ptr.to(*tab(i))
+                time.sleep(0.2)
+                press(RIGHT)
+                wait_for(lambda: "Close tab" in [t.strip() for t in b.texts()], 5, f"tab {i}'s menu: {b.texts()[-8:]}")
+
+            def menu_press(item):
+                hits = [(x, y) for x, y, t in b.screen() if t.strip() == item]
+                check(hits, f"{item} isn't in the menu: {b.texts()[-8:]}")
+                ptr.click(b.ox + hits[-1][0] + 5, b.oy + hits[-1][1] + 6)
+
+            texts = lambda: [t.strip() for t in b.texts()]
+
+            behind("/two", 100)
+            behind("/three", 400)
+            check(tabs() == 3, f"three tabs, a process each: {tabs()}")
+
+            # A tab behind (the third page's: a tab opened behind comes right after the one in
+            # front): its menu, and Close tab closes that one.
+            menu_on(1)
+            on_screen(s, GREEN, "tm-menu")                      # (a picture of it, kept with the logs)
+            check(all(i in texts() for i in ("New tab", "Reopen closed tab", "Close tab", "Close other tabs")), f"the menu's four: {texts()[-8:]}")
+            menu_press("Close tab")
+            wait_for(lambda: tabs() == 2, 5, "the tab behind to close from its menu")
+            check(on_screen(s, GREEN, "tm1") > 20000, "the tab in front stays")
+
+            # Reopen closed tab brings it back, in front.
+            menu_on(0)
+            menu_press("Reopen closed tab")
+            wait_for(lambda: on_screen(s, RED, "tm2") > 20000, 20, "the closed tab back")
+            check(tabs() == 3, f"three tabs again: {tabs()}")
+            b.key(2, ctrl=True)                                 # Ctrl+1: the first in front again
+            wait_for(lambda: on_screen(s, GREEN, "tm3") > 20000, 10, "the first tab in front")
+
+            # The tab in front: Close other tabs leaves only it.
+            menu_on(0)
+            menu_press("Close other tabs")
+            wait_for(lambda: tabs() == 1, 8, "the other tabs to close")
+            check(on_screen(s, GREEN, "tm4") > 20000, "the tab in front stays")
+
+            # The only tab: no others to close. Esc puts the menu away.
+            menu_on(0)
+            check("Close other tabs" not in texts(), f"an only tab's menu has no Close other tabs: {texts()[-8:]}")
+            b.key(1)
+            wait_for(lambda: "Close tab" not in texts(), 5, "the menu to go")
+
+            # A tab behind: Close other tabs closes the one in front too, and shows it.
+            behind("/two", 100)
+            check(tabs() == 2, f"two tabs: {tabs()}")
+            menu_on(1)
+            menu_press("Close other tabs")
+            wait_for(lambda: on_screen(s, BLUE, "tm5") > 20000, 10, "the tab the menu was on, in front")
+            wait_for(lambda: tabs() == 1, 8, "the tab that was in front to end")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_tab_keys(work):
     """Ctrl+1..9, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+W and a click on a tab work whatever the
     page shown is doing: here its script never ends. Ctrl+W on the only tab closes the window."""

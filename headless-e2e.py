@@ -265,6 +265,7 @@ SCENARIOS = {
     "web-unseen": s_web_unseen,
     "tab-crash": s_tab_crash,
     "tab-keys": s_tab_keys,
+    "tab-menu": s_tab_menu,
     "tab-session": s_tab_session,
     "homepage": s_homepage,
     "unseen-apps": s_unseen_apps,
