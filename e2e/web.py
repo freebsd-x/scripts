@@ -3590,6 +3590,11 @@ def s_homepage(work):
     RED, GREEN = (200, 40, 40), (40, 180, 90)
     page = lambda c: f"<!doctype html><title>P</title><body style='margin:0;background:rgb({c})'>".encode()
     site = FakeWebServer(extra={"/red": ("text/html", page("200,40,40")), "/green": ("text/html", page("40,180,90"))})
+    # What an older Browser kept for "Tabs from last time", which is no choice now: a New tab.
+    kept = os.path.join(work, "homepage", "home", ".config", "freebsd-x", "app-settings")
+    os.makedirs(kept, exist_ok=True)
+    with open(os.path.join(kept, "com.freebsdx.browser"), "w") as old:
+        old.write("start-with=tabs\n")
     try:
         os.environ["FBX_TEST_WEB_LOCAL"] = "1"
         with Session(work, "homepage") as s:
@@ -3639,6 +3644,8 @@ def s_homepage(work):
             b = MouseDriver(s, "browser")
             wait_for(lambda: "New tab" in [t.strip() for t in b.texts()], 15, "a New tab at the start")
             check(on_screen(s, RED, "hp-new") < 100, "not the page from last time")
+            with open(os.path.join(kept, "com.freebsdx.browser")) as old:
+                check("start-with=tabs" in old.read(), "the older Browser's choice wasn't there to be read")
             settings(b)
             b.press("The home page")
             b.key(1)
