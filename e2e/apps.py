@@ -6686,8 +6686,12 @@ def s_editor_on_disk(work):
         ed.type("b"); save()
         check(len(on_disk()) == 5, f"and again, its own change being no other's: {on_disk()!r}")
 
+        write("shown as it is now")                                # not edited here: seen by itself
+        wait_for(lambda: any("shown as it is now" in t for t in ed.texts()), 8, f"what another program wrote: {ed.texts()[:12]}")
+        check(not any(t.startswith("* memo.txt") for t in ed.texts()), f"the tab says it was edited here: {ed.texts()[:12]}")
+        ed.type("c")
         write("written by another program")
-        ed.type("c"); save()
+        save()
         wait_for(lambda: "memo.txt was changed by another program" in ed.texts(), 5, f"the question: {ed.texts()[-8:]}")
         check(on_disk() == "written by another program", f"not written over yet: {on_disk()!r}")
         ed.press("Cancel")
@@ -6695,7 +6699,7 @@ def s_editor_on_disk(work):
         check(on_disk() == "written by another program", f"nor after Cancel: {on_disk()!r}")
         save()
         ed.press("Save anyway")
-        wait_for(lambda: len(on_disk()) == 6, 5, f"Save anyway to save: {on_disk()!r}")
+        wait_for(lambda: len(on_disk()) == 19, 5, f"Save anyway to save: {on_disk()!r}")
 
         with open(path + ".new", "w") as f: f.write("a new file")
         os.rename(path + ".new", path)                            # as most programs save
