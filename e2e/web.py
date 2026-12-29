@@ -1243,11 +1243,12 @@ def s_chromium_drag(work):
     with Session(work, "chromium-drag", browser_engine=engine) as s:
         s.shell()
         page = os.path.join(s.home, "drag.html")
+        write_png(os.path.join(s.home, "pointer.png"), 24, 24, (250, 120, 0))
         with open(page, "w") as f:
             f.write(f"""<!doctype html><title>drag</title>
 <style>body{{margin:0;height:100vh;background:rgb{RED}}} div{{position:absolute;top:40px;width:200px;height:200px}}
-#c{{left:290px;width:100px;cursor:none}} #a{{left:40px;background:rgb{BOX}}} #b{{left:440px;background:rgb{HOLE}}}</style>
-<div id="c"></div><div id="a" draggable="true"></div><div id="b"></div><script>
+#c{{left:290px;width:100px;cursor:none}} #d{{left:290px;width:100px;top:300px;cursor:url(pointer.png) 8 4,crosshair}} #a{{left:40px;background:rgb{BOX}}} #b{{left:440px;background:rgb{HOLE}}}</style>
+<div id="c"></div><div id="d"></div><div id="a" draggable="true"></div><div id="b"></div><script>
 const show = c => document.body.style.background = c, a = document.getElementById("a"), b = document.getElementById("b");
 let drops = 0, ends = 0;
 a.addEventListener("dragstart", e => e.dataTransfer.setData("text/plain", "hello"));
@@ -1304,8 +1305,12 @@ document.addEventListener("click", () => {{
 
         mouse.to((ax + bx) // 2, ay)
         wait_for(lambda: shape() == 35, 10, "the pointer to be hidden where the page hides it")
-        mouse.to((ax + bx) // 2, ay + 160)
+        mouse.to((ax + bx) // 2, ay + 130)
         wait_for(lambda: shape() == 1, 10, "the pointer to be back beside it")
+        mouse.to((ax + bx) // 2, ay + 260)                   # (36, and which picture it is above that)
+        wait_for(lambda: (shape() or 0) & 0xFF == 36, 10, f"the page's own picture for a pointer (it's {shape()})")
+        mouse.to((ax + bx) // 2, ay + 130)
+        wait_for(lambda: shape() == 1, 10, "the arrow again, beside it")
 
         drag(bx - ax, 0)
         wait_for(lambda: on_screen(s, GREEN, "dropped") > 5000, 10, "the page to get what was dropped")
