@@ -1212,6 +1212,69 @@ def run_video_sound(work, site, GREY):
         ptr.close()
 
 
+def s_web_clearkey(work):
+    """Protected video plays once its page gives the key (Encrypted Media Extensions, Clear
+    Key), a file and a MediaSource's; without one, or with another's, it waits and says
+    so, and shows nothing. Widevine and PlayReady are refused: they aren't here."""
+    data = os.path.join(ROOT, "sdk/xkit/tests/data")
+    read = lambda n: open(os.path.join(data, n), "rb").read()
+    page = b"""<!doctype html><title>Keys</title><body style="margin:0;background:#36f">
+        <video id=file muted width=64 height=48></video><video id=stream muted width=64 height=48></video>
+        <video id=none muted width=64 height=48></video><video id=wrong muted width=64 height=48></video>
+        <script>
+        const say = m => console.log(m + ';'), KEY = 'ABEiM0RVZneImaq7zN3u_w', OTHER = 'AAAAAAAAAAAAAAAAAAAAAA';
+        const TYPE = 'video/mp4; codecs="avc1.64000a, mp4a.40.2"', $ = i => document.getElementById(i);
+        const ask = s => navigator.requestMediaKeySystemAccess(s, [{initDataTypes: ['keyids', 'cenc'], videoCapabilities: [{contentType: 'video/mp4; codecs="avc1.64000a"'}]}]);
+        for (const s of ['com.widevine.alpha', 'com.microsoft.playready']) ask(s).then(() => say(s + ' had'), e => say(s + ' ' + e.name));
+        async function unlock(v, given, as) {
+          for (const n of ['waitingforkey', 'playing', 'error']) v.addEventListener(n, () => say(v.id + ' ' + n));
+          const keys = given && await (await ask('org.w3.clearkey')).createMediaKeys();
+          if (keys) await v.setMediaKeys(keys);
+          v.addEventListener('encrypted', async e => {
+            say(v.id + ' encrypted ' + e.initDataType);
+            if (!keys) return;
+            const s = keys.createSession();
+            s.onmessage = m => {
+              const kids = JSON.parse(new TextDecoder().decode(m.message)).kids;
+              setTimeout(() => s.update(new TextEncoder().encode(JSON.stringify({keys: kids.map(kid => ({kty: 'oct', kid: as || kid, k: KEY}))}))), 400);
+            };
+            s.generateRequest(e.initDataType, e.initData).catch(e => say(v.id + ' ' + e));
+          });
+          setInterval(() => { if (v.currentTime > 0.3 && v.videoWidth && !v.told) { v.told = 1; say(v.id + ' moves'); } }, 100);
+        }
+        (async () => {
+          await unlock($('file'), true); await unlock($('none'), false); await unlock($('wrong'), true, OTHER); await unlock($('stream'), true);
+          for (const i of ['file', 'none', 'wrong']) { $(i).loop = true; $(i).src = '/locked.mp4?' + i; $(i).play().catch(() => {}); }
+          const ms = new MediaSource(), v = $('stream');
+          ms.onsourceopen = async () => {
+            const b = ms.addSourceBuffer(TYPE);
+            b.appendBuffer(await (await fetch('/frags.mp4')).arrayBuffer());
+            b.onupdateend = () => { if (ms.readyState === 'open') ms.endOfStream(); };
+          };
+          v.src = URL.createObjectURL(ms); v.play().catch(() => {});
+        })().catch(e => say('page ' + e));
+        </script>"""
+    locked = ("video/mp4", read("locked.mp4"))
+    site = FakeWebServer(extra={"/keys": ("text/html", page), "/frags.mp4": ("video/mp4", read("locked_frags.mp4")),
+                                **{f"/locked.mp4?{i}": locked for i in ("file", "none", "wrong")}, "/locked.mp4": locked})
+    os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+    try:
+        with Session(work, "web-clearkey") as s:
+            s.shell()
+            s.start("xwebview", [os.path.join(base.OUT, "xwebview"), f"http://127.0.0.1:{site.port}/keys"])
+            said = lambda what: what + ";" in s.read_log("xwebview")
+            for what in ("com.widevine.alpha NotSupportedError", "com.microsoft.playready NotSupportedError", "file encrypted keyids", "stream encrypted keyids",
+                         "file waitingforkey", "stream waitingforkey", "none waitingforkey", "file playing", "file moves", "stream playing", "stream moves"):
+                wait_for(lambda: said(what), 20, what)
+            time.sleep(2.0 * base.TIME_SCALE)
+            for i in ("none", "wrong"):
+                check(not said(i + " playing") and not said(i + " moves"), f"'{i}' played without its key")
+            check(not said("none error"), "one with no key yet has failed for good")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_webaudio(work):
     """A page's sound with no pictures plays: an <audio> element the page's button plays is
     heard, its time moves on and it ends; and one a script makes (new Audio) is heard too.
