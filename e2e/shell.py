@@ -2194,6 +2194,8 @@ def s_quick_wifi(work):
     found = (b"bssid / frequency / signal level / flags / ssid\n"
              b"00:11:22:33:44:55\t2437\t-52\t[WPA2-PSK-CCMP][ESS]\tMy Home Network\n"
              b"00:11:22:33:44:56\t5180\t-60\t[WPA2-PSK-CCMP][ESS]\t\\xec\\x9a\\xb0\\xeb\\xa6\\xac \\xec\\xa7\\x91\n")
+    # (more than fit, as in a block of flats)
+    found += b"".join(b"00:11:22:33:55:%02x\t2437\t-%d\t[WPA2-PSK-CCMP][ESS]\tNeighbour %s\n" % (i, 61 + i, (b"with quite a long name" if i % 4 == 3 else b"net") + b" %d" % i) for i in range(13))
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
     srv.bind(os.path.join(fake, "wlan0"))
     srv.settimeout(0.2)
@@ -2255,6 +2257,16 @@ def s_quick_wifi(work):
             names = lambda: [t for _, _, t in d.screen()]
             wait_for(lambda: all(any(n in t for t in names()) for n in ("My Home Network", "우리 집")), 10, "the networks' whole names in the list")
 
+            # A name is as good as the arrow beside it (a click there put the panel away), and
+            # a plain part of the panel does nothing at all.
+            at = lambda name: next(((x, y) for x, y, t in d.screen() if name in t), None)
+            x, y = at("Neighbour net 1")
+            d.ptr.click(d.ox + x + 40, d.oy + y + 6)
+            wait_for(lambda: at("Connect to: Neighbour net 1"), 5, f"the password to be asked for, its name clicked: {names()}")
+            x, y = at("Connect to: Neighbour net 1")
+            d.ptr.click(d.ox + x + 40, d.oy + y + 6)
+            time.sleep(1.0 * base.TIME_SCALE)
+            check(at("My Home Network"), "a click on plain words in the panel put it away")
             # Joining one: the password isn't shown unless asked, Enter joins, and that it
             # can't be (the fake makes no new network) is said.
             x, y, w, h, _ = control(lambda l: l == "Connect to: My Home Network")
