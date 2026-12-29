@@ -1000,6 +1000,84 @@ addEventListener("mousedown", e => document.body.style.background =
              5, "the Wayland bridge to exit with the compositor")
 
 
+def s_chromium_menus(work):
+    """Two windows of Chromium: once one is closed, what's typed goes to the other (it went
+    nowhere till that was clicked). A menu opened at the bottom right corner is all on the
+    screen, over the taskbar. And a page opened from the desktop brings Chromium's
+    window, put away, back to the front."""
+    engine = "/usr/local/bin/chrome"
+    if not os.access(engine, os.X_OK):
+        print("  (chromium isn't installed: nothing to test)")
+        return
+    RED, GREEN, PURPLE = (220, 40, 40), (40, 200, 40), (200, 40, 200)
+    with Session(work, "chromium-menus", browser_engine=engine) as s:
+        s.shell()
+        pages = {}
+        for name, rgb in (("one", RED), ("two", PURPLE)):
+            pages[name] = os.path.join(s.home, name + ".html")
+            with open(pages[name], "w") as f:
+                f.write(f"""<!doctype html><title>{name}</title>
+<body style="margin:0;height:100vh;background:rgb{rgb}"><script>
+addEventListener("keydown", e => {{ if (e.key == "a") document.body.style.background = "rgb{GREEN}"; }});
+</script>""")
+        launch_with_file("com.freebsdx.browser", "chromium:" + pages["one"])
+        wait_for(lambda: on_screen(s, RED, "one") > 5000, 60, "the page in Chromium")
+        time.sleep(1.5 * base.TIME_SCALE)                    # (its opening animation)
+
+        c = connect()
+        def press(code, ch=0, mods=0):
+            for state in (1, 0):
+                c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, code, state, mods, ch)))
+                time.sleep(0.06 * base.TIME_SCALE)
+        titles = lambda: s.read_log("freebsdx").count("App Surface CREATED")
+        before = titles()
+        press(49, ord("n"), 2)                                # Ctrl+N: a second window, over the first
+        wait_for(lambda: titles() > before, 20, "a second window")
+        time.sleep(1.5 * base.TIME_SCALE)
+        press(17, ord("w"), 2)                                # Ctrl+W: its only tab, so it's gone
+        wait_for(lambda: on_screen(s, RED, "alone") > 20000, 15, "the second window to close")
+        time.sleep(0.5 * base.TIME_SCALE)
+        press(30, ord("a"))
+        wait_for(lambda: on_screen(s, GREEN, "typed") > 5000, 10, "what's typed to go to the window that's left")
+
+        def picture(tag):
+            on_screen(s, GREEN, tag)
+            parts = open(os.path.join(s.logs, tag + ".ppm"), "rb").read().split(b"\n", 3)
+            w, h = map(int, parts[1].split())
+            green = lambda x, y: all(abs(parts[3][(y * w + x) * 3 + i] - GREEN[i]) < 12 for i in range(3))
+            return w, h, green
+        w, h, green = picture("corner")
+        rows = [y for y in range(h) if sum(green(x, y) for x in range(0, w, 32)) >= 6]
+        cols = [x for x in range(w) if green(x, rows[len(rows) // 2])]
+        x, y = cols[-1] - 12, rows[-1] - 12
+        mouse = Pointer()
+        mouse.to(x, y)
+        for down in (1, 0):
+            mouse._inject(INPUT_MOUSE_BUTTON, 273, down)      # the right button
+        # It opens up from there (there's more room than below), or as far down as it can.
+        wait_for(lambda: not picture("menu")[2](x - 60, y - 60) or not picture("menu")[2](x + 0, y - 60), 10,
+                 "the menu to open on the screen")
+        press(1, 27)                                          # Esc
+        wait_for(lambda: picture("menu-gone")[2](x, y - 60), 10, "the menu to close")
+
+        # Put away with the rest (Super+D), a click on the desktop, and a page opened.
+        press(32, 0, 8)
+        wait_for(lambda: on_screen(s, GREEN, "away") < 100, 10, "Super+D to put the window away")
+        mouse.click(w // 2, h // 2)
+        mouse.close()
+        launch_with_file("com.freebsdx.browser", "chromium:" + pages["two"])
+        wait_for(lambda: on_screen(s, PURPLE, "two") > 5000, 20, "the page opened to bring Chromium to the front")
+        press(30, ord("a"))
+        wait_for(lambda: on_screen(s, GREEN, "two-typed") > 5000, 10, "what's typed to go there")
+        c.close()
+        for pid in session_pids("ozone-platform=wayland"):
+            try:
+                os.kill(int(pid), signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        wait_for(lambda: not session_pids("ozone-platform=wayland"), 20, "Chromium to end")
+
+
 # From Chromium's page up to the middle of its own title bar: its toolbar, and half its tabs.
 CHROMIUM_BUTTONS = 56
 

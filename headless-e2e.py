@@ -124,6 +124,7 @@ SCENARIOS = {
     "browser-too-long": s_browser_too_long,
     "long-address": s_long_address,
     "chromium-window": s_chromium_window,
+    "chromium-menus": s_chromium_menus,
     "webview": s_webview,
     "webnav": s_webnav,
     "webfont": s_webfont,
