@@ -1078,6 +1078,56 @@ addEventListener("keydown", e => {{ if (e.key == "a") document.body.style.backgr
         wait_for(lambda: not session_pids("ozone-platform=wayland"), 20, "Chromium to end")
 
 
+def s_chromium_pointer(work):
+    """A page in Chromium that takes the pointer (a game, a 3D view) hears of movement on
+    past the screen's edge, and Esc gives the pointer back."""
+    engine = "/usr/local/bin/chrome"
+    if not os.access(engine, os.X_OK):
+        print("  (chromium isn't installed: nothing to test)")
+        return
+    RED, GREEN, BLUE, PURPLE = (220, 40, 40), (40, 200, 40), (40, 40, 220), (200, 40, 200)
+    with Session(work, "chromium-pointer", browser_engine=engine) as s:
+        s.shell()
+        page = os.path.join(s.home, "hold.html")
+        with open(page, "w") as f:
+            f.write(f"""<!doctype html><title>hold</title>
+<body style="margin:0;height:100vh;background:rgb{RED}"><script>
+const show = c => document.body.style.background = c;
+let far = 0, had = false;
+addEventListener("mousedown", () => document.body.requestPointerLock());
+document.addEventListener("pointerlockchange", () => {{
+  if (document.pointerLockElement) {{ had = true; far = 0; show("rgb{GREEN}"); }} else if (had) show("rgb{PURPLE}");
+}});
+addEventListener("mousemove", e => {{
+  if (document.pointerLockElement && (far += e.movementX) > 6000) show("rgb{BLUE}");
+}});
+</script>""")
+        launch_with_file("com.freebsdx.browser", "chromium:" + page)
+        wait_for(lambda: on_screen(s, RED, "page") > 5000, 60, "the page in Chromium")
+        time.sleep(1.5 * base.TIME_SCALE)                    # (its opening animation)
+        parts = open(os.path.join(s.logs, "page.ppm"), "rb").read().split(b"\n", 3)
+        w, h = map(int, parts[1].split())
+        mouse = Pointer()
+        mouse.click(w // 2, h // 2)
+        wait_for(lambda: on_screen(s, GREEN, "held") > 5000, 10, "the page to get the pointer")
+        for _ in range(80):                                   # 8000: several screens' width
+            mouse._inject(INPUT_MOUSE_MOVE, 100, 0)
+        wait_for(lambda: on_screen(s, BLUE, "far") > 5000, 10, "the page to hear of all the movement")
+        c = connect()
+        for state in (1, 0):
+            c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 1, state, 0, 27)))   # Esc
+            time.sleep(0.06 * base.TIME_SCALE)
+        c.close()
+        wait_for(lambda: on_screen(s, PURPLE, "given back") > 5000, 10, "Esc to give the pointer back")
+        mouse.close()
+        for pid in session_pids("ozone-platform=wayland"):
+            try:
+                os.kill(int(pid), signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        wait_for(lambda: not session_pids("ozone-platform=wayland"), 20, "Chromium to end")
+
+
 # From Chromium's page up to the middle of its own title bar: its toolbar, and half its tabs.
 CHROMIUM_BUTTONS = 56
 
