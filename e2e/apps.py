@@ -3057,6 +3057,13 @@ def _terminal_exit(work):
         term.type("basename $BROWSER")                               # what a program opens a page with
         term.enter()
         wait_for(lambda: "xopen" in [t.strip() for t in term.texts()], 5 * base.TIME_SCALE, "the desktop's own way to open a page")
+        # Nothing of the desktop's came along: no file of its own open (its sound device was), and a
+        # pipe nobody reads ends a program.
+        term.type("sh -c 'procstat -f $$' | awk '$3+0 > 2' | wc -l | sed 's/ *//;s/^/held-/'; echo pipe-$(sh -c 'kill -PIPE $$; echo ignored')-")
+        term.enter()
+        wait_for(lambda: any(t.strip().startswith("pipe--") or t.strip().startswith("pipe-ignored-") for t in term.texts()), 5 * base.TIME_SCALE, "what the shell has of the desktop's")
+        got = [t.strip() for t in term.texts()]
+        check("held-0" in got and "pipe--" in got, f"the shell has none of the desktop's files or signals: {got[-6:]}")
         term.type("exit")
         term.enter()
         wait_for(lambda: term.p.poll() is not None, 8 * base.TIME_SCALE, "the window to close with the last tab")
