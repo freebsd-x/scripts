@@ -761,7 +761,9 @@ class MouseDriver(AppDriver):
         """Drag the window sideways by its title bar."""
         x, y = self.ox + 200, self.oy - 12
         self.ptr.drag(x, y, dx, 0)
-        self.locate((960 + dx, 540))
+        was, deadline = None, time.time() + 5 * TIME_SCALE      # (till it's come to rest)
+        while (self.locate((960 + dx, 540)), (self.ox, self.oy))[1] != was and time.time() < deadline:
+            was = (self.ox, self.oy)
 
     def close(self):
         self.ptr.close()

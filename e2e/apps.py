@@ -4649,7 +4649,7 @@ def s_assistant_files(work):
             # Dragged from Files onto the window: added, without the chooser.
             chooser = s.read_log("compositor").count(" queued (save=")
             files = MouseDriver(s, "files")
-            files.move_by(-600)
+            files.move_by(-500)                                            # (to the screen's edge it would snap)
             x, y = files.where("plan.txt")
             tx, ty = app.ox + 1100, app.oy + 300                          # (the Assistant, right of Files)
             steps = 20
