@@ -188,6 +188,7 @@ SCENARIOS = {
     "pdf-locked": s_pdf_locked,
     "files-manage": s_files_manage,
     "trash-counted": s_trash_counted,
+    "files-path": s_files_path,
     "files-view": s_files_view,
     "camera": s_camera,
     "root-asks": s_root_asks,

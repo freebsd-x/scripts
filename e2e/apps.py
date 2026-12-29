@@ -586,6 +586,56 @@ def s_files_manage(work):
         f.close()
 
 
+def s_files_path(work):
+    """Files: a folder's path typed at the top is gone to; Alt+Left and Alt+Right go back and
+    forward through the folders seen, as in a browser. Only in the session's own home."""
+    with Session(work, "files-path") as s:
+        s.shell()
+        for path in ("Plans/Old/first.txt", "Plans/second.txt", "third.txt"):
+            path = os.path.join(s.home, path)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f: f.write("x")
+        f = MouseDriver(s, "files")
+        def at(folder, name, why):
+            path = os.path.join(s.home, folder).rstrip("/")
+            wait_for(lambda: {path, name} <= {t.strip() for t in f.texts()}, 8, f"{why}: {path} with {name}: {f.texts()[:40]}")
+        def go(text):
+            f.key(38, ctrl=True)                          # Ctrl+L: what's there is selected
+            time.sleep(0.3 * base.TIME_SCALE)
+            f.type(text)
+            f.enter()
+        def back(): f.key(105, alt=True); time.sleep(0.3 * base.TIME_SCALE)
+        def forward(): f.key(106, alt=True); time.sleep(0.3 * base.TIME_SCALE)
+
+        at("", "third.txt", "home at first")
+        back()                                            # (nowhere was before it)
+        at("", "third.txt", "still home")
+        go("~/Plans/Old")
+        at("Plans/Old", "first.txt", "typed from ~")
+        go("..")
+        at("Plans", "second.txt", "the one above")
+        back()
+        at("Plans/Old", "first.txt", "back")
+        back()
+        at("", "third.txt", "back to the first")
+        forward()
+        at("Plans/Old", "first.txt", "forward")
+        go(s.home + "/Plans/second.txt")                  # a file's: its folder
+        at("Plans", "second.txt", "a file's path")
+        forward()                                         # (somewhere new was gone to: none ahead)
+        at("Plans", "second.txt", "nothing ahead")
+
+        f.type("/nowhere")                                # nothing clicked: "/" begins a path
+        f.enter()
+        wait_for(lambda: any(t.strip() == "/nowhere" for t in f.texts()), 5, f"what was typed to stay, to be put right: {f.texts()[:40]}")
+        f.key(1)                                          # Esc: as it was
+        at("Plans", "second.txt", "after a wrong path")
+        f.type("sec")                                     # letters are still the filter's
+        wait_for(lambda: "sec" in [t.strip() for t in f.texts()], 5, "the filter to have the letters")
+        at("Plans", "second.txt", "filtered")
+        f.close()
+
+
 def s_files_view(work):
     """Files: the headings sort, the filter narrows, hidden files when asked for; all of
     it remembered; what's dragged onto a place at the side moves there, and every step
