@@ -926,6 +926,28 @@ def s_code(work):
         check(open(main).read() == "int main(void) {\n    return 0;\n}", f"what's in the file: {open(main).read()!r}")
         check(sorted(os.listdir(os.path.join(project, "src"))) == ["main.c"], "something was left beside it")
 
+        # Another program changes it: it's shown as it is now. One edited here stays as it is.
+        with open(main, "w") as f:
+            f.write("int main(void) {\n    return 7;\n}\n")
+        shows(d, "return 7;", "what another program wrote")
+        shows(d, "main.c was changed by another program", "that it says so")
+        check(not any("* main.c" in t for t in d.texts()), "the tab says it was edited here")
+        come = os.path.join(project, "NOTES")
+        with open(come, "w") as f:
+            f.write("x")
+        shows(d, "NOTES", "a new file in the list")
+        os.remove(come)
+        d.type("//")
+        shows(d, "* main.c", "the tab of a changed file, again")
+        with open(main, "w") as f:
+            f.write("int other;\n")
+        time.sleep(3.0 * base.TIME_SCALE)
+        check(any("return 7;" in t for t in d.texts()), f"what was typed is gone: {d.texts()[:40]}")
+        d.key(31, "s", ctrl=True)
+        shows(d, "Saving puts your text in place", "the question before it's saved over")
+        d.press("Save anyway")
+        wait_for(lambda: "return 7;" in open(main).read(), 5, "it saved after the question")
+
         # The word at the caret, in its other places too: typed once, changed in each.
         put = os.path.join(project, "src", "names.c")
         with open(put, "w") as f:
