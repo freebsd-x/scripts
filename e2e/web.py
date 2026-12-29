@@ -1029,7 +1029,7 @@ addEventListener("keydown", e => {{ if (e.key == "a") document.body.style.backgr
             for state in (1, 0):
                 c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, code, state, mods, ch)))
                 time.sleep(0.06 * base.TIME_SCALE)
-        titles = lambda: s.read_log("freebsdx").count("App Surface CREATED")
+        titles = lambda: s.read_log("compositor").count("App Surface CREATED")
         before = titles()
         press(49, ord("n"), 2)                                # Ctrl+N: a second window, over the first
         wait_for(lambda: titles() > before, 20, "a second window")
