@@ -1372,6 +1372,137 @@ document.addEventListener("click", () => {{
         wait_for(lambda: not session_pids("ozone-platform=wayland"), 20, "Chromium to end")
 
 
+def s_chromium_drag_out(work):
+    """What's dragged out of a page in Chromium goes into the text field it's dropped on: the
+    text, or a link's address. Taken out and back, it's the page's again; let go where nothing
+    takes it, or with Esc, it's over. The mouse still works in the page after each, and the page
+    isn't told its text was moved away. And no page can drag out a file of its choosing."""
+    engine = "/usr/local/bin/chrome"
+    if not os.access(engine, os.X_OK):
+        print("  (chromium isn't installed: nothing to test)")
+        return
+    RED, GREEN, PURPLE, CYAN = (220, 40, 40), (40, 200, 40), (200, 40, 200), (40, 200, 200)
+    BOX, LINK, HOLE, FILE = (40, 40, 220), (220, 220, 40), (120, 60, 120), (130, 80, 30)
+    WORDS = "from the page: 가나다"
+    with Session(work, "chromium-drag-out", browser_engine=engine) as s:
+        s.shell()
+        ed = MouseDriver(s, "texteditor")
+        small = ed.size()
+        ed.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 15, 0, 0, 8, 0)))   # maximized
+        wait_for(lambda: ed.screen() and ed.size()[0] > small[0], 10, "the editor to fill the screen")
+        page = os.path.join(s.home, "drag.html")
+        with open(page, "w") as f:
+            f.write(f"""<!doctype html><title>drag</title>
+<style>body{{margin:0;height:100vh;background:rgb{RED}}} div,a{{position:absolute;width:140px;height:140px;top:40px}}
+#a{{left:40px;background:rgb{BOX}}} #l{{left:220px;background:rgb{LINK}}} #b{{left:400px;background:rgb{HOLE}}} #f{{left:580px;background:rgb{FILE}}}</style>
+<div id="a" draggable="true"></div><a id="l" href="https://example.com/a%20page"></a><div id="b"></div><div id="f" draggable="true"></div><script>
+const show = c => document.body.style.background = c, at = id => document.getElementById(id);
+let effect = "none", own = false;                       // (dropped in the page itself, it may be a move)
+addEventListener("dragstart", () => own = false);
+at("a").addEventListener("dragstart", e => {{ e.dataTransfer.effectAllowed = "copyMove"; e.dataTransfer.setData("text/plain", "{WORDS}"); }});
+at("f").addEventListener("dragstart", e => e.dataTransfer.setData("text/uri-list", "file://{s.home}/secret.txt"));
+at("l").addEventListener("click", e => e.preventDefault());
+addEventListener("dragend", e => {{ if (e.dataTransfer.dropEffect == "move" && !own) effect = "move"; }});
+at("b").addEventListener("dragover", e => e.preventDefault());
+at("b").addEventListener("drop", e => {{ e.preventDefault(); own = true; if (e.dataTransfer.getData("text/plain") == "{WORDS}") show("rgb{GREEN}"); }});
+let clicks = 0;
+addEventListener("click", () => show(effect == "move" ? "black" : ++clicks % 2 ? "rgb{PURPLE}" : "rgb{CYAN}"));
+</script>""")
+        with open(os.path.join(s.home, "secret.txt"), "w") as f:
+            f.write("a secret")
+        launch_with_file("com.freebsdx.browser", "chromium:" + page)
+        wait_for(lambda: on_screen(s, RED, "page") > 5000, 60, "the page in Chromium")
+        time.sleep(1.5 * base.TIME_SCALE)                    # (its opening animation)
+        on_screen(s, RED, "page")
+        parts = open(os.path.join(s.logs, "page.ppm"), "rb").read().split(b"\n", 3)
+        w, h = map(int, parts[1].split())
+        def middle(rgb):
+            at = [(x, y) for y in range(0, h, 4) for x in range(0, w, 4)
+                  if all(abs(parts[3][(y * w + x) * 3 + i] - rgb[i]) < 8 for i in range(3))]
+            assert at, f"{rgb} isn't on the screen"
+            xs, ys = [p[0] for p in at], [p[1] for p in at]
+            return (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2
+        ax, ay = middle(BOX)
+        out = (60, h // 2)                                   # the editor's text, beside Chromium's window
+        assert ax - 70 > out[0] + 60, f"Chromium's window covers the editor: its page is at {ax}"
+        mouse = ed.ptr
+        body = lambda: "\n".join(ed.texts())
+
+        def go(x, y, steps=12):
+            fx, fy = mouse_at                                # (by steps: to() goes by the corner)
+            for i in range(1, steps + 1):
+                to = fx + (x - fx) * i // steps, fy + (y - fy) * i // steps
+                mouse._inject(INPUT_MOUSE_MOVE, to[0] - mouse_at[0], to[1] - mouse_at[1])
+                mouse_at[:] = to
+                time.sleep(0.05 * base.TIME_SCALE)
+            for dx in (1, -1, 1, -1):                        # (a hand isn't still before it lets go)
+                time.sleep(0.15 * base.TIME_SCALE)
+                mouse._inject(INPUT_MOUSE_MOVE, dx, 0)
+            time.sleep(0.2 * base.TIME_SCALE)
+
+        mouse_at = [0, 0]
+        def drag(x, *stops, esc=False):
+            mouse.to(x, ay)
+            mouse_at[:] = x, ay
+            time.sleep(0.2 * base.TIME_SCALE)
+            mouse._inject(INPUT_MOUSE_BUTTON, 272, 1)
+            for stop in stops:
+                go(*stop)
+            if esc:
+                for state in (1, 0):
+                    mouse._inject(2, 1, state)
+                time.sleep(0.3 * base.TIME_SCALE)
+            mouse._inject(INPUT_MOUSE_BUTTON, 272, 0)
+            time.sleep(0.5 * base.TIME_SCALE)
+
+        def back():
+            """What's dropped on comes to the front, over Chromium: Alt+Tab, back to that."""
+            for kind, forward in ((13, 1), (14, 0)):
+                mouse._inject(kind, 0, forward)
+                time.sleep(0.3 * base.TIME_SCALE)
+            time.sleep(0.5 * base.TIME_SCALE)
+
+        clicks = [0]
+        def works(after):
+            """A click in the page is still a click."""
+            mouse.click(ax, ay + 160)
+            clicks[0] += 1
+            want = PURPLE if clicks[0] % 2 else CYAN
+            wait_for(lambda: on_screen(s, want, "click") > 5000, 10, f"a click in the page after {after}")
+
+        drag(ax, out)
+        wait_for(lambda: WORDS in body(), 10, f"the text dragged out, in the editor ({ed.texts()[:12]})")
+        back()
+        works("a drag out of the window")
+        drag(ax, out, (ax + 360, ay))                         # out, and back onto the page
+        wait_for(lambda: on_screen(s, GREEN, "back") > 5000, 10, "the page to get what came back to it")
+        works("a drag out and back")
+        check(body().count(WORDS) == 1, f"the editor has it from a drag that only passed over it: {ed.texts()[:12]}")
+        drag(ax, out, esc=True)
+        works("a drag ended by Esc")
+        check(body().count(WORDS) == 1, "the editor has what Esc ended")
+        drag(ax + 540, out)
+        if on_screen(s, FILE, "file") < 100:
+            back()
+        works("a file's address dragged out")
+        # (Its address may be typed there, as any text a page writes. The file isn't opened, and
+        # the desktop was never told of one.)
+        check("a secret" not in body(), f"a page dragged out a file: {ed.texts()[:12]}")
+        kinds = set(re.findall(r"\[DnD\] Drag started by surface \d+  mime=(\S+)", s.read_log("compositor")))
+        check(kinds == {"text/plain"}, f"a page's drags were {kinds}")
+        drag(ax + 180, out)
+        wait_for(lambda: "https://example.com/a%20page" in body(), 10, f"the link's address in the editor ({ed.texts()[:12]})")
+        back()
+        works("a link dragged out")
+        for pid in session_pids("ozone-platform=wayland"):
+            try:
+                os.kill(int(pid), signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        wait_for(lambda: not session_pids("ozone-platform=wayland"), 20, "Chromium to end")
+        ed.p.terminate()
+
+
 # From Chromium's page up to the middle of its own title bar: its toolbar, and half its tabs.
 CHROMIUM_BUTTONS = 56
 
