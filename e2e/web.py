@@ -3,6 +3,7 @@
 from . import base
 from .base import *  # the plumbing, and the modules it imports
 from .fakes import *
+from unittest import mock
 import urllib.parse
 import threading
 import zlib
@@ -5361,19 +5362,12 @@ def s_webprint(work):
     """Printing a page in the Browser (Ctrl+P), as Edge prints one: laid out again for
     paper with its print rules (an @media print one, a <link media=print> sheet), cut into
     pages, its text kept as text (Korean too) and its pictures; the date and title at the
-    top of each page, the address and "1 / 3" at the bottom. Stand-ins for CUPS's lp and
-    lpstat take what's printed."""
-    tools = os.path.join(work, "print-tools")
-    os.makedirs(tools, exist_ok=True)
-    args, doc = os.path.join(tools, "args"), os.path.join(tools, "doc")
-
-    def tool(name, body):
-        with open(os.path.join(tools, name), "w") as f:
-            f.write("#!/bin/sh\n" + body + "\n")
-        os.chmod(os.path.join(tools, name), 0o755)
-    tool("lpstat", "case \"$1\" in -r) echo 'scheduler is running';; -d) echo 'system default destination: Desk';;\n"
-                   "-p) printf 'printer Desk is idle.  enabled since today\\n\\tDescription: The desk one\\n';; esac")
-    tool("lp", f"for f; do :; done; cp \"$f\" {doc}; printf '%s\\n' \"$@\" > {args}.new; mv {args}.new {args}; echo 'request id is Desk-7 (1 file(s))'")
+    top of each page, the address and "1 / 3" at the bottom. A made-up IPP printer takes
+    what's printed."""
+    printer = FakePrinter(os.path.join(work, "webprint-printer"))
+    listed = os.path.join(work, "webprint-printers")
+    with open(listed, "w") as f:
+        f.write(f"Desk\t{printer.uri}\tThe desk one\t\n")
     png = os.path.join(work, "red.png")
     write_png(png, 120, 80, (0xc0, 0x20, 0x20))
     paras = "".join(f"<p>Paragraph {i}: the quick brown fox jumps over the lazy dog, again and again.</p>" for i in range(1, 61))
@@ -5386,11 +5380,9 @@ def s_webprint(work):
             "<p class=fromlink>LINKED SCREEN TEXT</p>" + paras).encode()
     site = FakeWebServer(extra={"/notes": ("text/html", page), "/print.css": ("text/css", b".fromlink{display:none}"),
                                 "/red.png": ("image/png", open(png, "rb").read())})
-    old_path = os.environ["PATH"]
-    os.environ["PATH"] = tools + ":" + old_path
     try:
         os.environ["FBX_TEST_WEB_LOCAL"] = "1"
-        with Session(work, "webprint") as s:
+        with mock.patch.dict(os.environ, FBX_TEST_PRINTERS=listed), Session(work, "webprint") as s:
             d = MouseDriver(s, "xshell")
             url = f"http://127.0.0.1:{site.port}/notes"
             b = AppDriver(s, "browser", url)
@@ -5403,8 +5395,7 @@ def s_webprint(work):
             check(hits, f"no Print button: {d.texts()[:40]}")
             y, x = max(hits)
             d.ptr.click(d.ox + x + 5, d.oy + y + 6)
-            wait_for(lambda: os.path.exists(args), 15, "lp to be run")
-            data = open(doc, "rb").read()
+            data = printer.next_job(20)["data"]
             check(data.startswith(b"%PDF-"), f"not a PDF: {data[:20]}")
             pages = pdf_page_texts(data)
             whole = "\n".join(pages)
@@ -5422,9 +5413,9 @@ def s_webprint(work):
             check(b"/Subtype/Image" in data, "the picture isn't in the PDF")
             b.close()
     finally:
-        os.environ["PATH"] = old_path
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
         site.close()
+        printer.close()
 
 
 def s_downloads(work):

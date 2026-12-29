@@ -6,6 +6,7 @@ import zlib
 from . import base
 from .base import *  # the plumbing, and the modules it imports
 from .fakes import *
+from unittest import mock
 
 
 def s_file_open(work):
@@ -2252,23 +2253,14 @@ def s_editor_tabs(work):
 
 def s_printing(work):
     """Print in the four apps that have it: the desktop's window comes up, and only what's
-    answered there is printed (stand-ins for CUPS's lp and lpstat take it). Save as PDF goes
-    through the file picker; Esc prints nothing; with no print system it says so."""
-    tools = os.path.join(work, "print-tools")
-    os.makedirs(tools, exist_ok=True)
-    args, doc = os.path.join(tools, "args"), os.path.join(tools, "doc")
-
-    def tool(name, body):
-        with open(os.path.join(tools, name), "w") as f:
-            f.write("#!/bin/sh\n" + body + "\n")
-        os.chmod(os.path.join(tools, name), 0o755)
-    tool("lpstat", "case \"$1\" in -r) echo 'scheduler is running';; -d) echo 'system default destination: Desk';;\n"
-                   "-p) printf 'printer Desk is idle.  enabled since today\\n\\tDescription: The desk one\\n';; esac")
-    tool("lp", f"for f; do :; done; cp \"$f\" {doc}; printf '%s\\n' \"$@\" > {args}.new; mv {args}.new {args}; echo 'request id is Desk-7 (1 file(s))'")
-    old_path = os.environ["PATH"]
-    os.environ["PATH"] = tools + ":" + old_path
+    answered there is printed, by a made-up IPP printer that takes PDF. Save as PDF goes
+    through the file picker; Esc prints nothing; with no printer set up it says so."""
+    printer = FakePrinter(os.path.join(work, "printing-printer"))
+    listed = os.path.join(work, "printing-printers")
+    with open(listed, "w") as f:
+        f.write(f"Desk\t{printer.uri}\tThe desk one\tBy the window\n")
     try:
-        with Session(work, "printing") as s:
+        with mock.patch.dict(os.environ, FBX_TEST_PRINTERS=listed), Session(work, "printing") as s:
             d = MouseDriver(s, "xshell")
             memo = os.path.join(s.home, "memo.txt")
             with open(memo, "w") as f:
@@ -2285,12 +2277,10 @@ def s_printing(work):
                 y, x = max(hits)
                 d.ptr.click(d.ox + x + 5, d.oy + y + 6)
             def printed():
-                wait_for(lambda: os.path.exists(args), 10, "lp to be run")
-                said = open(args).read()
-                os.remove(args)
-                data = open(doc, "rb").read()
+                job = printer.next_job(15)
+                data = job["data"]
                 check(data.startswith(b"%PDF-"), f"not a PDF: {data[:20]}")
-                return said, data
+                return job, data
             def ctrl_p(app):
                 app.key(25, ctrl=True)
 
@@ -2308,8 +2298,9 @@ def s_printing(work):
             time.sleep(0.5 * base.TIME_SCALE)
             button("Print")
             said, data = printed()
-            for want in ("-d\nDesk\n", "-t\nmemo.txt\n", "media=A4\n", "sides=two-sided-long-edge\n", "print-color-mode=monochrome\n"):
-                check(want in said, f"lp wasn't told {want!r}: {said}")
+            for key, want in (("job-name", "memo.txt"), ("media", "iso_a4_210x297mm"), ("sides", "two-sided-long-edge"),
+                              ("print-color-mode", "monochrome"), ("document-format", "application/pdf")):
+                check(said.get(key) == [want], f"the printer wasn't told {key} {want!r}: {said}")
             check(data.count(b"/Type/Page/") >= 3, "160 lines should be three pages or more")
             gone("from Text Editor")
 
@@ -2323,7 +2314,7 @@ def s_printing(work):
             d.key(1)                                          # Esc
             gone("from Text Editor")
             time.sleep(1.0 * base.TIME_SCALE)
-            check(not os.path.exists(args), "Esc printed it")
+            check(not printer.waiting(), "Esc printed it")
 
             # By the keyboard: what's typed goes nowhere, Shift+Tab is on the last button, Print.
             ctrl_p(ed)
@@ -2332,7 +2323,7 @@ def s_printing(work):
             ed.type("Hello")
             ed.enter()
             time.sleep(1.0 * base.TIME_SCALE)
-            check(not os.path.exists(args) and any("from Text Editor" in t for t in d.texts()), "Enter with nothing chosen did something")
+            check(not printer.waiting() and any("from Text Editor" in t for t in d.texts()), "Enter with nothing chosen did something")
             check("660x560@" not in s.read_log("compositor"), "typing at the print window opened the search")
             ed.tab(shift=True)
             time.sleep(0.3 * base.TIME_SCALE)
@@ -2349,7 +2340,8 @@ def s_printing(work):
             button("Save")
             pdf = os.path.join(s.home, "memo.pdf")
             wait_for(lambda: os.path.exists(pdf) and open(pdf, "rb").read().endswith(b"%%EOF\n"), 8, "memo.pdf saved")
-            check(not os.path.exists(args), "saving it printed it")
+            time.sleep(1.0 * base.TIME_SCALE)
+            check(not printer.waiting(), "saving it printed it")
             ed.close()
 
             def prints(name, shown, *argv, before=None):
@@ -2385,16 +2377,18 @@ def s_printing(work):
                 app.type("shopping")
             prints("notes", "shopping · from Notes", before=note)
 
-            tool("lpstat", "echo 'scheduler is not running'")
+            with open(listed, "w") as f:
+                f.write("")
             ed = AppDriver(s, "texteditor", "--open", memo)
             ctrl_p(ed)
-            shows("isn't running")
+            shows("No printer has been set up")
             d.press("Cancel")
-            gone("isn't running")
+            gone("No printer has been set up")
             ed.close()
             d.close()
+            check(not any(k in s.read_log("compositor") for k in ("lpstat", "cups")), "CUPS was looked for")
     finally:
-        os.environ["PATH"] = old_path
+        printer.close()
 
 
 def s_players(work):

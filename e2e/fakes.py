@@ -1,6 +1,7 @@
-"""Made-up servers: a web server, a mail server and the Bluetooth service."""
+"""Made-up servers: a web server, a mail server, a printer and the Bluetooth service."""
 
 from .base import *  # the plumbing, and the modules it imports
+import json
 
 
 class FakeWebServer:
@@ -242,6 +243,41 @@ class FakeWebSocketServer:
 
     def close(self):
         self.listener.close()
+
+
+class FakePrinter:
+    """A printer that needs no driver, on this computer (fake_printer.py, a program of its own).
+    .uri, .next_job(timeout) → its attributes and "data", .waiting(), .close(). `takes`: what it
+    takes of pdf, pwg, urf."""
+
+    def __init__(self, folder, takes="pdf", *more):
+        import shutil
+        shutil.rmtree(folder, ignore_errors=True)
+        os.makedirs(folder)
+        self.folder, self.seen = folder, 0
+        self.p = subprocess.Popen([sys.executable, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_printer.py"),
+                                   folder, "--takes", takes, *more], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        port = os.path.join(folder, "port")
+        wait_for(lambda: os.path.exists(port), 10, "the made-up printer to listen")
+        self.port = int(open(port).read())
+        self.uri = f"ipp://127.0.0.1:{self.port}/ipp/print"
+
+    def _path(self, n, ext):
+        return os.path.join(self.folder, f"job-{n}.{ext}")
+
+    def waiting(self):
+        return os.path.exists(self._path(self.seen + 1, "json"))
+
+    def next_job(self, timeout=10):
+        wait_for(self.waiting, timeout, "a job at the printer")
+        self.seen += 1
+        job = json.load(open(self._path(self.seen, "json")))
+        job["data"] = open(self._path(self.seen, "data"), "rb").read()
+        return job
+
+    def close(self):
+        self.p.kill()
+        self.p.wait()
 
 
 class FakeMailServer:
