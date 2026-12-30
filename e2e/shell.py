@@ -2061,6 +2061,17 @@ def s_settings(work):
                     if v == "selected" and n not in ("Automatic", "Built-in Microphone")]
         until(lambda: len(outs()) == 1, 6)
         check(len(outs()) == 1, f"not one output selected: {outs()}")
+        # Test: a short sound on the output chosen, through the desktop's sound service (a stream
+        # of Settings', opened, then closed once it's over: not left among the apps playing).
+        chosen = outs()[0]
+        opened = lambda: len(re.findall(r"\[AudioService\] Stream \d+ opened by \S*settings", s.read_log("compositor"), re.I))
+        before = opened()
+        x, y, _ = control(f"Test the sound on {chosen}", "Button")
+        st.ptr.click(st.ox + x, st.oy + y)
+        wait_for(lambda: opened() == before + 1, 6, "Test to open a sound stream")
+        sid = re.findall(r"\[AudioService\] Stream (\d+) opened by \S*settings", s.read_log("compositor"), re.I)[-1]
+        ended = lambda: any(f"[AudioService] Stream {sid} {how}" in s.read_log("compositor") for how in ("played, and closed.", "closed."))
+        wait_for(ended, 8, "the Test sound's stream to close when it's over")
         # Its name chooses it, not only the circle.
         hits = [(x, y) for x, y, t in st.screen() if t == "Built-in Microphone"]
         check(hits, f"Built-in Microphone isn't shown: {st.texts()[:60]}")

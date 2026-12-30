@@ -20,7 +20,8 @@ instead), or **n/a**.
 1. **Battery on the taskbar.** Unplug the charger.
    - Expect: the battery icon shows a percentage and stops showing the plug within
      a few seconds. Plug it back in: the plug returns.
-   - Note how long each change took.
+   - Note how long each change took: about a second (the kernel says so at once; before
+     2026-12-30 the desktop looked only every 30 seconds).
    - Log: `[event] On battery (N%)`, then `[event] Plugged in (battery N%)`.
 2. **Battery in Settings.** Open Settings, Power, Battery; and Battery Health in Quick Settings.
    - Expect: the same percentage as the taskbar, and a time left while unplugged
@@ -52,6 +53,8 @@ instead), or **n/a**.
      or the touchpad.
    - Log: the `[event] Screen on, woken by …` line names what woke it. Write it down if you
      didn't touch it.
+   - Expect no `[loop] the desktop stood still` line just after `[event] Screen off`: going
+     dark doesn't wait for the panel's power (about 0.65 s each time, before).
 6. **Heat and fan.** With nothing open, plugged in, run
    `sysctl -n hw.acpi.thermal.tz0.temperature dev.cpu.0.freq` a few times over a
    minute.
@@ -75,7 +78,14 @@ instead), or **n/a**.
     - Expect: on plugging in, the desktop extends onto it within a few seconds, and
       Settings, Display shows both screens.
     - Expect: on unplugging, windows on it move back to the laptop's screen.
-    - Log: `[DisplayService]` lines.
+    - With the laptop started while the monitor is plugged in, expect the same desktop on
+      both, not a refusal ("more than one screen is on" in `dmesg`). (HDMI only;
+      DisplayPort is still refused.)
+    - Sound on it: in Settings, Sound, choose the monitor as the output and press Test.
+      Expect a short note from the left, then one from the right, from the monitor's
+      speakers. `dmesg | grep 'monitor on'` ends with `, sound (clock control 0x…)`;
+      note that value, and whether you heard it.
+    - Log: `[DisplayService]` lines; `[AudioService] Stream N opened by Settings`.
 
 ## Input
 
@@ -100,7 +110,8 @@ instead), or **n/a**.
     - Expect: it plays through the laptop's speakers, not HDMI.
     - Plug in headphones: it moves to them. Unplug them: it moves back.
     - Put the laptop to sleep and wake it: it still plays.
-    - Note which output Settings, Sound, Output shows as chosen.
+    - Note which output Settings, Sound, Output shows as chosen. Its Test button plays a
+      short note on the left, then on the right: each from its own side.
     - Log: `[AudioService]` lines.
 
 ## Network
