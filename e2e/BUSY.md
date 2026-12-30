@@ -54,3 +54,4 @@ signal 6`) are `shell-freeze`'s, as meant: the desktop stops a frozen shell so, 
 (xkit 785f006, PostAtExit).
 
 A new one: run it alone (`--jobs` does so by itself, and says what's written here of it), find the cause, add a line.
+| 2026-12-30 | disks | "list index out of range" for the drive's row | looked for once, right after a format, before the row was drawn | test | fixed (waits for the row) |

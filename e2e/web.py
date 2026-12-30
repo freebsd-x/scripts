@@ -6463,6 +6463,57 @@ p.oninput = () => say(p);
         site.close()
 
 
+def s_webboxes(work):
+    """A page's box with buttons of its own: one opens it with no script, OK closes it and
+    says so, a press beside it closes it, and Escape closes the menu over it, then it."""
+    OPEN, BOX, OK, MORE, MENU = (40, 180, 90), (240, 200, 40), (40, 90, 200), (200, 60, 160), (40, 190, 210)
+    at = lambda left, top, w, h, c: f"border:0;padding:0;margin:0;position:absolute;left:{left}px;top:{top}px;width:{w}px;height:{h}px;background:rgb{c}"
+    page = f"""<!doctype html><meta charset=utf-8><style>dialog::backdrop{{background:transparent}}</style><body style='margin:0;background:#fff'>
+<button commandfor=d command=show-modal style='{at(20, 20, 100, 60, OPEN)}'></button>
+<dialog id=d closedby=any style='{at(200, 120, 320, 220, BOX)};position:fixed'><form method=dialog>
+<button value=yes style='{at(20, 20, 80, 50, OK)}'></button><button type=button popovertarget=m style='{at(120, 20, 80, 50, MORE)}'></button></form>
+<div id=m popover style='{at(260, 240, 100, 60, MENU)};position:fixed'></div></dialog><script>
+d.addEventListener('close', () => {{ console.log('boxes: closed ' + d.returnValue); d.returnValue = ''; }});
+</script>""".encode()
+    site = FakeWebServer(extra={"/boxes": ("text/html", page)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "webboxes") as s:
+            MouseDriver(s, "xshell")
+            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            b = MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/boxes")
+            said = lambda: re.findall(r"boxes: ([^\n]*)", s.read_log("browser"))
+            seen = lambda c: on_screen(s, c, "boxes") > 1000
+            wait_for(lambda: seen(OPEN), 25, "the page")
+            opener = centre_of(s, OPEN, "boxes-open")
+
+            def opened():
+                b.ptr.click(*opener)
+                wait_for(lambda: seen(BOX), 8, "the box")
+                time.sleep(0.4 * base.TIME_SCALE)
+            opened()
+            check(said() == [], f"the press that opened it closed it: {said()}")
+            b.ptr.click(*centre_of(s, OK, "boxes-ok"))
+            wait_for(lambda: said() == ["closed yes"], 8, f"OK closing it (said {said()})")
+            wait_for(lambda: not seen(BOX), 8, "the box gone")
+            opened()
+            b.ptr.click(opener[0] + 30, opener[1] + 250)     # beside it: on nothing
+            wait_for(lambda: said() == ["closed yes", "closed "], 8, f"a press beside closing it (said {said()})")
+            wait_for(lambda: not seen(BOX), 8, "the box gone again")
+            opened()
+            b.ptr.click(*centre_of(s, MORE, "boxes-more"))
+            wait_for(lambda: seen(MENU), 8, "the menu")
+            b.key(1)
+            wait_for(lambda: not seen(MENU), 8, "Escape closing the menu")
+            time.sleep(0.5 * base.TIME_SCALE)
+            check(seen(BOX) and len(said()) == 2, f"Escape closed the box with its menu: {said()}")
+            b.key(1)
+            wait_for(lambda: len(said()) == 3 and not seen(BOX), 8, f"Escape closing the box (said {said()})")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_webframes(work):
     """Frames as reCAPTCHA uses them: one hidden away (visibility:hidden, far off the page)
     is loaded all the same and laid out at its size for its script to measure; it finds

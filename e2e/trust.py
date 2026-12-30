@@ -315,7 +315,9 @@ def s_disks(work):
 
             # By right-click: what can't be done now is there, and does nothing.
             def right_click(what, nth=0):
-                x, y = [(x, y) for x, y, t in d.screen() if t.strip() == what][nth]
+                places = lambda: [(x, y) for x, y, t in d.screen() if t.strip() == what]
+                wait_for(lambda: len(places()) > nth, 8, f"{what} in the window (number {nth + 1})")
+                x, y = places()[nth]
                 d.ptr.to(d.ox + x + 5, d.oy + y + 6)
                 for down in (1, 0):
                     d.ptr._inject(INPUT_MOUSE_BUTTON, 273, down)
