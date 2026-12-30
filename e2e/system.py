@@ -584,7 +584,7 @@ def s_look_elsewhere(work):
         check(heard == [0], f"the news of the wallpaper had the number {heard}")
         time.sleep(0.5 * base.TIME_SCALE)
         st.reveal("Wallpaper")
-        x, y, w, h = next((c[:4] for c in controls(st) if c[4] == "Dropdown" and c[6] in ("Contain", "Cover")), None) or check(False, f"no menu for the fit: {controls(st)}")
+        x, y, w, h = next((c[:4] for c in controls(st) if c[4] == "Dropdown" and c[5] in ("Contain", "Cover")), None) or check(False, f"no menu for the fit: {controls(st)}")
         st.ptr.click(st.ox + x + 20, st.oy + y + h // 2)
         st.press("Stretch")
         wait_for(lambda: wallpaper()[1] == 2, 5, f"the picture to be stretched: {wallpaper()}")
