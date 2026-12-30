@@ -178,6 +178,7 @@ SCENARIOS = {
     "code": s_code,
     "code-git": s_code_git,
     "code-korean-file": s_code_korean_file,
+    "code-leaving": s_code_leaving,
     "code-libraries": s_code_libraries,
     "named-driver-missing": s_named_driver_missing,
     "frame-pace": s_frame_pace,

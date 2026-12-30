@@ -1106,6 +1106,43 @@ def s_code(work):
 
 
 
+def s_code_leaving(work):
+    """Code: "Don't Save", then Cancel for the next file: both are asked about again the next
+    time the window's closed."""
+    home = os.path.join(work, "code-leaving", "home")
+    project = os.path.join(home, "Two")
+    os.makedirs(project, exist_ok=True)
+    os.makedirs(os.path.join(home, ".config", "freebsd-x"), exist_ok=True)
+    for name in ("one.txt", "two.txt"):
+        with open(os.path.join(project, name), "w") as f: f.write(name[:3] + " here\n")
+    with open(os.path.join(home, ".config", "freebsd-x", "media-folders"), "w") as f: f.write(f"code\t{project}\n")
+    with Session(work, "code-leaving") as s:
+        s.shell()
+        d = MouseDriver(s, "code")
+        shows = lambda part, what: wait_for(lambda: any(part in t for t in d.texts()), 8, f"{what} ({part!r} in {d.texts()[:40]})")
+        for name in ("one.txt", "two.txt"):
+            shows(name, "the folder's files")
+            d.press(lambda t: t.strip() == name)
+            shows(name[:3] + " here", "the file")
+            time.sleep(0.5 * base.TIME_SCALE)
+            d.type("x")
+            shows("* " + name, "it marked as changed")
+        close_button(d)
+        shows("Save changes to one.txt?", "the first question")
+        d.press("Don't Save")
+        shows("Save changes to two.txt?", "the second question")
+        d.press("Cancel")
+        wait_for(lambda: not any("Save changes to" in t for t in d.texts()), 5, "the question gone")
+        time.sleep(0.4 * base.TIME_SCALE)
+        close_button(d)
+        shows("Save changes to one.txt?", "the first file asked about again")
+        d.press("Don't Save")
+        shows("Save changes to two.txt?", "the second again")
+        d.press("Don't Save")
+        wait_for(lambda: d.p.poll() is not None, 8, "the window to go")
+        check(open(os.path.join(project, "one.txt")).read() == "one here\n", "a file was written after Don't Save")
+
+
 def s_code_korean_file(work):
     """Code and a file in the older Korean encoding: shown in Korean, saved in the same
     encoding, and asked about when it can't hold what was typed."""
