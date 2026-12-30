@@ -127,7 +127,14 @@ def s_battery(work):
         return struct.unpack("<IIIIII", r[44:68])   # on_ac, life, state, left, to full, critical
     notices = lambda: re.findall(r"^(?:title|message)=(.*)$", open(kept).read(), re.M) if os.path.exists(kept) else []
     battery(0, 15, 1, 8000, 20000)                  # 20 Wh at 8 W: 2 h 30 min
-    sess = Session(work, "battery")
+    # The person's own: Performance (0), and locking after 20 minutes.
+    settings = os.path.join(work, "battery", "home", ".config", "freebsd-x", "config")
+    def own():
+        have = dict(line.split("=", 1) for line in open(settings).read().splitlines() if "=" in line)
+        return have.get("power.profile"), have.get("screenlock.enabled"), have.get("screenlock.timeout")
+    in_use = lambda: (struct.unpack("<I", call("com.freebsdx.PowerProfile", 1)[44:48])[0],
+                      struct.unpack("<I", call("com.freebsdx.Lock", 5)[44:48])[0])
+    sess = Session(work, "battery", config="power.profile=0\nscreenlock.enabled=1\nscreenlock.timeout=1200\n")
     sess.start("compositor", [os.path.join(base.OUT, "freebsdx"), "--headless"],
                FBX_TEST_BATTERY=batt, FBX_TEST_BATTERY_GRACE="3")
     try:
@@ -142,9 +149,16 @@ def s_battery(work):
         wait_for(lambda: "[event] Battery Saver on: battery at 9%" in xshell(), 10, "Battery Saver on at 10%")
         wait_for(lambda: "Battery low: 9%" in notices(), 10, "the 10% notice")
         check("Battery Saver is on. Plug in soon." in notices(), f"the 10% notice: {notices()}")
+        # Saving: the slow profile, locking after a minute. Not in the person's settings, which
+        # the next start goes by (the battery may run out now).
+        wait_for(lambda: in_use() == (2, 60), 10, "Battery Saver's profile and lock time")
+        time.sleep(1.0)
+        check(own() == ("0", "1", "1200"), f"Battery Saver changed the person's own settings: {own()}")
         battery(1, 9, 2, 20000, 3000)               # charging: 30 Wh to go at 20 W, 1 h 30 min
         wait_for(lambda: "[event] Plugged in (battery 9%)" in sess.read_log("compositor"), 10, "the plug-in event")
         wait_for(lambda: "[event] Battery Saver off: plugged in" in xshell(), 10, "Battery Saver off when plugged in")
+        wait_for(lambda: in_use() == (0, 1200), 10, "the person's own profile and lock time again")
+        check(own() == ("0", "1", "1200"), f"the person's own settings after Battery Saver: {own()}")
         st = state()
         check(st[:3] == (1, 9, 1) and st[4] == 90, f"charging: {st}")
         # Nearly empty, and plugged in before the grace is up: awake.
