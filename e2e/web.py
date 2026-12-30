@@ -5098,6 +5098,64 @@ def s_web_old_forms(work):
         site.close()
 
 
+def s_web_word_keys(work):
+    """On a page: Ctrl with the arrows, Backspace and Delete goes by words, in a field and in an
+    editable box; a full field takes no more, and what's in it stays."""
+    page = ("<!doctype html><meta charset=utf-8><title>Words</title><input id=a value='one two three' autofocus><input id=m maxlength=5 value=abcd>"
+            "<input id=p type=password value='two words'><div id=ed contenteditable>alpha <b>bra</b>vo charlie</div><div id=in contenteditable>\n  <b>x</b></div>"
+            "<script>const $ = (i) => document.getElementById(i);"
+            "for (const i of ['a', 'm', 'p']) $(i).oninput = () => console.log('webwords: ' + i + ' ' + $(i).value + '|');"
+            "$('ed').oninput = (e) => console.log('webwords: ed ' + e.inputType + ' ' + $('ed').textContent.replace(/\\u00a0/g, ' ') + '|');"
+            "$('in').oninput = (e) => console.log('webwords: in ' + e.inputType + ' ' + $('in').textContent.replace(/[ \\n]/g, '').length);"
+            "$('a').focus(); $('a').setSelectionRange(13, 13); console.log('webwords: ready');</script>").encode()
+    site = FakeWebServer(extra={"/words": ("text/html", page)})
+    LEFT, RIGHT, HOME, END, BACK, DELETE, TAB = 105, 106, 102, 107, 14, 111, 15
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-word-keys") as s:
+            s.shell()
+            b = MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/words")
+            said = lambda: re.findall(r"webwords: ([^\n]*)", s.read_log("browser"))
+            wait_for(lambda: "ready" in said(), 20, "the page")
+            time.sleep(1.0 * base.TIME_SCALE)
+            says = lambda want, why: wait_for(lambda: said()[-1:] == [want], 6, f"{why}: said {said()[-4:]}, not {want!r}")
+            b.key(BACK, ctrl=True)
+            says("a one two |", "Ctrl+Backspace in a field")
+            b.key(LEFT, ctrl=True)
+            b.type("x")
+            says("a one xtwo |", "Ctrl+Left")
+            b.key(HOME)
+            b.key(DELETE, ctrl=True)
+            says("a xtwo |", "Ctrl+Delete")
+            b.key(TAB)
+            b.key(HOME)
+            b.type("1")
+            says("m 1abcd|", "room for one more")
+            b.type("2")
+            time.sleep(0.6 * base.TIME_SCALE)
+            check(not any(w.startswith("m ") and w != "m 1abcd|" for w in said()), f"a full field took more, or lost its end: {said()[-3:]}")
+            b.key(TAB)
+            b.key(END)
+            b.key(BACK, ctrl=True)
+            says("p |", "Ctrl+Backspace in a password: all of it")
+            b.key(TAB)
+            b.key(END)
+            b.key(BACK, ctrl=True)
+            says("ed deleteWordBackward alpha bravo |", "Ctrl+Backspace in an editable box")
+            b.key(BACK, ctrl=True)
+            says("ed deleteWordBackward alpha |", "a word that's partly bold")
+            b.key(HOME)
+            b.key(DELETE, ctrl=True)
+            says("ed deleteWordForward |", "Ctrl+Delete in it")
+            b.key(TAB)
+            b.key(END)
+            b.key(BACK)
+            says("in deleteContentBackward 0", "a box's last letter gone: the page's own indenting isn't text now")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_web_caret_steps(work):
     """An editor that deletes for itself: it asks for the character, word or line before the caret
     (Selection.modify) and takes that out. An emoji of several parts is one; a line is one as it's shown."""
