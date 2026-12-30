@@ -5268,7 +5268,7 @@ def s_web_clicks(work):
             "$('go').onclick = () => { const l = document.createElement('a'); l.href = '#there'; l.dispatchEvent(new MouseEvent('click')); };"
             "document.addEventListener('click', (e) => { if (e.target === document.documentElement || e.target === document.body) say('page'); });"
             "$('go').ondblclick = () => say('double');"
-            "$('t').onkeypress = (e) => say('key', e.keyCode); $('t').oninvalid = () => say('empty'); $('pick').onchange = () => say('picked');"
+            "$('t').onkeypress = (e) => say('key', e.keyCode); $('t').oninvalid = () => say('empty'); $('t').onchange = () => say('changed', $('t').value); $('pick').onchange = () => say('picked');"
             "$('f').onsubmit = (e) => { e.preventDefault(); say('sent', $('t').value); };"
             "onhashchange = () => say(location.hash); say('ready');</script>").encode()
     site = FakeWebServer(extra={"/clicks": ("text/html", page)})
@@ -5312,7 +5312,10 @@ def s_web_clicks(work):
             hears("key 13", "empty")
             b.type("hi")
             b.key(28)
-            hears("key 104", "key 105", "key 13", "sent hi")
+            hears("key 104", "key 105", "key 13", "changed hi", "sent hi")
+            b.type("x")
+            b.ptr.click(at[0] + 400, at[1])                 # left for the bare page
+            hears("key 120", "changed hix", "page")
     finally:
         site.close()
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
