@@ -847,8 +847,11 @@ def s_camera(work):
             wait_for(lambda: "Stop" in cam.texts(), 10, "recording")
             time.sleep(2.0)
             moves("recording")
+            held = lambda: (call("com.freebsdx.Idle", 1) or bytes(48))[44] == 1
+            check(held(), "the screen may go dark while it records")
             cam.press("Stop")
             wait_for(lambda: any(t.endswith(".mp4") for t in cam.texts()), 15, "the recording")
+            wait_for(lambda: not held(), 5, "the screen left to itself again")
             videos = os.listdir(os.path.join(s.home, "Videos"))
             check(len(videos) == 1, f"recordings: {videos}")
             secs = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
