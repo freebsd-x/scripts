@@ -1463,6 +1463,17 @@ def s_widgets(work):
         sh.key(1)
         hasnt("Add widgets")
 
+        # "New note" twice: the second one is written in the Notes that's there.
+        for again in (False, True):
+            toggle()
+            has("New note")
+            x, y = next((x, y) for x, y, t in sh.screen() if t.strip().endswith("New note"))
+            sh.ptr.click(sh.ox + x + 10, sh.oy + y + 6)
+            hasnt("Add widgets")
+            wait_for(lambda: session_pids("notes", exact=True), 10, "Notes to start")
+            time.sleep(2 * base.TIME_SCALE)
+        check(len(session_pids("notes", exact=True)) == 1, "another Notes was started for the second note")
+
 
 def s_own_desktop(work):
     """Each person's own desktop (xsessiond_desktop, design §17): xsessiond starts the sign-in

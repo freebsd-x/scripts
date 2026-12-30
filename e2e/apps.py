@@ -116,6 +116,12 @@ def s_calculator(work):
         c.type("255")
         shows("FF", "it in hexadecimal")
         shows("11111111", "it in binary")
+        # Its result is the same number in the other modes.
+        c.enter()
+        c.press("Basic")
+        c.type("+1")
+        shows("256", "one more than it")
+        c.press("Programmer")
         c.press("Units")
         c.type("5")
         shows("Centimetres", "the same in other units")
