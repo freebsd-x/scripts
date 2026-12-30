@@ -7995,7 +7995,8 @@ def s_chat(work):
     is fetched (from where an older server has it, when the newer place isn't known) and drawn; it
     is saved where the person says; a file they pick is put on the server and sent. A message
     that comes to another room is told of by the desktop, many at once as one, and none for the
-    room that's open; started from such a notification, Chat opens its room."""
+    room that's open while Chat is in front (behind another window, those too); started from such
+    a notification, Chat opens its room."""
     import http.server
     import json
     import urllib.parse
@@ -8258,6 +8259,15 @@ def s_chat(work):
             server.say(SIDE, "one", "two", "three", "four")
             wait_for(lambda: "4 new chat messages" in told(), 20, f"four at once told of as one ({told()[-300:]!r})")
             check("three" not in told(), "four at once were each told of")
+            # With another window in front, the open room's messages are told of too: nobody is looking at them.
+            away = lambda: s.read_log("compositor").count("is no longer in front")
+            before = away()
+            other = AppDriver(s, "calculator")
+            wait_for(lambda: away() > before, 20, "Chat to be told it isn't in front any more")
+            time.sleep(0.5 * base.TIME_SCALE)
+            server.say(ROOM, "while looking elsewhere")
+            wait_for(lambda: "while looking elsewhere" in told(), 20, f"the open room's message to be told of behind another window ({told()[-300:]!r})")
+            other.close()
             app.close()
 
             # Kept: the next start goes straight to the rooms, and doesn't ask again. Started from a notification, its room is open.
