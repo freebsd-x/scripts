@@ -5249,19 +5249,27 @@ def s_web_editor_paste(work):
 
 def s_web_clicks(work):
     """A mouse's click on a box: its page hears of it with the box changed, once; on a label, the box hears of a click
-    too; one a script cancels leaves it as it was. A script's click on a link it made, and on a button, does what one does."""
-    ONE, TWO, KEPT, GO = (230, 60, 160), (200, 240, 200), (240, 220, 160), (200, 210, 250)
+    too; one a script cancels leaves it as it was. A script's click on a link it made, and on a button, does what one does.
+    One on the bare page is the page's; one that picks from a list isn't on what's under the list; two are a double click.
+    Enter in a field is a keypress, and a form whose "required" field is empty isn't sent."""
+    ONE, TWO, KEPT, GO, PICK, FIELD = (230, 60, 160), (200, 240, 200), (240, 220, 160), (200, 210, 250), (160, 220, 230), (220, 170, 240)
     box = "display:block;border:0;width:300px;height:40px;margin:20px 40px;"
     page = (f"<!doctype html><title>Clicks</title><body style='margin:0;background:#fff'>"
             f"<label id=one style='{box}background:rgb{ONE}'><input type=checkbox id=a style='visibility:hidden'></label>"
             f"<label for=b style='{box}background:rgb{TWO}'></label><input type=radio name=r id=c checked hidden><input type=radio name=r id=b hidden>"
             f"<label id=kept for=d style='{box}background:rgb{KEPT}'></label><input type=checkbox id=d hidden>"
             f"<button id=go style='{box}background:rgb{GO}'></button>"
+            f"<select id=pick style='{box}background:rgb{PICK}'><option>1<option>2<option>3</select>"
+            f"<form id=f><input id=t required style='{box}background:rgb{FIELD}'></form>"
             "<script>const $ = (id) => document.getElementById(id), say = (...a) => console.log('webclicks: ' + a.join(' '));"
             "for (const i of ['a', 'b', 'd']) for (const t of ['click', 'change']) $(i).addEventListener(t, () => say(i, t, $(i).checked));"
             "$('d').addEventListener('click', (e) => e.preventDefault());"
             "$('kept').addEventListener('click', () => setTimeout(() => say('kept', $('d').checked), 50));"
             "$('go').onclick = () => { const l = document.createElement('a'); l.href = '#there'; l.dispatchEvent(new MouseEvent('click')); };"
+            "document.addEventListener('click', (e) => { if (e.target === document.documentElement || e.target === document.body) say('page'); });"
+            "$('go').ondblclick = () => say('double');"
+            "$('t').onkeypress = (e) => say('key', e.keyCode); $('t').oninvalid = () => say('empty'); $('pick').onchange = () => say('picked');"
+            "$('f').onsubmit = (e) => { e.preventDefault(); say('sent', $('t').value); };"
             "onhashchange = () => say(location.hash); say('ready');</script>").encode()
     site = FakeWebServer(extra={"/clicks": ("text/html", page)})
     try:
@@ -5272,13 +5280,39 @@ def s_web_clicks(work):
             wait_for(lambda: "ready" in said(), 20, "the page's script")
             time.sleep(1.0 * base.TIME_SCALE)
             want = ["ready"]
-            for color, more in ((ONE, ["a click true", "a change true"]), (ONE, ["a click false", "a change false"]),
-                                (TWO, ["b click true", "b change true"]), (KEPT, ["d click true", "kept false"]), (GO, ["#there"])):
-                b.ptr.click(*centre_of(s, color, f"clicks-{len(want)}"))
-                want += more
+
+            def hears(*more):
+                want.extend(more)
                 wait_for(lambda: len(said()) >= len(want), 5, f"{want} of {said()}")
                 time.sleep(0.3)
                 check(said() == want, f"the page heard {said()}, not {want}")
+
+            for color, more in ((ONE, ["a click true", "a change true"]), (ONE, ["a click false", "a change false"]),
+                                (TWO, ["b click true", "b change true"]), (KEPT, ["d click true", "kept false"]), (GO, ["#there"])):
+                b.ptr.click(*centre_of(s, color, f"clicks-{len(want)}"))
+                hears(*more)
+            # Pressed on a box and let go elsewhere: nothing's ticked (the page has a click, on what holds both).
+            at, go, pick = centre_of(s, ONE, "clicks-one"), centre_of(s, GO, "clicks-go"), centre_of(s, PICK, "clicks-pick")
+            b.ptr.drag(*at, 400, 0)
+            hears("page")
+            b.ptr.click(at[0] + 400, at[1])                 # the bare page
+            hears("page")
+            time.sleep(0.6)
+            b.ptr.double_click(*go)
+            hears("double")                                 # (it's at #there already)
+            # The list is open over the field: picking from it is no click on that.
+            b.ptr.click(*pick)
+            time.sleep(0.5)
+            field = pick[0], pick[1] + 45
+            b.ptr.click(*field)
+            hears("picked")
+            time.sleep(0.6)
+            b.ptr.click(*centre_of(s, FIELD, "clicks-field"))
+            b.key(28)
+            hears("key 13", "empty")
+            b.type("hi")
+            b.key(28)
+            hears("key 104", "key 105", "key 13", "sent hi")
     finally:
         site.close()
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
