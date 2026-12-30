@@ -2155,11 +2155,12 @@ def s_web_synth(work):
     move; and closed, its sound is gone."""
     tone = os.path.join(work, "synth.mp3")
     subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-c:a", "libmp3lame", tone], check=True, timeout=60)
-    GREY, TAN, BAR = (200, 190, 180), (180, 160, 120), (30, 120, 220)
+    GREY, TAN, BAR, GO, NEXT = (200, 190, 180), (180, 160, 120), (30, 120, 220), (120, 180, 140), (90, 60, 130)
     page = (f"""<!doctype html><title>Synth</title><body style="margin:0">
             <div style="width:300px;height:120px;background:rgb{GREY}" onclick="play()"></div>
             <div style="width:300px;height:120px;background:rgb{TAN}" onclick="c.close().then(() => console.log(c.state + ';'))"></div>
             <canvas id=v width=300 height=200></canvas>
+            <div style="width:300px;height:60px;background:rgb{GO}" onclick="leave()"></div>
             <script>const c = new AudioContext(), a = c.createAnalyser(), g = c.createGain(), draw = v.getContext('2d');
             a.connect(g); g.gain.value = 0.2; g.connect(c.destination); draw.fillStyle = 'rgb{BAR}';
             console.log('at first ' + c.state + ';');
@@ -2171,6 +2172,10 @@ def s_web_synth(work):
               const t = c.currentTime; s.onended = () => {{ console.log('ended after ' + (c.currentTime - t).toFixed(1) + ';'); note(); }};
             }}
             function note() {{ const o = new OscillatorNode(c, {{ type: 'sawtooth', frequency: 220 }}); o.connect(a); o.start(); bars(); }}
+            async function leave() {{
+              const d = new AudioContext(), o = d.createOscillator(); await d.resume(); o.connect(d.destination); o.start();
+              console.log('another ' + d.state + ';'); setTimeout(() => {{ location.href = '/next'; }}, 1000);
+            }}
             const levels = new Uint8Array(a.frequencyBinCount);
             function bars() {{
               if (c.state !== 'running') return;
@@ -2178,7 +2183,7 @@ def s_web_synth(work):
               for (let i = 0; i < 30; i++) draw.fillRect(i * 10, 200 - levels[i * 5] * 0.78, 8, 200);
               requestAnimationFrame(bars);
             }}</script>""")
-    site = FakeWebServer(extra={"/synth": ("text/html", page.encode()), "/synth.mp3": ("audio/mpeg", open(tone, "rb").read())})
+    site = FakeWebServer(extra={"/synth": ("text/html", page.encode()), "/next": ("text/html", f'<!doctype html><body style="background:rgb{NEXT}">'.encode()), "/synth.mp3": ("audio/mpeg", open(tone, "rb").read())})
     os.environ["FBX_TEST_WEB_LOCAL"] = "1"
     try:
         with Session(work, "web-synth") as s:
@@ -2199,7 +2204,13 @@ def s_web_synth(work):
             wait_for(lambda: on_screen(s, BAR, "synth1") > 300, 10, "the bars of what's heard")
             ptr.click(OX + 150, OY + 180)
             wait_for(lambda: said("closed;"), 10, "it to be closed")
-            wait_for(lambda: re.search(r"\[AudioService\] Stream \d+ closed", s.read_log("compositor")), 10, "its sound to go")
+            closed = lambda: len(re.findall(r"\[AudioService\] Stream \d+ closed", s.read_log("compositor")))
+            wait_for(lambda: closed() == 1, 10, "its sound to go")
+            # A page left while it's heard takes its sound with it.
+            ptr.click(OX + 150, OY + 120 + 120 + 204 + 30)
+            wait_for(lambda: said("another running;"), 10, "another sound")
+            wait_for(lambda: on_screen(s, NEXT, "synth2") > 2000, 15, "the next page")
+            wait_for(lambda: closed() == 2, 10, "the left page's sound to go")
             ptr.close()
     finally:
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
