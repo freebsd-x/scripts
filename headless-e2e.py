@@ -280,6 +280,7 @@ SCENARIOS = {
     "app-system": s_app_system,
     "removals-asked": s_removals_asked,
     "xpkg-trust": s_xpkg_trust,
+    "install-app": s_install_app,
     "own-data": s_own_data,
     "players": s_players,
     "media-keys": s_media_keys,

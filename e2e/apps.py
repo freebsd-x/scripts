@@ -3,6 +3,7 @@
 import contextlib
 import hashlib
 import zlib
+import json
 from . import base
 from .base import *  # the plumbing, and the modules it imports
 from .fakes import *
@@ -6736,7 +6737,7 @@ def s_assistant_close(work):
 
 
 def s_xpkg_trust(work):
-    """The Terminal's xpkg goes by what App Manager keeps: its rule that packages be signed, and
+    """The Terminal's xpkg goes by what Settings keeps: its rule that packages be signed, and
     its keys. (It looked where the desktop kept them once, and installed anything.)"""
     home = os.path.join(work, "xpkg-trust", "home")
     trust = data_of(home, "desktop", "package-trust")
@@ -6773,31 +6774,27 @@ def s_xpkg_trust(work):
     check(code == 0 and os.path.exists(installed), f"with no signature required: {code} {said!r}")
     code, said = xpkg("install", "Pebble.xapp/")                     # (as the shell completes it)
     check(code == 0 and "Updating" in said, f"a folder with a slash at its end: {code} {said!r}")
-    # The catalogue App Manager fetched is the one it lists.
+    # The catalogue the desktop fetched is the one it lists.
     catalogue = data_of(home, "desktop", "catalog.json", cache=True)
     os.makedirs(os.path.dirname(catalogue), exist_ok=True)
     with open(catalogue, "w") as f:
         f.write('{"packages": [{"identifier": "org.example.oak", "name": "Oak", "version": "2.0", "category": "Tools",'
                 ' "size_kb": 912, "description": "Trees", "download_url": "https://example.org/oak.xpkg"}]}')
     code, said = xpkg("remote-search", "oak")
-    check(code == 0 and "org.example.oak" in said and "912 KB" in said, f"App Manager's catalogue: {code} {said!r}")
+    check(code == 0 and "org.example.oak" in said and "912 KB" in said, f"the desktop's catalogue: {code} {said!r}")
 
 
 def s_removals_asked(work):
-    """App Manager's Remove, for an app and for a signing key, and Font Manager's Remove Font ask
-    first: nothing goes on Cancel, only the one meant on Remove, and the app's data stays."""
+    """Removing a signing key (Settings > Apps) and Font Manager's Remove Font ask first: nothing
+    goes on Cancel, only the one meant on Remove."""
     home = os.path.join(work, "removals-asked", "home")
-    app = os.path.join(data_of(home, "apps"), "Pebble.xapp")
-    data = data_of(home, "org.example.pebble", "notes.txt")
     key = data_of(home, "desktop", "package-trust", "keys", "oak.pub")
     font = os.path.join(home, ".fonts", "AAOak.ttf")
-    for path, text in ((os.path.join(app, "manifest.json"), '{"name": "Pebble", "identifier": "org.example.pebble", "version": "1.0", "executable": "run"}'),
-                       (os.path.join(app, "run"), "#!/bin/sh\nexec sleep 600\n"), (data, "kept"),
-                       (key, "untrusted comment: Oak\nRWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3\n")):
-        os.makedirs(os.path.dirname(path), exist_ok=True)
+    elm = os.path.join(os.path.dirname(key), "elm.pub")
+    os.makedirs(os.path.dirname(key), exist_ok=True)
+    for path, name in ((key, "Oak"), (elm, "Elm")):
         with open(path, "w") as f:
-            f.write(text)
-    os.chmod(os.path.join(app, "run"), 0o755)
+            f.write(f"untrusted comment: {name}\nRWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3\n".replace("RWQf6", "RWQ" + name[:2]))
     os.makedirs(os.path.dirname(font), exist_ok=True)
     shutil.copy("/usr/local/share/fonts/dejavu/DejaVuSerif.ttf", font)
 
@@ -6822,17 +6819,11 @@ def s_removals_asked(work):
                 x, y = at()[0]
                 d.ptr.click(d.ox + x, d.oy + y)
             return press
-        m = MouseDriver(s, "appmanager")
-        asked(m, named(m, "Remove Pebble"), "Uninstall Pebble?", "Remove", app)
-        check(os.path.exists(data), "the app's data went too")
+        m = MouseDriver(s, "settings_app", "--open", "signing")
         asked(m, named(m, "Remove Oak"), "Remove this key?", "Remove", key)
-        # A key's file named from the home folder, as it's written everywhere else.
-        with open(os.path.join(home, "birch.pub"), "w") as f:
-            f.write("untrusted comment: Birch\nRWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3\n")
-        m.press("/path/to/key.pub")
-        m.type("~/birch.pub")
-        m.enter()                                                    # (or its button)
-        wait_for(lambda: any(c[6] == "Remove Birch" for c in controls(m)), 8, f"the key from ~: {[t for t in m.texts() if 'key' in t.lower()]}")
+        check(os.path.exists(elm), "the other key went too")
+        wait_for(lambda: not any(c[6] == "Remove Oak" for c in controls(m)) and any(c[6] == "Remove Elm" for c in controls(m)), 8, "the list without it")
+        m.close()
 
         f = MouseDriver(s, "fontmanager")
         wait_for(lambda: any(t.endswith("fonts installed") for t in f.texts()), 20, "the fonts")   # (only the rows in view are there)
@@ -7652,7 +7643,7 @@ def s_open_kinds(work):
 
 
 def s_new_app(work):
-    """An app installed while the desktop runs (App Manager, from its folder) is in Start and in
+    """An app installed while the desktop runs (its package opened) is in Start and in
     the search at once, with its icon, and opens; uninstalled, it's gone from both."""
     src = os.path.join(work, "new-app-src", "Pebble.xapp")
     os.makedirs(os.path.join(src, "Resources"))
@@ -7664,6 +7655,8 @@ def s_new_app(work):
     with open(os.path.join(src, "run"), "w") as f:
         f.write(f"#!/bin/sh\necho $XAPP_ID >> {ran}\nexec sleep 60\n")
     os.chmod(os.path.join(src, "run"), 0o755)
+    package = os.path.join(work, "new-app-src", "Pebble.xpkg")
+    subprocess.run(["tar", "-czf", package, "-C", os.path.dirname(src), "Pebble.xapp"], check=True)
     with Session(work, "new-app", strict=True) as s:
         d = MouseDriver(s, "xshell")
         installed = data_of(s.home, "apps", "Pebble.xapp")
@@ -7679,10 +7672,9 @@ def s_new_app(work):
         bars = lambda: s.read_log("compositor").count("Shell Surface CREATED (ID: 996)")   # (the second screen's taskbar)
         wait_for(lambda: bars() == 1, 10, "the second screen's taskbar")
         d.key(1)
-        m = MouseDriver(s, "appmanager")
-        m.press("/path/to/App.xpkg")
-        m.type(src)
-        m.press("Install")
+        m = MouseDriver(s, "settings_app", "--open", package)
+        wait_for(lambda: "Install Pebble?" in m.texts(), 10, f"what it is: {m.texts()[-12:]}")
+        press_top(m, "Install")
         wait_for(lambda: os.path.isdir(installed), 10, f"it installed: {m.texts()[-12:]}")
         wait_for(lambda: bars() == 2, 10, "the second screen's taskbar started again, to have it too")
         time.sleep(1.0 * base.TIME_SCALE)
@@ -7693,20 +7685,20 @@ def s_new_app(work):
         wait_for(lambda: os.path.exists(ran), 8, "it opened")
         check(open(ran).read().split()[0] == "org.example.pebble", "opened without its identifier")
         check("the launcher refused" not in s.read_log("xshell"), "the launcher refused it")
-        m = MouseDriver(s, "appmanager")
-        def remove():
-            m.screen()
-            block = s.read_log("appmanager").rsplit("[ui-dump] begin", 1)[1]
-            return re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in [^\n]*\|Remove Pebble\n", block)
-        wait_for(remove, 8, f"its Remove: {m.texts()[-12:]}")
-        x, y, w, h = map(int, remove()[0])
-        m.ptr.click(m.ox + x + w // 2, m.oy + y + h // 2)
+        m = MouseDriver(s, "settings_app", "--open", "installed")
+        def by_name(what):
+            wait_for(lambda: "Pebble" in m.texts(), 8, f"Pebble in the list: {m.texts()[-12:]}")
+            m.reveal("Pebble")                                    # (only what's in view can be pressed)
+            wait_for(lambda: any(c[6] == what for c in controls(m)), 8, f"{what}: {m.texts()[-12:]}")
+            x, y, w, h = next(c for c in controls(m) if c[6] == what)[:4]
+            m.ptr.click(m.ox + x + w // 2, m.oy + y + h // 2)
+        by_name("Manage Pebble")
+        by_name("Uninstall Pebble")
         wait_for(lambda: "Uninstall Pebble?" in m.texts(), 6, "the question")
         entry = os.path.join(s.home, ".config", "autostart", "freebsdx-org.example.pebble.desktop")
         os.makedirs(os.path.dirname(entry), exist_ok=True)
         with open(entry, "w") as f: f.write("[Desktop Entry]\nType=Application\nName=Pebble\nExec=/nowhere\nX-FreeBSDX-App=org.example.pebble\n")
-        x, y = [(x, y) for x, y, t in m.screen() if t == "Remove"][-1]   # (the question's, over the row's)
-        m.ptr.click(m.ox + x + 5, m.oy + y + 6)
+        press_top(m, "Uninstall, keep its data")
         wait_for(lambda: not os.path.exists(installed), 10, "it uninstalled")
         check(not os.path.exists(entry), "it's still to be opened at sign-in")
         folder = os.path.dirname(installed)
@@ -7717,32 +7709,116 @@ def s_new_app(work):
         d.key(1)
 
 
+def press_top(d, what):
+    """The question's button, over the window (which may have one of the same name)."""
+    x, y = [(x, y) for x, y, t in d.screen() if t.strip() == what][-1]
+    d.ptr.click(d.ox + x + 5, d.oy + y + 6)
+    time.sleep(0.5 * base.TIME_SCALE)
+
+
+def package_of(folder, name, version="1.0", identifier=None, more=""):
+    """<folder>/<name>.xpkg, with one app in it."""
+    app = os.path.join(folder, name + ".xapp")
+    os.makedirs(app, exist_ok=True)
+    with open(os.path.join(app, "manifest.json"), "w") as f:
+        f.write(f'{{"name": "{name}", "identifier": "{identifier or "org.example." + name.lower()}", "version": "{version}", "executable": "run"}}')
+    with open(os.path.join(app, "run"), "w") as f: f.write("#!/bin/sh\n" + more + "exec sleep 60\n")
+    os.chmod(os.path.join(app, "run"), 0o755)
+    at = os.path.join(folder, name + ".xpkg")
+    subprocess.run(["tar", "-czf", at, "-C", folder, name + ".xapp"], check=True)
+    return at
+
+
 def s_big_app(work):
-    """An app that takes its time to be unpacked (its package is a pipe nothing has come out of
-    yet): meanwhile the desktop answers as ever, and in the end the app is there."""
+    """An app that takes its time to be unpacked (tar waits to be let go on): meanwhile the
+    desktop answers as ever, and in the end the app is there."""
     src = os.path.join(work, "big-app-src")
-    os.makedirs(os.path.join(src, "Boulder.xapp"))
-    with open(os.path.join(src, "Boulder.xapp", "manifest.json"), "w") as f:
-        f.write('{"name": "Boulder", "identifier": "org.example.boulder", "version": "1.0", "executable": "run"}')
-    with open(os.path.join(src, "Boulder.xapp", "run"), "w") as f: f.write("#!/bin/sh\nexec sleep 60\n")
-    os.chmod(os.path.join(src, "Boulder.xapp", "run"), 0o755)
-    subprocess.run(["tar", "-czf", os.path.join(src, "whole"), "-C", src, "Boulder.xapp"], check=True)
-    slow = os.path.join(src, "Boulder.xpkg")
-    os.mkfifo(slow)
-    with Session(work, "big-app") as s:
-        installed = data_of(s.home, "apps", "Boulder.xapp")
-        m = MouseDriver(s, "appmanager")
-        m.press("/path/to/App.xpkg")
-        m.type(slow)
-        m.press("Install")
-        wait_for(lambda: any(t.startswith("Extracting archive") for t in m.texts()), 10, f"it's being unpacked: {m.texts()[-12:]}")
-        for _ in range(3):
-            check(call("com.freebsdx.Weather", 1, timeout=5) is not None, "the desktop stood still while it was unpacked")
-        check(not os.path.exists(installed), "there before it came")
-        with open(slow, "wb") as out, open(os.path.join(src, "whole"), "rb") as whole: out.write(whole.read())
-        wait_for(lambda: os.path.isdir(installed), 10, f"it installed: {m.texts()[-12:]}")
-        wait_for(lambda: "Boulder installed successfully." in m.texts(), 8, f"and says so: {m.texts()[-12:]}")
+    os.makedirs(os.path.join(src, "bin"))
+    package, on = package_of(src, "Boulder"), os.path.join(src, "go-on")
+    with open(os.path.join(src, "bin", "tar"), "w") as f:
+        f.write(f'#!/bin/sh\ncase "$1" in -xzf) while [ ! -e {on} ]; do sleep 0.1; done;; esac\nexec /usr/bin/tar "$@"\n')
+    os.chmod(os.path.join(src, "bin", "tar"), 0o755)
+    was = os.environ["PATH"]
+    os.environ["PATH"] = os.path.join(src, "bin") + ":" + was        # (read by the desktop Session starts)
+    try:
+        with Session(work, "big-app") as s:
+            installed = data_of(s.home, "apps", "Boulder.xapp")
+            m = MouseDriver(s, "settings_app", "--open", package)
+            wait_for(lambda: "Install Boulder?" in m.texts(), 10, f"what it is: {m.texts()[-12:]}")
+            press_top(m, "Install")
+            wait_for(lambda: any(t.startswith("Extracting archive") for t in m.texts()), 10, f"it's being unpacked: {m.texts()[:30]}")
+            for _ in range(3):
+                check(call("com.freebsdx.Weather", 1, timeout=5) is not None, "the desktop stood still while it was unpacked")
+            check(not os.path.exists(installed), "there before it came")
+            open(on, "w").close()
+            wait_for(lambda: os.path.isdir(installed), 10, f"it installed: {m.texts()[:30]}")
+            wait_for(lambda: "Boulder installed successfully." in m.texts(), 8, f"and says so: {m.texts()[:30]}")
+            m.close()
+    finally:
+        os.environ["PATH"] = was
+
+
+def s_install_app(work):
+    """A package opened in Files: Settings says what it is and that nobody signed it, and nothing's
+    installed on Cancel. A newer one replaces it; one changed while the question was there, one with
+    no app in it, one that says it's the desktop's own and, where only signed ones may be installed,
+    an unsigned one aren't installed, and it's said why."""
+    src = os.path.join(work, "install-app", "home", "Packages")
+    os.makedirs(src)
+    pebble = package_of(src, "Pebble")
+    shutil.rmtree(os.path.join(src, "Pebble.xapp"))
+    with Session(work, "install-app") as s:
+        s.shell()
+        apps = data_of(s.home, "apps")
+        version = lambda: json.load(open(os.path.join(apps, "Pebble.xapp", "manifest.json")))["version"]
+        f = MouseDriver(s, "files", "--open", src)
+        wait_for(lambda: "Pebble.xpkg" in f.texts(), 10, f"the package in Files: {f.texts()[:40]}")
+        x, y = next((x, y) for x, y, t in f.screen() if t == "Pebble.xpkg")
+        for _ in range(2): f.ptr.click(f.ox + x + 5, f.oy + y + 6)
+        wait_for(lambda: re.search(r"Launching: \S*settings\S* --open \S*Pebble.xpkg", s.read_log("xshell")), 8, "Settings opened with it")
+        f.close()
+
+        def opened(path):
+            m = MouseDriver(s, "settings_app", "--open", path)
+            wait_for(lambda: any(t in ("OK", "Cancel") for t in m.texts()), 12, f"what it is: {m.texts()[:40]}")
+            return m, " ".join(m.texts())
+        m, said = opened(pebble)
+        check("Install Pebble?" in said and "org.example.pebble" in said and "It isn't signed" in said, f"it said {said!r}")
+        dialog_cancel(m)
+        time.sleep(1.0 * base.TIME_SCALE)
+        check(not os.path.exists(os.path.join(apps, "Pebble.xapp")), "installed on Cancel")
         m.close()
+        m, said = opened(pebble)
+        press_top(m, "Install")
+        wait_for(lambda: os.path.isdir(os.path.join(apps, "Pebble.xapp")), 10, "it installed")
+        m.close()
+
+        package_of(src, "Pebble", "2.0")
+        m, said = opened(pebble)
+        check("Replace Pebble 1.0 with 2.0?" in said, f"a newer one: {said!r}")
+        package_of(src, "Pebble", "6.6")                              # (another put in its place)
+        press_top(m, "Replace")
+        wait_for(lambda: any("has changed since you opened it" in t for t in m.texts()), 10, f"that it changed: {m.texts()[:40]}")
+        check(version() == "1.0", f"another one than was asked about was installed: {version()}")
+        m.close()
+        m, said = opened(pebble)
+        press_top(m, "Replace")
+        wait_for(lambda: version() == "6.6", 10, "the newer one")
+        m.close()
+
+        bad = os.path.join(src, "bad.xpkg")
+        with open(bad, "w") as out: out.write("rubbish")
+        for path, why in ((bad, "There's no app in it"), (package_of(src, "Fake", identifier="com.freebsdx.files"), "one of the desktop's own apps")):
+            m, said = opened(path)
+            check(why in said and "can't be installed" in said, f"{path}: {said!r}")
+            m.close()
+        policy = data_of(s.home, "desktop", "package-trust", "policy")
+        os.makedirs(os.path.dirname(policy), exist_ok=True)
+        with open(policy, "w") as out: out.write("require_signed=1\nallow_unknown=0\n")
+        m, said = opened(package_of(src, "Acorn"))
+        check("Acorn can't be installed" in said and "Only signed packages" in said, f"unsigned, where only signed ones may be: {said!r}")
+        m.close()
+        check(sorted(os.listdir(apps)) == ["Pebble.xapp"], f"installed all the same: {os.listdir(apps)}")
 
 
 def s_save_over(work):

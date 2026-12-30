@@ -20,7 +20,7 @@ spec = importlib.util.spec_from_file_location("e2e", os.path.join(HERE, "headles
 e2e = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(e2e)
 
-HELD = {"settings", "taskmanager", "appmanager", "diskmanager", "fontmanager"}
+HELD = {"settings", "taskmanager", "diskmanager", "fontmanager"}
 # The web's pages aren't controls of ours; the demos have none.
 SKIP = {"browser", "demoapp", "gpudemo", "xweb_browser"}
 # An app of many pages: each by itself, as "settings_app@power".

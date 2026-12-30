@@ -3311,7 +3311,7 @@ def s_update_notice(work):
         with Session(work, "update-notice") as s:
             s.shell()
             time.sleep(1.5 * base.TIME_SCALE)          # the check, and anything it posts
-            return " from App Manager" in s.read_log("compositor")
+            return " from Updates" in s.read_log("compositor")
 
     try:
         os.environ.pop("FBX_PKG_UPDATES", None)
@@ -3667,8 +3667,7 @@ def s_update_badge(work):
     os.environ["FBX_PKG_UPDATES"] = "2"            # read by the compositor Session starts
     try:
         with Session(work, "update-badge") as s:
-            s.start("xshell", [os.path.join(base.OUT, "xshell")], FBX_UI_DUMP="1")
-            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            d = MouseDriver(s, "xshell")
             shell = s.procs[-1]
 
             def taskbar():
@@ -3680,6 +3679,10 @@ def s_update_badge(work):
                 return [t for y, t in re.findall(r"\[ui-dump\] \d+,(\d+) (.*)$", block, re.M) if int(y) > 1000]
 
             wait_for(lambda: "2" in taskbar(), 8, "the update badge saying 2")
+            # Pressed, it opens the update in a Terminal, as its notice does.
+            x, y, w, h = next(c for c in controls(d) if c[6].startswith("⬆") or c[6].startswith("Updates"))[:4]
+            d.ptr.click(d.ox + x + w // 2, d.oy + y + h // 2)
+            wait_for(lambda: re.search(r"Launching: \S*terminal \S* ?\S*pkg-upgrade.sh", s.read_log("xshell")), 8, "a Terminal with the update")
     finally:
         if saved is None:
             os.environ.pop("FBX_PKG_UPDATES", None)

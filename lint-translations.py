@@ -21,9 +21,7 @@ import sys
 
 # Asked for, and the same in every language: shown as they are.
 KEEP = {
-    "/path/to/App.xpkg": "an example path in a field",
     "/path/to/key.pub": "an example path in a field",
-    "xpkg sign/verify/trust": "the command's own words",
     "#33AADA": "a colour's hex value",
     "rgb(51, 170, 218)": "a colour's value",
     "imap.example.com": "an example server",

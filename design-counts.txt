@@ -1,7 +1,6 @@
 # Typed colours, text sizes and corner radii, area by area (scripts/lint-design.py).
 # They may only go down: take the theme's roles and named sizes instead.
 # area colour size radius
-AppManager 0 0 0
 Archive 0 0 0
 Assistant 5 16 0
 Browser 0 0 0

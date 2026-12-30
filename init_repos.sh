@@ -133,7 +133,6 @@ init_repo "apps/TextEditor.xapp"  "freebsdx/apps/TextEditor"  "Initial commit: T
 init_repo "apps/Files.xapp"       "freebsdx/apps/Files"       "Initial commit: Files app"
 init_repo "apps/Settings.xapp"    "freebsdx/apps/Settings"    "Initial commit: Settings app"
 init_repo "apps/Calculator.xapp"  "freebsdx/apps/Calculator"  "Initial commit: Calculator app"
-init_repo "apps/AppManager.xapp"  "freebsdx/apps/AppManager"  "Initial commit: AppManager app"
 init_repo "apps/GpuDemo.xapp"     "freebsdx/apps/GpuDemo"     "Initial commit: GpuDemo reference app"
 
 # ── Shell ─────────────────────────────────────────────────────────────────────
@@ -166,7 +165,6 @@ apps/TextEditor.xapp/
 apps/Files.xapp/
 apps/Settings.xapp/
 apps/Calculator.xapp/
-apps/AppManager.xapp/
 apps/GpuDemo.xapp/
 tools/
 
@@ -225,7 +223,6 @@ SHA_TEXTEDITOR=$(head_sha "apps/TextEditor.xapp")
 SHA_FILES=$(head_sha "apps/Files.xapp")
 SHA_SETTINGS=$(head_sha "apps/Settings.xapp")
 SHA_CALCULATOR=$(head_sha "apps/Calculator.xapp")
-SHA_APPMANAGER=$(head_sha "apps/AppManager.xapp")
 SHA_GPUDEMO=$(head_sha "apps/GpuDemo.xapp")
 SHA_XSHELL=$(head_sha "core/xshell")
 SHA_TOOLS=$(head_sha "tools")
@@ -259,7 +256,6 @@ cat > "$ROOT/manifest/default.xml" << EOF
   <project name="freebsdx/apps/Files"      path="apps/Files.xapp"      revision="${SHA_FILES}" />
   <project name="freebsdx/apps/Settings"   path="apps/Settings.xapp"   revision="${SHA_SETTINGS}" />
   <project name="freebsdx/apps/Calculator" path="apps/Calculator.xapp" revision="${SHA_CALCULATOR}" />
-  <project name="freebsdx/apps/AppManager" path="apps/AppManager.xapp" revision="${SHA_APPMANAGER}" />
   <project name="freebsdx/apps/GpuDemo"    path="apps/GpuDemo.xapp"    revision="${SHA_GPUDEMO}" />
 
   <!-- ── Tools + build root ────────────────────────────────────────────── -->
