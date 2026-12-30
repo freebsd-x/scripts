@@ -1079,6 +1079,54 @@ def s_notes_helper(work):
     wait_for(lambda: not any(started_at(p) != "gone" for p in last), 12, "it to end with the desktop")
 
 
+def s_quick_note(work):
+    """The quick note (Super+N): "Save", "New" and another "Save" while the first is still being
+    written (its helper is held up) are two notes, each with its own words; saved twice at once, a
+    note is one. And Notes finds one whatever the case of its letters, not only of English ones."""
+    with Session(work, "quick-note") as s:
+        d = MouseDriver(s, "xshell")
+        c = connect()
+        c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 45, 0, 0, 8, 0)))
+        wait_for(lambda: "Quick Note" in d.texts(), 8, "the quick note")
+        folder = data_of(s.home, "com.freebsdx.notes", "notes")
+        def notes():
+            out = []
+            for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+                with open(os.path.join(folder, name)) as f: out.append(f.read())
+            return out
+        def write(title):
+            x, y = next((x, y) for x, y, t in d.screen() if t == "Write a note…")
+            d.ptr.click(d.ox + x + 20, d.oy + y - 38)                # (the title's field, over it)
+            time.sleep(0.4 * base.TIME_SCALE)
+            d.type(title)
+        call("com.freebsdx.Notes", 0x05, bytes(256), timeout=5)      # (the first question starts it)
+        wait_for(lambda: session_pids("xdata", exact=True), 10, "the notes' helper")
+        helper = int(session_pids("xdata", exact=True)[0])
+        write("CAF\u00c9 one")
+        os.kill(helper, signal.SIGSTOP)
+        try:
+            d.press("Save")
+            d.press("Save")
+            d.press("New")
+            write("second")
+            d.press("Save")
+            time.sleep(0.5 * base.TIME_SCALE)
+        finally:
+            os.kill(helper, signal.SIGCONT)
+        wait_for(lambda: len(notes()) >= 2, 10, f"two notes: {notes()}")
+        time.sleep(1.0 * base.TIME_SCALE)
+        check(len(notes()) == 2 and sum("CAF\u00c9 one" in n for n in notes()) == 1 and sum("second" in n for n in notes()) == 1, f"each once: {notes()}")
+        c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 45, 0, 0, 8, 0)))      # (away, with the keys)
+        wait_for(lambda: "Quick Note" not in d.texts(), 8, "the quick note to go")
+        n = MouseDriver(s, "notes")
+        wait_for(lambda: {"CAF\u00c9 one", "second"} <= set(n.texts()), 10, f"both in Notes: {n.texts()}")
+        n.press(lambda t: t.startswith("Search"))
+        n.type("caf\u00e9")
+        wait_for(lambda: "CAF\u00c9 one" in n.texts() and "second" not in n.texts(), 8, f"the one looked for: {n.texts()}")
+        n.close()
+        c.close()
+
+
 def s_licences(work):
     """Settings > Licences: a part that's found by name shows its licence's text on the page,
     read from inside the sandbox, and another of its licences when that's chosen."""
