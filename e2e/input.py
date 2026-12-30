@@ -216,6 +216,50 @@ def s_drop_file(work):
         ed.close()
 
 
+def s_buttons_held(work):
+    """A right click in the middle of a drag doesn't end it: the file still lands. And the
+    screen locked while a window's edge is held lets go of it: the pointer moving over the
+    lock screen went on sizing it."""
+    with Session(work, "buttons-held") as s:
+        with open(os.path.join(s.home, "note.txt"), "w") as f:
+            f.write("dropped words\n")
+        files = MouseDriver(s, "files")
+        files.move_by(-500)
+        ed = MouseDriver(s, "texteditor")
+        ed.move_by(500)
+        x, y = files.where("note.txt")
+        tx, ty = ed.ox + 250, ed.oy + 250
+        p, steps = ed.ptr, 20
+        p.to(x, y)
+        p._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 1)
+        for i in range(steps):
+            p._inject(INPUT_MOUSE_MOVE, (tx - x) // steps, (ty - y) // steps)
+            if i == 12:
+                for down in (1, 0):
+                    p._inject(INPUT_MOUSE_BUTTON, 273, down)       # the right one
+        p._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 0)
+        wait_for(lambda: "dropped words" in ed.texts(), 5, "the file dropped, a right click on the way")
+        files.close()
+
+        width = lambda: ed.screen() and ed.size()[0]
+        before = width()
+        p.to(ed.ox, ed.oy + 300)                                   # its left edge
+        p._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 1)
+        for _ in range(5):
+            p._inject(INPUT_MOUSE_MOVE, -20, 0)
+        wait_for(lambda: width() > before + 50, 5, "the window sized by its edge")
+        for down in (1, 0):                                        # Super+L
+            p.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 38, down, 8, 0)))
+        wait_for(lambda: "Screen locked" in s.read_log("compositor"), 10, "the screen to lock")
+        time.sleep(0.5 * base.TIME_SCALE)
+        locked = width()
+        for _ in range(5):
+            p._inject(INPUT_MOUSE_MOVE, -20, 0)
+        time.sleep(1.0 * base.TIME_SCALE)
+        check(abs(width() - locked) <= 2, f"over the lock screen it went on being sized: {locked}, then {width()}")
+        ed.close()
+
+
 def locked_pdf(path, password):
     """A page of nothing that opens with `password` (the standard handler, 40-bit RC4)."""
     import hashlib

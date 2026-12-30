@@ -1015,6 +1015,13 @@ def s_second_bar(work):
         d.ptr.click(L[0] + 108, M[1] - BAR // 2)
         wait_for(lambda: not far(shown(), with_it), 5, "the window back by its button")
 
+        # Super+Q, the taskbar pressed last: it isn't a window to close.
+        d.ptr.click(L[0] + 1500, M[1] - BAR // 2)
+        for down in (1, 0):
+            d.ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 16, down, 8, 0)))
+        time.sleep(1.0 * base.TIME_SCALE)
+        check(bar_shown(), "Super+Q closed the second screen's taskbar")
+
         # Turned off in Settings (Appearance, Taskbar), it goes; turned on, it's back.
         NAME = "Show the taskbar on all screens"
         d.ptr.to(960, 540)                                                     # (a window opens on the screen the pointer's on)

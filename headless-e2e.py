@@ -212,6 +212,7 @@ SCENARIOS = {
     "power": s_power,
     "tasks": s_tasks,
     "drop-file": s_drop_file,
+    "buttons-held": s_buttons_held,
     "busy-window": s_busy_window,
     "pdf-locked": s_pdf_locked,
     "text-keys": s_text_keys,
