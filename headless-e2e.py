@@ -212,6 +212,7 @@ SCENARIOS = {
     "pdf-locked": s_pdf_locked,
     "text-keys": s_text_keys,
     "windows-lines": s_windows_lines,
+    "find-case": s_find_case,
     "files-manage": s_files_manage,
     "trash-counted": s_trash_counted,
     "files-path": s_files_path,

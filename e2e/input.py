@@ -360,6 +360,44 @@ def s_windows_lines(work):
         wait_for(lambda: on_disk(code) == b"int a;\r\nint b;\r\nc\r\n", 6, f"the code: {on_disk(code)!r}")
 
 
+def s_find_case(work):
+    """Finding whatever the case, in letters that aren't English too: in Text Editor, with the
+    right place replaced, and in Contacts, a Mac's Korean letters as well."""
+    home = os.path.join(work, "find-case", "home")
+    os.makedirs(home, exist_ok=True)
+    text = "CAF\u00c9 one\ncaf\u00e9 two\n"
+    path = os.path.join(home, "menu.txt")
+    with open(path, "w") as f: f.write(text)
+    with open(os.path.join(home, ".freebsdx-contacts"), "w") as f:
+        f.write("1|\u00c9lodie|Example|e@example.org|555 0100|Example|\n2|\u1112\u1161\u11ab|Sample|h@example.org|555 0101|Sample|\n")
+    with Session(work, "find-case") as s:
+        s.shell()
+        ed = MouseDriver(s, "texteditor", "--open", path)
+        time.sleep(1.0 * base.TIME_SCALE)
+        ed.key(35, ctrl=True)                                      # Ctrl+H: find and replace
+        time.sleep(0.5 * base.TIME_SCALE)
+        ed.type("caf\u00e9")
+        wait_for(lambda: "2 found" in ed.texts(), 6, f"both found: {ed.texts()[-14:]}")
+        ed.press("Aa")
+        wait_for(lambda: "1 found" in ed.texts(), 6, f"one, with the case: {ed.texts()[-14:]}")
+        ed.press("Aa")
+        ed.press("Replace with")
+        ed.type("tea")
+        ed.press("All")
+        ed.key(31, ctrl=True)
+        wait_for(lambda: open(path).read() == "tea one\ntea two\n", 6, f"both replaced, and nothing beside them: {open(path).read()!r}")
+        ed.close()
+        c = MouseDriver(s, "contacts")
+        has = lambda part: any(part in t for t in c.texts())
+        wait_for(lambda: has("lodie") and has("Sample"), 8, f"both people: {c.texts()[:30]}")
+        c.press(lambda t: t.startswith("Search"))
+        c.type("\u00e9lo")
+        wait_for(lambda: has("lodie") and not has("Sample"), 6, f"the one looked for: {c.texts()[:30]}")
+        c.key(30, ctrl=True)
+        c.type("\ud55c")
+        wait_for(lambda: has("Sample") and not has("lodie"), 6, f"the other, by a whole syllable: {c.texts()[:30]}")
+
+
 def s_hanja(work):
     """Korean typed in Text Editor turns into Hanja: F9 opens the list, and
     nothing else (rows 6 and 7 once opened the search and the notifications),
