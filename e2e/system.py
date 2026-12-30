@@ -1485,8 +1485,68 @@ def remote_desktop(work, name, again=False):
             st.press("Set")
             wait_for(lambda: status()[2] == 1, 5, "the password to be set")
             time.sleep(0.5 * base.TIME_SCALE)                 # (Settings hears of it)
-        yield types.SimpleNamespace(turn=turn, status=status, visitor=visitor, password=password, s=s, settings=st, size_file=size_file, flip=flip)
+        yield types.SimpleNamespace(turn=turn, status=status, visitor=visitor, password=password, s=s, settings=st, size_file=size_file, flip=flip, port=port)
         st.close()
+
+
+def s_remote_guard(work):
+    """Remote Desktop and guessing: after five wrong passwords from an address it isn't heard for
+    a while, not even with the right one; one who left without giving a password didn't give a
+    wrong one; and a program that isn't Settings can't take "require encryption" off."""
+    def answer(password, challenge):
+        key = bytes(int(f"{c:08b}"[::-1], 2) for c in password.encode()[:8].ljust(8, b"\0")).hex()
+        return subprocess.run(["openssl", "enc", "-des-ede3", "-nopad", "-K", key * 3], input=challenge, capture_output=True, check=True).stdout
+
+    def exactly(c, n):
+        got = bytearray()
+        while len(got) < n:
+            part = c.recv(n - len(got))
+            check(part, f"it hung up after {len(got)} of {n} bytes")
+            got += part
+        return bytes(got)
+
+    def sign_in(c, password):
+        """Whether the password was taken."""
+        c.settimeout(8)
+        c.sendall(b"RFB 003.008\n")
+        exactly(c, 3)
+        c.sendall(b"\x02")
+        c.sendall(answer(password, exactly(c, 16)))
+        return True if exactly(c, 4) == b"\0\0\0\0" else None
+
+    with remote_desktop(work, "remote-guard") as r:
+        r.turn(1)
+        for _ in range(6):                                # (viewers that connect, see a password is wanted, and go)
+            r.visitor().close()
+        with contextlib.closing(r.visitor()) as c:
+            check(sign_in(c, r.password) is not None, "leaving without a password counted as wrong ones")
+        for n in range(5):
+            with contextlib.closing(r.visitor()) as c:
+                check(sign_in(c, "nottheone") is None, "a wrong password is let in")
+        until(lambda: "Too many wrong passwords" in r.s.read_log("compositor"), 5)
+        check("Too many wrong passwords from 127.0.0.1" in r.s.read_log("compositor"), "five wrong passwords and nothing in the log")
+        c = socket.create_connection(("127.0.0.1", r.port), timeout=5)
+        with contextlib.closing(c):
+            try:
+                heard = c.recv(12)
+            except (ConnectionResetError, socket.timeout):
+                heard = b""
+            check(heard == b"", f"heard after five wrong passwords: {heard!r}")
+        check(r.status()[0] == 1, "it went off")
+
+        # "Require encryption": on from Settings' page, and not to be taken off by any other program.
+        def encrypted():
+            reply = call("com.freebsdx.RemoteDesktop", 1, timeout=4)
+            return struct.unpack(XBUS_FMT, reply[:struct.calcsize(XBUS_FMT)])[4][:24]
+        before = encrypted()
+        r.flip("Require encryption")
+        until(lambda: encrypted() != before, 5)
+        on = encrypted()
+        check(on != before, "the switch in Settings does nothing")
+        call("com.freebsdx.RemoteDesktop", 6, struct.pack("<I", 0), timeout=2)
+        time.sleep(0.5 * base.TIME_SCALE)
+        check(encrypted() == on, "a program that isn't Settings took \"require encryption\" off")
+        check("DENIED: untrusted app attempted RemoteDesktop write" in r.s.read_log("compositor"), "nothing in the log of the refusal")
 
 
 def s_remote_off(work):

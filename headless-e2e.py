@@ -108,6 +108,7 @@ SCENARIOS = {
     "notes-helper": s_notes_helper,
     "reminder-helper": s_reminder_helper,
     "remote-off": s_remote_off,
+    "remote-guard": s_remote_guard,
     "remote-see": s_remote_see,
     "remote-viewer": s_remote_viewer,
     "remote-kept": s_remote_kept,
