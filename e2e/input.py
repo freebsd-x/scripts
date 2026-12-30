@@ -712,6 +712,10 @@ def s_vkb_korean(work):
         wait_for(lambda: "hi한글" in field(), 5, f"한/영 then gksrmf making 한글: {field()[:12]}")
         keys("x")
         wait_for(lambda: "hi한글x" in field(), 5, f"English again: {field()[:12]}")
+        # Its signs: Shift for one key, !@# till it's pressed again; Caps Lock for letters alone.
+        SHIFT, CAPS = "⇧", "⇪"      # (as the dump has them)
+        keys(SHIFT, "Q", "w", SHIFT, "{", "!@#", "?", "&", "ABC", CAPS, "E", "7", CAPS + "ON", "r")
+        wait_for(lambda: "hi한글xQw{?&E7r" in field(), 5, f"capitals and signs: {field()[:12]}")
         # A press in the app's window keeps it (it's there to type into one); one on the
         # bare desktop puts it away, as a click away from a popup closes that.
         shown = lambda: "SPACE" in [t.strip() for t in sh.texts()]
