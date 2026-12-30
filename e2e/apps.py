@@ -8473,6 +8473,167 @@ def s_chat_encrypted(work):
             server.close()
 
 
+def s_chat_start(work):
+    """Starting a chat in Chat, against a made-up homeserver: with a person's ID a room for the two
+    is made, the person invited, the server told what the room is for, and the room opens; a room's
+    address that leads nowhere says so; one's own ID says so and asks the server nothing; and an
+    invitation from somebody shows in the list as one."""
+    import http.server
+    import json
+    import urllib.parse
+
+    ANNA, BOB, NEW, PARTY = "@anna:fake.test", "@bob:fake.test", "!new:fake.test", "!party:fake.test"
+
+    class Homeserver:
+        def __init__(self):
+            self.lock = threading.Lock()
+            self.news = threading.Event()
+            self.requests = []          # (method, path, body)
+            self.pending = {}           # what the next sync gives, under "rooms"
+            self.batch = 0
+            outer = self
+
+            class Handler(http.server.BaseHTTPRequestHandler):
+                protocol_version = "HTTP/1.1"
+
+                def answer(self, status, obj):
+                    data = json.dumps(obj).encode()
+                    self.send_response(status)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+
+                def handle_one(self, method):
+                    raw = self.rfile.read(int(self.headers.get("Content-Length", 0) or 0))
+                    url = urllib.parse.urlsplit(self.path)
+                    path = urllib.parse.unquote(url.path)
+                    body = json.loads(raw) if raw else {}
+                    with outer.lock:
+                        outer.requests.append((method, path, body))
+                    if path == "/_matrix/client/v3/login":
+                        if method == "GET":
+                            return self.answer(200, {"flows": [{"type": "m.login.password"}]})
+                        return self.answer(200, {"user_id": ANNA, "access_token": "tok-1", "device_id": "DEV"})
+                    if path == "/_matrix/client/v3/createRoom":
+                        member = lambda who, name, how: {"type": "m.room.member", "state_key": who, "sender": ANNA, "content": {"membership": how, "displayname": name}}
+                        with outer.lock:
+                            outer.pending.setdefault("join", {})[NEW] = {"state": {"events": [member(ANNA, "Anna", "join"), member(BOB, "Bob", "invite")]}, "timeline": {"events": []}}
+                        outer.news.set()
+                        return self.answer(200, {"room_id": NEW})
+                    if path.startswith("/_matrix/client/v3/join/"):
+                        return self.answer(404, {"errcode": "M_NOT_FOUND", "error": "Room alias not found"})
+                    if path == "/_matrix/client/v3/sync":
+                        query = urllib.parse.parse_qs(url.query)
+                        if "since" in query and not outer.pending:
+                            outer.news.wait(min(int(query.get("timeout", ["0"])[0]) / 1000.0, 1.0))
+                        with outer.lock:
+                            outer.news.clear()
+                            outer.batch += 1
+                            rooms, outer.pending = outer.pending, {}
+                            out = {"next_batch": f"s{outer.batch}"}
+                            if rooms:
+                                out["rooms"] = rooms
+                        return self.answer(200, out)
+                    return self.answer(200, {})
+
+                def do_GET(self): self.handle_one("GET")
+                def do_POST(self): self.handle_one("POST")
+                def do_PUT(self): self.handle_one("PUT")
+
+                def log_message(self, *a):
+                    pass
+
+            self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            self.httpd.daemon_threads = True
+            self.httpd.handle_error = lambda *a: None
+            self.port = self.httpd.server_address[1]
+            threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+        def asked(self, method, part):
+            with self.lock:
+                return [r for r in self.requests if r[0] == method and part in r[1]]
+
+        def invite(self):
+            with self.lock:
+                self.pending.setdefault("invite", {})[PARTY] = {"invite_state": {"events": [
+                    {"type": "m.room.name", "state_key": "", "sender": BOB, "content": {"name": "Party Plans"}},
+                    {"type": "m.room.member", "state_key": BOB, "sender": BOB, "content": {"membership": "join", "displayname": "Bob"}},
+                    {"type": "m.room.member", "state_key": ANNA, "sender": BOB, "content": {"membership": "invite"}}]}}
+            self.news.set()
+
+        def close(self):
+            self.news.set()
+            self.httpd.shutdown()
+            self.httpd.server_close()
+
+    def shown(app, text, what):
+        wait_for(lambda: any(text in t for t in app.texts()), 20, f"{what} ({text!r} in {app.texts()[:24]})")
+
+    with Session(work, "chat-start", strict=True) as s:
+        server = Homeserver()
+        try:
+            s.shell()
+            app = MouseDriver(s, "chat")
+            asked = s.read_log("compositor").count("Consent: asking")
+            shown(app, "Sign in to Matrix", "the sign-in screen")
+            app.type(f"http://127.0.0.1:{server.port}")
+            app.tab()
+            app.type("anna")
+            app.tab()
+            app.type("secret")
+            app.enter()
+            wait_for(lambda: s.read_log("compositor").count("Consent: asking") > asked, 20, "the network consent prompt")
+            h, x, y = consent_card(s)
+            ptr = Pointer()
+            ptr.click(x + 425, y + h - 61)             # Allow
+            ptr.close()
+            shown(app, "No rooms yet", "the empty list")
+
+            # One's own ID: said so, and the server isn't asked.
+            app.press("Start a chat…")
+            shown(app, "Type a person's ID to talk with them alone", "the form")
+            subprocess.run([os.path.join(base.OUT, "freebsdx-headless-capture"), os.path.join(s.logs, "chat-start.ppm")], env=s.env(), capture_output=True, timeout=15 * base.TIME_SCALE)
+            app.type("@anna:fake.test")
+            app.enter()
+            shown(app, "That's you.", "being told it's oneself")
+            # A room's address that leads nowhere.
+            app.key(30, "a", ctrl=True)             # (all of what's there, typed over)
+            app.type("#nowhere:fake.test")
+            app.enter()
+            shown(app, "No room was found at that address.", "being told there's no such room")
+            check(len(server.asked("POST", "/join/#nowhere:fake.test")) == 1, f"asked to go in: {server.asked('POST', '/join/')}")
+            check(not server.asked("POST", "/createRoom"), "a room was made for an address")
+            # A person: a room for the two, the person invited, and it opens.
+            app.key(30, "a", ctrl=True)             # (all of what's there, typed over)
+            app.type("@bob:fake.test")
+            app.enter()
+            wait_for(lambda: server.asked("POST", "/createRoom"), 20, "the room to be made")
+            made = server.asked("POST", "/createRoom")
+            check(len(made) == 1 and made[0][2].get("invite") == [BOB] and made[0][2].get("is_direct") is True, f"the room was made as {made}")
+            wait_for(lambda: server.asked("PUT", "/account_data/m.direct"), 20, "the server to be told what the room is for")
+            direct = server.asked("PUT", "/account_data/m.direct")[0]
+            check(ANNA in direct[1] and direct[2] == {BOB: [NEW]}, f"told as {direct}")
+            shown(app, "No messages yet.", "the new room, open")
+            check(app.texts().count("Bob") == 2, f"the room isn't named for the person, in the list and open: {app.texts()}")
+            check(not any("Type a person's ID" in t for t in app.texts()), "the form is still there")
+            # Asked for again: the room that's there is opened, no second one made.
+            app.press("Start a chat…")
+            shown(app, "Type a person's ID to talk with them alone", "the form again")
+            app.type("@bob:fake.test")
+            app.enter()
+            wait_for(lambda: not any("Type a person's ID" in t for t in app.texts()), 20, "the room there is to open")
+            check(len(server.asked("POST", "/createRoom")) == 1, "a second room was made with the same person")
+
+            # Somebody invites: it's in the list as an invitation.
+            server.invite()
+            shown(app, "Party Plans", "the invitation's room")
+            shown(app, "Invitation", "that it's an invitation")
+            app.close()
+        finally:
+            server.close()
+
+
 def s_chat(work):
     """Chat signs in to a Matrix server the user names (a fake one on this machine): the desktop
     asks before the first connection; with Allow the rooms show, a room's messages are read, a

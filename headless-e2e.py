@@ -303,6 +303,7 @@ SCENARIOS = {
     "assistant-chat": s_assistant_chat,
     "chat": s_chat,
     "chat-encrypted": s_chat_encrypted,
+    "chat-start": s_chat_start,
     "update-badge": s_update_badge,
     "tabs": s_tabs,
     "webhistory": s_webhistory,
