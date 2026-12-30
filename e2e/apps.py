@@ -8861,6 +8861,16 @@ def s_chat(work):
             small = server.asked("GET", "/thumbnail/fake.test/cat")
             check(all(r[2] == "Bearer tok-1" for r in small), "the picture was asked for without the token")
             check(len(small) == 2, f"the picture was asked for {len(small)} times (once at each place expected)")
+            # Seen large: the whole picture is fetched and takes the room's place; Back brings the room again.
+            among = red()
+            app.press("View")
+            shown(app, "Back", "the large view")
+            wait_for(lambda: server.asked("GET", "/_matrix/client/v1/media/download/fake.test/cat"), 20, "the whole picture to be asked for")
+            wait_for(lambda: red() > 2 * among, 20, f"the picture to be drawn large ({red()} of its pixels, {among} among the messages)")
+            check(not any(t == "hello from bob" for t in app.texts()), f"the messages are still there beside it: {app.texts()}")
+            os.replace(picture(s, "chat-room"), os.path.join(s.logs, "chat-picture-large.ppm"))
+            app.press("Back")
+            shown(app, "hello from bob", "the room again")
 
             # A file the person picks: put on the server as it is, then sent as a message naming where it is.
             note = b"attached bytes, \x00\xff and all"
