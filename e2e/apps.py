@@ -7803,6 +7803,17 @@ def s_quick_bluetooth(work):
             want[0] = ("QCY-T13", "Connect")
             wait_for(lambda: rows() == want, 8, f"the list to follow the earbuds: {rows()}")
             check(fake.asked == [(F.DISCONNECT, EARBUDS)], f"asked for: {fake.asked}")
+            # A keyboard being paired: the code to type on it, there when the list changes too.
+            told = lambda: "".join(d.texts()).replace(" ", "")          # (in lines, as it's narrow)
+            fake.code(KEYBOARD, "042917")
+            wait_for(lambda: "Type042917onthekeyboard,thenpressEnter." in told(), 8, f"the code: {d.texts()[-12:]}")
+            fake._push(0x84, 0, fake._device(fake.devices[1]))
+            time.sleep(1.0 * base.TIME_SCALE)
+            check("042917" in told(), f"the code went when the list changed: {d.texts()[-12:]}")
+            fake.paired(KEYBOARD, -13)
+            wait_for(lambda: "Itwouldn'tpair." in told() and "042917" not in told(), 8, f"why it didn't pair: {d.texts()[-12:]}")
+            fake.paired(KEYBOARD)
+            wait_for(lambda: "Itwouldn'tpair." not in told(), 8, f"nothing left to say: {d.texts()[-12:]}")
             says = lambda: [t.strip() for t in d.texts() if t.strip() in ("On", "Off")]
             wait_for(lambda: says() == ["On"], 8, f"Bluetooth to be on: {says()}")
             fake.power(False)
@@ -7870,6 +7881,13 @@ def s_bluetooth(work):
             shows("It didn't answer. Is it on, near, and ready to pair?", "why pairing failed")
             says("Living-room speaker", "Pair")
             check((F.PAIR, SPEAKER) in fake.asked, f"Pair wasn't asked for the speaker: {fake.asked}")
+
+            # A keyboard being paired: the code to type on it, till it's paired.
+            told = lambda: "".join(st.texts()).replace(" ", "")
+            fake.code(KEYBOARD, "042917")
+            wait_for(lambda: "Type042917onthekeyboard,thenpressEnter." in told(), 8, f"the code to type: {st.texts()[:60]}")
+            fake.paired(KEYBOARD)
+            wait_for(lambda: "042917" not in told(), 8, f"the code gone, once it's paired: {st.texts()[:60]}")
 
             # Disconnect the earbuds, then connect them again.
             st.ptr.click(*row("QCY-T13")[1])

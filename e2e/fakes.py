@@ -553,6 +553,14 @@ class FakeBluetoothDaemon:
         self.powered = 1 if on else 0
         self._push(0x81, 0, self._adapter())
 
+    def code(self, addr, digits):
+        """The keyboard being paired wants these typed on it."""
+        self._push(0x86, 0, self._addr(addr) + digits.encode().ljust(10, b"\0"))
+
+    def paired(self, addr, result=0):
+        """A pairing is over, well or not."""
+        self._push(0x85, result, self._addr(addr))
+
     def _scan_done(self):
         if self.found:
             self.devices.append(list(self.found))
