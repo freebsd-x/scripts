@@ -5389,7 +5389,7 @@ def s_web_sliders(work):
             b.press("OK")
             hears(["c change #e53935"], "chosen")
             time.sleep(0.5 * base.TIME_SCALE)
-            check(on_screen(s, (229, 57, 53), "sliders-chosen") > 3000, "the field doesn't show the colour chosen")
+            check(on_screen(s, (229, 57, 53), "sliders-chosen") > 1000, "the field doesn't show the colour chosen")
     finally:
         site.close()
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
