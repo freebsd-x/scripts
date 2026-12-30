@@ -4,6 +4,8 @@ from . import base
 from .base import *  # the plumbing, and the modules it imports
 from .fakes import *
 from unittest import mock
+import contextlib
+import http.server
 import urllib.parse
 import threading
 import zlib
@@ -5243,6 +5245,79 @@ def s_web_editor_paste(work):
     finally:
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
         site.close()
+
+
+def s_web_files(work):
+    """A page's file buttons: one of its own that a script presses, and a plain one in a form. The person picks in the
+    desktop's picker; the page gets that file and sends it, by a script and by the form, byte for byte. Nothing's asked for
+    that the person didn't press."""
+    PINK, OWN, PLAIN, SEND = (230, 60, 160), (200, 240, 200), (240, 220, 160), (200, 210, 250)
+    box = "display:block;border:0;width:300px;height:40px;margin:20px 40px;"
+    page = (f"<!doctype html><title>Files</title><body style='margin:0;background:#fff'><div style='height:20px;background:rgb{PINK}'></div>"
+            f"<button id=own style='{box}background:rgb{OWN}'></button><input type=file id=hidden hidden accept='image/*'>"
+            f"<form method=post enctype=multipart/form-data action=/form><input name=word value=hi hidden><input type=file name=plain id=plain style='{box}background:rgb{PLAIN}'>"
+            f"<button style='{box}background:rgb{SEND}'></button></form>"
+            "<script>const $ = (id) => document.getElementById(id), say = (...a) => console.log('webfiles: ' + a.join(' '));"
+            "$('hidden').click(); say('ready');"
+            "$('own').onclick = () => $('hidden').click();"
+            "$('hidden').onchange = async () => { const f = $('hidden').files[0], d = new FormData(); say('chosen', f.name, f.type, f.size); d.append('photo', f);"
+            "  say('sent', (await fetch('/script', { method: 'POST', body: d })).status); };"
+            "$('plain').onchange = () => say('plain', $('plain').value);</script>").encode()
+    got = {}
+
+    class Site(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def answer(self, body):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        def do_GET(self): self.answer(page)
+        def do_POST(self):
+            got[self.path] = self.rfile.read(int(self.headers["Content-Length"]))
+            self.answer(f"<!doctype html><title>Sent</title><body style='margin:0;background:rgb{PINK}'>".encode())
+
+    site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-files") as s, contextlib.closing(connect()) as shell:
+            shell.send(render_msg(999, SHELL_SURFACE_CREATED), socket.MSG_EOR)
+            time.sleep(0.3 * base.TIME_SCALE)
+            small, large = bytes(range(256)) * 40, os.urandom(6 << 20)              # (a phone's photo: 4 MB was the most)
+            photo, big = os.path.join(s.home, "내 사진.png"), os.path.join(s.home, "big.bin")
+            for path, data in ((photo, small), (big, large)):
+                with open(path, "wb") as f: f.write(data)
+            b = MouseDriver(s, "browser", f"http://127.0.0.1:{site.server_address[1]}/")
+            said = lambda: re.findall(r"webfiles: ([^\n]*)", s.read_log("browser"))
+            wait_for(lambda: "ready" in said(), 20, "the page's script")
+            time.sleep(1.0 * base.TIME_SCALE)
+            check("FileChooser" not in s.read_log("compositor"), "a page asked for a file by itself")
+            own, plain, send = (centre_of(s, c, f"files-{i}") for i, c in enumerate((OWN, PLAIN, SEND)))
+
+            b.ptr.click(*own)
+            answer_picker(shell, None)
+            time.sleep(0.5 * base.TIME_SCALE)
+            check(said() == ["ready"], f"cancelled, and yet: {said()}")
+            b.ptr.click(*own)
+            answer_picker(shell, photo)
+            wait_for(lambda: said()[-1] == "sent 200", 10, f"the photo to be sent: {said()}")
+            check(said()[1] == f"chosen 내 사진.png image/png {len(small)}", f"the page was told {said()[1]!r}")
+            check(b"\r\n\r\n" + small + b"\r\n--" in got["/script"], "the photo's bytes changed on the way")
+            check('name="photo"; filename="내 사진.png"'.encode() in got["/script"], f"its name: {got['/script'][:200]!r}")
+
+            b.ptr.click(plain[0] - 100, plain[1])                                # its own "Choose File"
+            answer_picker(shell, big)
+            wait_for(lambda: said()[-1].endswith("big.bin"), 10, f"the plain button's file: {said()[-2:]}")
+            b.ptr.click(*send)
+            wait_for(lambda: "/form" in got, 20, "the form to be sent")
+            check(b"\r\n\r\n" + large + b"\r\n--" in got["/form"], "the large file's bytes changed on the way")
+            check(b'name="word"\r\n\r\nhi\r\n' in got["/form"], "the form's other field is missing")
+            wait_for(lambda: on_screen(s, PINK, "files-sent") > 100000, 10, "the page after it")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.shutdown()
 
 
 def s_web_copy_button(work):

@@ -346,6 +346,7 @@ SCENARIOS = {
     "web-database": s_web_database,
     "web-supports": s_web_supports,
     "web-copy-button": s_web_copy_button,
+    "web-files": s_web_files,
     "webpdf": s_webpdf,
     "webprint": s_webprint,
     "assistant-stream": s_assistant_stream,
