@@ -3016,6 +3016,7 @@ def s_notices_korean(work):
         check("firewall wasn't changed" not in " ".join(shell.texts()), "it's in English")
         wait_for(lambda: "방화벽을바꾸지못했습니다" not in said(), 15, "the first to go")
         press("첫 번째 서버 (예: 9.9.9.9)")
+        st.key(30, "a", ctrl=True)                          # (this computer's own is in it)
         st.type("9.9.9.9")
         press("이름 서버 저장")
         told("이름 서버를 바꾸지 못함")
