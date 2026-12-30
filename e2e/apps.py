@@ -7682,6 +7682,8 @@ def s_new_app(work):
         m.ptr.click(m.ox + x + 5, m.oy + y + 6)
         wait_for(lambda: not os.path.exists(installed), 10, "it uninstalled")
         check(not os.path.exists(entry), "it's still to be opened at sign-in")
+        folder = os.path.dirname(installed)
+        wait_for(lambda: not [n for n in os.listdir(folder) if n.startswith(".removing-")], 8, "nothing left of it")
         time.sleep(1.0 * base.TIME_SCALE)
         m.close()
         check("Pebble" not in searched("pebb"), "still in the search")
