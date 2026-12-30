@@ -2684,6 +2684,22 @@ def s_viewers(work):
         copy = os.path.join(pictures, "Beach 2 edited.png")
         wait_for(lambda: size(copy) == "80x80", 10, "the copy, turned and cropped")
         check({n: open(os.path.join(pictures, n), "rb").read() for n in before} == before, "a picture of the folder was changed")
+
+        # A slideshow asks about changes once, before it starts, and keeps the screen on.
+        def held():
+            return (call("com.freebsdx.Idle", 1) or bytes(48))[44] == 1
+
+        v.key(19)                                                 # R
+        time.sleep(0.5 * base.TIME_SCALE)
+        check(not held(), "the screen kept on without a slideshow")
+        v.press("Slideshow")
+        shows(v, "Save the changes to Beach 2.png?", "the question before the slideshow")
+        v.press("Don't Save")
+        wait_for(held, 5, "the slideshow to keep the screen on")
+        titled("Beach 2 edited.png")
+        check(not any("Save the changes" in t for t in v.texts()), f"asked again: {v.texts()[:40]}")
+        v.key(1)                                                  # Esc
+        wait_for(lambda: not held(), 5, "the screen left to itself again")
         v.close()
 
         v = MouseDriver(s, "imageviewer", "--open", own)
