@@ -274,6 +274,54 @@ def s_pdf_locked(work):
         files.close()
 
 
+def s_text_keys(work):
+    """In a text: Ctrl+Backspace and the like take a word, Page Down goes on by a page, an emoji
+    of several parts goes whole. A password can't be copied out of its field."""
+    with Session(work, "text-keys") as s:
+        s.shell()
+        path = os.path.join(s.home, "keys.txt")
+        rest = "".join(f"\n{n}" for n in range(200))
+        with open(path, "w") as f:
+            f.write("one two three family\U0001F468\u200D\U0001F469\u200D\U0001F467" + rest)
+        ed = MouseDriver(s, "texteditor", "--open", path)
+        time.sleep(1.0 * base.TIME_SCALE)
+        def lines():
+            ed.key(31, ctrl=True)                                  # Ctrl+S
+            time.sleep(0.5 * base.TIME_SCALE)
+            return open(path).read().split("\n")
+        ed.key(102, ctrl=True)                                     # Ctrl+Home, End, Backspace: the emoji
+        ed.key(107)
+        ed.key(14)
+        wait_for(lambda: lines()[0] == "one two three family", 6, f"the emoji gone whole: {lines()[0]!r}")
+        ed.key(14, ctrl=True)                                      # Ctrl+Backspace
+        wait_for(lambda: lines()[0] == "one two three ", 6, f"a word gone: {lines()[0]!r}")
+        ed.key(105, ctrl=True)                                     # Ctrl+Left, Ctrl+Delete
+        ed.key(111, ctrl=True)
+        wait_for(lambda: lines()[0] == "one two ", 6, f"the word after gone: {lines()[0]!r}")
+        ed.key(102, ctrl=True)
+        ed.key(109)                                                # Page Down: some lines on, not all
+        ed.type("x")
+        wait_for(lambda: any("x" in l for l in lines()), 6, "a letter typed a page on")
+        at = next(n for n, l in enumerate(lines()) if "x" in l)
+        check(8 < at < 100, f"Page Down went {at} lines")
+        # What's copied stays what it was when a password is "copied" after it.
+        ed.key(102, ctrl=True)
+        ed.key(106, shift=True, ctrl=True)
+        ed.key(46, ctrl=True)
+        locked_pdf(os.path.join(s.home, "locked.pdf"), "secret")
+        pdf = MouseDriver(s, "pdfviewer", "--open", os.path.join(s.home, "locked.pdf"))
+        wait_for(lambda: "locked.pdf is locked" in pdf.texts(), 8, f"the question: {pdf.texts()[:30]}")
+        pdf.type("hidden")
+        for code in (30, 46, 45): pdf.key(code, ctrl=True)         # all, copied, cut
+        time.sleep(0.5 * base.TIME_SCALE)
+        pdf.close()
+        time.sleep(0.5 * base.TIME_SCALE)
+        ed.key(107, ctrl=True)
+        ed.key(47, ctrl=True)
+        wait_for(lambda: lines()[-1] == "199one ", 6, f"what was copied before the password: {lines()[-1]!r}")
+        ed.close()
+
+
 def s_hanja(work):
     """Korean typed in Text Editor turns into Hanja: F9 opens the list, and
     nothing else (rows 6 and 7 once opened the search and the notifications),

@@ -209,6 +209,7 @@ SCENARIOS = {
     "drop-file": s_drop_file,
     "busy-window": s_busy_window,
     "pdf-locked": s_pdf_locked,
+    "text-keys": s_text_keys,
     "files-manage": s_files_manage,
     "trash-counted": s_trash_counted,
     "files-path": s_files_path,
