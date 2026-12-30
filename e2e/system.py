@@ -1825,6 +1825,7 @@ def s_remote_viewer(work):
             w, h, rgb = screen(r.s, "remote-viewer-new")
             same = sum(seen[i] == to565(*rgb[i * 3:i * 3 + 3]) for i in spots)
             check(same > len(spots) * 0.97, f"what's new, over what was, isn't the screen: {same} of {len(spots)} spots")
+            r.settings.reveal("Remote Desktop", side=0.1)         # (below the edge: the list is longer than the window)
             r.settings.press("Remote Desktop")
             time.sleep(1.0 * base.TIME_SCALE)
 
