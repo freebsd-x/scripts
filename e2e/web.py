@@ -2422,11 +2422,12 @@ def s_tabs(work):
 
 def s_find(work):
     """Find on the page: Ctrl+F opens the find box and what's typed in it is lit wherever it
-    is on the page (the current match orange, the others yellow), Enter goes to the next
+    is on the page, broken over two lines too (the current match orange, the others yellow), Enter goes to the next
     match, scrolling the page to it, and Esc closes the box, the page as it was."""
     YELLOW, ORANGE = (255, 235, 59), (255, 150, 50)
     word = "<p style='font:bold 80px sans-serif;margin:20px'>zqxj</p>"
-    page = (f"<!doctype html><title>Find</title><body style='margin:0;background:#fff'>{word}{word}"
+    broken = word.replace("margin", "width:160px;margin").replace("zqxj", "zq&shy;xj")   # (over two lines: "zq-", "xj")
+    page = (f"<!doctype html><title>Find</title><body style='margin:0;background:#fff'>{word}{broken}"
             f"<div style='height:3000px'></div>{word}").encode()
     site = FakeWebServer(extra={"/find": ("text/html", page)})
     try:
@@ -4621,6 +4622,7 @@ def s_web_selection(work):
             f"<button id=pick style='display:block;border:0;width:200px;height:60px;margin:20px 40px;background:rgb{PICK}'></button>"
             "<iframe src=/in style='display:block;border:0;width:700px;height:60px;margin:20px 40px'></iframe>"
             "<iframe id=blank style='display:block;border:0;width:700px;height:60px;margin:20px 40px'></iframe>"
+            "<p style='margin:20px 40px;width:220px'>kilo lima mike novem&shy;ber</p>"          # (three lines: "kilo lima", "mike novem-", "ber")
             "<script>const s = getSelection(), $ = (id) => document.getElementById(id);"
             "const say = (w) => console.log('websel: ' + w + ' ' + [JSON.stringify(String(s)), s.type, s.anchorOffset, s.focusOffset, s.direction].join(' '));"
             "document.addEventListener('selectionchange', () => say('now'));"
@@ -4690,7 +4692,7 @@ def s_web_selection(work):
             b.ptr.click(at(40), pick[1])
             says('blank "" None 0 0 none', "a press in the page")
             b.key(30, ctrl=True)
-            says('now "alpha bravo charlie\\nDELTA ECHO" Range 0 17 forward', "Ctrl+A in the page: not the frame's")
+            says('now "alpha bravo charlie\\nDELTA ECHO\\nkilo lima mike november" Range 0 24 forward', "Ctrl+A in the page: not the frame's, and a paragraph of three lines as one")
     finally:
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
         site.close()

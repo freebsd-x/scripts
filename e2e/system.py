@@ -3369,6 +3369,11 @@ say checking; sleep 2; say available "Security updates for FreeBSD can be instal
             check(was_asked() == ["check"], f"the updater was asked {was_asked()}")
             m.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 7, 0, 0, 0, 0)))
             wait_for(lambda: any("Security updates for FreeBSD" in t for t in m.texts()), 10, f"the notice in {m.texts()[:30]}")
+            def still():                                                 # (the panel slid in)
+                was = m.where("Security updates for FreeBSD")
+                time.sleep(0.3 * base.TIME_SCALE)
+                return m.where("Security updates for FreeBSD") == was
+            wait_for(still, 10, "the panel to stand still")
             m.press("Security updates for FreeBSD")
             wait_for(lambda: session_pids("settings_app", exact=True), 15, "Settings to open")
             opened = re.findall(r"Launching: [^\n\x1b]*", s.read_log("xshell"))
