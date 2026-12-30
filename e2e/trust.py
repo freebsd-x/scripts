@@ -665,7 +665,7 @@ const tries = {
   random: () => crypto.randomUUID() + crypto.getRandomValues(new Uint8Array(8)) + Math.random(),
   canvas: () => { const x = c.getContext('2d'); x.font = 'bold 20px fantasy'; x.fillText('가Ж😀', 0, 20); return c.toDataURL().length > 100; },
   gl: () => { g.getContext('webgl')?.clear(16384); return true; },
-  sound: () => { a.play().catch(() => {}); new AudioContext(); return true; },
+  sound: () => { a.play().catch(() => {}); new Audio('t.wav').load(); return a.canPlayType('audio/mpeg') === 'probably'; },
   words: () => new TextDecoder('euc-kr').decode(new Uint8Array([0xB0, 0xA1])) === '가' && new Intl.NumberFormat('de').format(1234.5).length > 5,
   worker: () => { new Worker(URL.createObjectURL(new Blob(["postMessage('é'.toUpperCase())"]))).onmessage = (e) => console.log('audit worker ' + (e.data === 'É')); return true; },
 };
