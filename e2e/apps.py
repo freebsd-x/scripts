@@ -7759,7 +7759,7 @@ def s_bluetooth(work):
 
 def s_font_search(work):
     """Font Manager's list: a search leaves the fonts of that name, a click picks the one it's
-    on: the search's third isn't the third of all."""
+    on: the search's third isn't the third of all; and so do the arrow keys."""
     with Session(work, "font-search") as s:
         s.shell()
         f = MouseDriver(s, "fontmanager")
@@ -7778,6 +7778,9 @@ def s_font_search(work):
         f.ptr.click(f.ox + 40, f.oy + y + 6)
         wait_for(lambda: f"Family: {family}" in f.texts(), 5, f"{family} to be picked")
         check(f"Style: {style}" in f.texts(), f"pressed {style}: {[t for t in f.texts() if t.startswith('Style')]}")
+        # The arrow keys choose too: what's told (and what Remove would remove) is the highlighted one's.
+        f.key(103)                                                # Up
+        wait_for(lambda: f"Style: {found[1][2]}" in f.texts(), 5, f"{found[1][2]} to be chosen with the keys: {[t for t in f.texts() if t.startswith('Style')]}")
         # The sample is in the style that's picked, not the regular one for all.
         f.press("64pt")
         ink = {}
