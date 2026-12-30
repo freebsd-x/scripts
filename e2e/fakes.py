@@ -508,6 +508,7 @@ class FakeBluetoothDaemon:
         self.scan_seconds = scan_seconds
         self.answer_seconds = answer_seconds   # how long one never paired takes to fail
         self.discovering = 0
+        self.powered = 1
         self.asked = []
         self.clients = []
         self.lock = threading.Lock()
@@ -524,7 +525,7 @@ class FakeBluetoothDaemon:
         return self._addr(d[0]) + struct.pack("<Bbi", d[1], d[2], d[3]) + d[4].encode().ljust(64, b"\0")
 
     def _adapter(self):
-        return struct.pack("<BBBB", 1, 1, self.discovering, 0) + bytes(6) + b"ubt0hci".ljust(64, b"\0")
+        return struct.pack("<BBBB", 1, self.powered, self.discovering, 0) + bytes(6) + b"ubt0hci".ljust(64, b"\0")
 
     def _msg(self, kind, serial, result=0, payload=b""):
         return struct.pack("<IHHIiI", self.MAGIC, self.VERSION, kind, serial, result, len(payload)) + payload
@@ -546,6 +547,11 @@ class FakeBluetoothDaemon:
             with self.lock:
                 self.clients.append(c)
             threading.Thread(target=self._serve, args=(c,), daemon=True).start()
+
+    def power(self, on):
+        """The adapter is turned on or off, and whoever is connected hears it."""
+        self.powered = 1 if on else 0
+        self._push(0x81, 0, self._adapter())
 
     def _scan_done(self):
         if self.found:
@@ -576,6 +582,9 @@ class FakeBluetoothDaemon:
                 reply(2, 0, self._adapter())
             elif kind == 6:                                   # ListDevices
                 reply(4, len(self.devices), b"".join(self._device(d) for d in self.devices))
+            elif kind == 3:                                   # SetPowered
+                reply(3)
+                self.power(body[:1] == b"\1")
             elif kind == 4:                                   # StartDiscovery
                 self.discovering = 1
                 reply(3)

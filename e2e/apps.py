@@ -7712,7 +7712,8 @@ def s_clipboard_history(work):
 def s_quick_bluetooth(work):
     """Quick Settings' Bluetooth list (against a made-up xblued, never the computer's own):
     every device, each once, with what's next for it; it stayed on "Loading…" for good.
-    Disconnect asks for that device, and the list follows."""
+    Disconnect asks for that device, and the list follows; so does the line that says
+    whether Bluetooth is on (it stayed as it was when the desktop started)."""
     EARBUDS, KEYBOARD, SPEAKER = "84:AC:60:44:10:6D", "00:1F:20:AA:BB:CC", "F4:4E:FD:12:34:56"
     F = FakeBluetoothDaemon
     os.makedirs(os.path.join(work, "quick-bluetooth"), exist_ok=True)
@@ -7741,6 +7742,12 @@ def s_quick_bluetooth(work):
             want[0] = ("QCY-T13", "Connect")
             wait_for(lambda: rows() == want, 8, f"the list to follow the earbuds: {rows()}")
             check(fake.asked == [(F.DISCONNECT, EARBUDS)], f"asked for: {fake.asked}")
+            says = lambda: [t.strip() for t in d.texts() if t.strip() in ("On", "Off")]
+            wait_for(lambda: says() == ["On"], 8, f"Bluetooth to be on: {says()}")
+            fake.power(False)
+            wait_for(lambda: says() == ["Off"], 8, f"Off, once it's turned off: {says()}")
+            fake.power(True)
+            wait_for(lambda: says() == ["On"], 8, f"On again: {says()}")
     finally:
         fake.close()
 

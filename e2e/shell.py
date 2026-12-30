@@ -1474,6 +1474,54 @@ def s_widgets(work):
             time.sleep(2 * base.TIME_SCALE)
         check(len(session_pids("notes", exact=True)) == 1, "another Notes was started for the second note")
 
+        # While something plays its player says where it is each second: what Tab is on stays
+        # on (the cards were made anew each time). Another song is shown at once.
+        player, at = connect(), 0
+        def plays(title):
+            nonlocal at
+            at += 1000
+            player.send(xbus_msg("com.freebsdx.MediaPlayer", 8, struct.pack("<80s60s40sIIIBBBB60x", title.encode(), b"The Band", b"", at, 200000, 50, 1, 0, 0, 0)))
+            time.sleep(0.4 * base.TIME_SCALE)
+        try:
+            toggle()
+            has("Add widgets")
+            plays("First Song")
+            has("First Song")
+            for _ in range(30):
+                sh.tab()
+                if keyboard_on(sh) == "Pause":
+                    break
+            check(keyboard_on(sh) == "Pause", f"Tab to the board's Pause: {keyboard_on(sh)}")
+            for _ in range(3):
+                plays("First Song")
+            check(keyboard_on(sh) == "Pause", f"the keyboard left Pause while the song went on: {keyboard_on(sh)}")
+            plays("Second Song")
+            has("Second Song")
+        finally:
+            player.close()
+
+
+def s_start_korean(work):
+    """The Start menu in Korean: what it asks before signing out, restarting and shutting
+    down is in Korean too (it was in English). Each is asked and cancelled."""
+    home = os.path.join(work, "start-korean", "home")
+    os.makedirs(home, exist_ok=True)
+    with open(os.path.join(home, ".freebsdx-locale"), "w") as f:     # (the desktop's, which it tells each app)
+        f.write("ko_KR.UTF-8\n")
+    with Session(work, "start-korean") as s:
+        sh = MouseDriver(s, "xshell", env={"FBX_LOCALE": "ko_KR.UTF-8"})
+        sh.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 48, 0, 0, 0, 0)))
+        time.sleep(1.0 * base.TIME_SCALE)
+        def press(what):
+            wait_for(lambda: control_at(s, sh, what), 8, f"{what!r}: {sh.texts()[-40:]}")
+            x, y = control_at(s, sh, what)
+            sh.ptr.click(sh.ox + x, sh.oy + y)
+            time.sleep(0.6 * base.TIME_SCALE)
+        for way, asks in (("로그아웃", "로그아웃할까요?"), ("다시 시작", "컴퓨터를 다시 시작할까요?"), ("시스템 종료", "컴퓨터를 종료할까요?")):
+            press(way)
+            wait_for(lambda: any(t.strip().startswith(asks) for t in sh.texts()), 6, f"{asks!r}: {sh.texts()[-20:]}")
+            press("취소")
+
 
 def s_own_desktop(work):
     """Each person's own desktop (xsessiond_desktop, design §17): xsessiond starts the sign-in

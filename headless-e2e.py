@@ -252,6 +252,7 @@ SCENARIOS = {
     "terminal-font": s_terminal_font,
     "vkb-korean": s_vkb_korean,
     "start-quick": s_start_quick,
+    "start-korean": s_start_korean,
     "korean": s_korean,
     "x-hangul": s_x_hangul,
     "korean-x-hangul": s_korean_x_hangul,
