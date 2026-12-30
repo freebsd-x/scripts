@@ -2170,13 +2170,16 @@ def s_wifi_deaf(work):
     """A Wi-Fi card that didn't start right hears nothing for ever ("iwm_init_hw failed" at the
     start, 2026-12-29): looking for networks stops and starts it, once. And joining one in
     Settings: the networks come without "Scan", choosing one asks for its password, which can't
-    be read, and Enter joins. Against a fake wpa_supplicant and root helper, as in quick-wifi."""
+    be read, and Enter joins. A wrong password is said to be, and that network isn't kept (it was
+    listed as saved, and joined with the wrong password from then on); one that takes some seconds
+    to be joined is waited for (it was given up after three). Against a fake wpa_supplicant and root helper, as in quick-wifi."""
     heard, started, fake, stop = [], [False], tempfile.mkdtemp(prefix="fbx-wpa."), threading.Event()
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
     srv.bind(os.path.join(fake, "wlan0"))
     srv.settimeout(0.2)
     root = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
     root.settimeout(0.2)
+    joins, asked = [None], [0.0]             # what comes of joining: nothing, "wrong", "slow"
     HEAD = "bssid / frequency / signal level / flags / ssid\n"
     def serve():
         while not stop.is_set():
@@ -2186,6 +2189,14 @@ def s_wifi_deaf(work):
             heard.append(cmd)
             found = HEAD + ("02:00:00:00:00:01\t2412\t-50\t[WPA2-PSK-CCMP][ESS]\tHarbour\n" if started[0] else "")
             say = {"STATUS": "wpa_state=DISCONNECTED\n", "SCAN_RESULTS": found}.get(cmd, "OK\n")
+            if joins[0]:
+                if cmd == "SELECT_NETWORK 7": asked[0] = time.monotonic()
+                if cmd == "ADD_NETWORK": say = "7\n"
+                if cmd == "LIST_NETWORKS":
+                    say = "network id / ssid / bssid / flags\n1\tAttic\tany\t\n"
+                    if asked[0]: say += "7\tHarbour\tany\t" + ("[TEMP-DISABLED]" if joins[0] == "wrong" else "") + "\n"
+                if cmd == "STATUS" and joins[0] == "slow" and asked[0] and time.monotonic() - asked[0] > 7:
+                    say = "id=7\nssid=Harbour\nwpa_state=COMPLETED\n"
             try: srv.sendto(say.encode(), who)
             except OSError: pass
     def helper():
@@ -2227,10 +2238,31 @@ def s_wifi_deaf(work):
             wait_for(lambda: "ADD_NETWORK" in heard, 8, f"Enter to join: {heard}")
             # (The fake takes no new network: that's said, and nothing goes on as if it did.)
             wait_for(lambda: not has("Connecting to") and not has("Connect to:"), 8, f"an end to connecting: {st.texts()}")
+            def join(how):
+                joins[0], asked[0] = how, 0.0
+                del heard[:]
+                st.press(next(t for t in st.texts() if t.strip().startswith("Harbour")))
+                wait_for(lambda: has("Connect to: Harbour"), 5, f"to be asked for the password again: {st.texts()}")
+                time.sleep(0.5 * base.TIME_SCALE)
+                st.type("open sesame")
+                time.sleep(0.5 * base.TIME_SCALE)
+                st.enter()
+                wait_for(lambda: "SELECT_NETWORK 7" in heard, 8, f"it to be tried: {heard}")
+            join("wrong")
+            wait_for(lambda: "REMOVE_NETWORK 7" in heard, 15, f"what couldn't be joined not to be kept: {heard}")
+            wait_for(lambda: "REASSOCIATE" in heard, 5, f"back to the saved ones: {heard}")
+            check("SET_NETWORK 1 disabled 0" in heard, f"the saved one is left off: {heard}")
+            wait_for(lambda: not has("Connecting to"), 8, f"an end to connecting: {st.texts()}")
+            join("slow")
+            wait_for(lambda: "SET_NETWORK 1 disabled 0" in heard, 25, f"an end to joining: {heard}")
+            time.sleep(1.0 * base.TIME_SCALE)
+            check("REMOVE_NETWORK 7" not in heard, "one that took seven seconds to join was given up")
+            joins[0] = None
+            wait_for(lambda: not has("Connecting to"), 8, f"an end to connecting: {st.texts()}")
             started[0] = False                              # heard nothing again, at once: left alone
             st.press("Scan")
             wait_for(lambda: has("Nothing found"), 10, f"that there's none: {st.texts()}")
-            check(len(power()) == 2, f"off and on time after time: {power()}")
+            check(not power(), f"off and on time after time: {power()}")     # (`heard` was emptied at each join)
             st.close()
     finally:
         stop.set()
