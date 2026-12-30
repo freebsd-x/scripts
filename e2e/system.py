@@ -972,13 +972,13 @@ def s_second_bar(work):
 
         tell("monitor 2560x1440 TV-A")
         wait_for(lambda: sizes() == [(0, *L), (1920, *M)], 5, f"the monitor at the right: {sizes()}")
-        first_bar = area(picture(0), 600, L[1] - BAR + 8, 1300, L[1] - 8)       # (the laptop's: the same colour)
         def bar_shown():
             try:
-                pic = picture(1)
+                pic, main = picture(1), picture(0)
             except Failed:
                 return False                                                   # (not drawn yet)
             strip = area(pic, 400, M[1] - BAR + 8, 2400, M[1] - 8)
+            first_bar = area(main, 600, L[1] - BAR + 8, 1300, L[1] - 8)         # (the laptop's: the same colour, once it's drawn)
             return same(strip, first_bar) and far(strip, area(pic, 400, M[1] - 300, 2400, M[1] - 120))
         wait_for(bar_shown, 5, "a taskbar along the monitor's bottom")
         # Started before the monitor came, it's told the monitor's width (it was stretched).

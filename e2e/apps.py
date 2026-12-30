@@ -7295,6 +7295,35 @@ def s_long_save_names(work):
         wait_for(lambda: os.path.exists(short) and open(short).read() == "hello", 8, "a shorter one saved")
 
 
+def s_open_kinds(work):
+    """Files opens what the desktop's apps can: pictures, sound and films by all their endings,
+    text of every kind (README too), a calendar file, an address card, a message. Calendar asks
+    before it adds a file's events."""
+    kinds = {"scan.tif": "Image Viewer", "photo.BMP": "Image Viewer", "song.m4a": "Music", "clip.mov": "Video", "pack.7z": "Archive",
+             "list.csv": "Text Editor", "setup.yaml": "Text Editor", "README": "Text Editor", "card.vcf": "Contacts", "letter.eml": "Mail", "trip.ics": "Calendar"}
+    with Session(work, "open-kinds") as s:
+        s.shell()
+        for name in kinds:
+            with open(os.path.join(s.home, name), "w") as f: f.write("x\n")
+        ics = os.path.join(s.home, "trip.ics")
+        with open(ics, "w") as f:
+            f.write("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:1@example.org\r\nDTSTART:20270105T100000\r\nDTEND:20270105T110000\r\nSUMMARY:Harbour walk\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
+        c = MouseDriver(s, "calendar", "--open", ics)
+        wait_for(lambda: any("Add the events in" in t for t in c.texts()), 8, f"to be asked: {c.texts()[-10:]}")
+        check(not any("Imported" in t for t in c.texts()), "added before it was asked")
+        c.press("Add")
+        wait_for(lambda: "Imported 1 event." in c.texts(), 8, f"the event added: {c.texts()[-10:]}")
+        c.close()
+        for name, app in kinds.items():
+            answer = call("com.freebsdx.MIME", 0x01, name.encode().ljust(252, b"\0") + b"\1\0\0\0") or b""
+            wanted = {"Image Viewer": "imageviewer", "Music": "musicplayer", "Video": "videoplayer", "Text Editor": "texteditor"}.get(app, app.lower())
+            check(f"com.freebsdx.{wanted}\0".encode() in answer, f"{name}: {answer[44:120]!r}, not {app}")
+        f = MouseDriver(s, "files")
+        f.open("README")
+        wait_for(lambda: any(t.startswith("Opening with Text Editor") for t in f.texts()), 6, f"README opened: {f.texts()[-3:]}")
+        f.close()
+
+
 def s_new_app(work):
     """An app installed while the desktop runs (App Manager, from its folder) is in Start and in
     the search at once, with its icon, and opens; uninstalled, it's gone from both."""
@@ -7320,12 +7349,15 @@ def s_new_app(work):
             return [t.strip() for t in d.texts()]
 
         check("Pebble" not in searched("pebb"), "there before it's installed")
+        bars = lambda: s.read_log("compositor").count("Shell Surface CREATED (ID: 996)")   # (the second screen's taskbar)
+        wait_for(lambda: bars() == 1, 10, "the second screen's taskbar")
         d.key(1)
         m = MouseDriver(s, "appmanager")
         m.press("/path/to/App.xpkg")
         m.type(src)
         m.press("Install")
         wait_for(lambda: os.path.isdir(installed), 10, f"it installed: {m.texts()[-12:]}")
+        wait_for(lambda: bars() == 2, 10, "the second screen's taskbar started again, to have it too")
         time.sleep(1.0 * base.TIME_SCALE)
         m.close()
 
@@ -7343,9 +7375,13 @@ def s_new_app(work):
         x, y, w, h = map(int, remove()[0])
         m.ptr.click(m.ox + x + w // 2, m.oy + y + h // 2)
         wait_for(lambda: "Uninstall Pebble?" in m.texts(), 6, "the question")
+        entry = os.path.join(s.home, ".config", "autostart", "freebsdx-org.example.pebble.desktop")
+        os.makedirs(os.path.dirname(entry), exist_ok=True)
+        with open(entry, "w") as f: f.write("[Desktop Entry]\nType=Application\nName=Pebble\nExec=/nowhere\nX-FreeBSDX-App=org.example.pebble\n")
         x, y = [(x, y) for x, y, t in m.screen() if t == "Remove"][-1]   # (the question's, over the row's)
         m.ptr.click(m.ox + x + 5, m.oy + y + 6)
         wait_for(lambda: not os.path.exists(installed), 10, "it uninstalled")
+        check(not os.path.exists(entry), "it's still to be opened at sign-in")
         time.sleep(1.0 * base.TIME_SCALE)
         m.close()
         check("Pebble" not in searched("pebb"), "still in the search")

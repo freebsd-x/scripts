@@ -216,6 +216,7 @@ SCENARIOS = {
     "quick-note": s_quick_note,
     "save-over": s_save_over,
     "new-app": s_new_app,
+    "open-kinds": s_open_kinds,
     "files-manage": s_files_manage,
     "trash-counted": s_trash_counted,
     "files-path": s_files_path,
