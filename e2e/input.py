@@ -322,6 +322,44 @@ def s_text_keys(work):
         ed.close()
 
 
+def s_windows_lines(work):
+    """A file with Windows' line ends, in Text Editor and in Code: a line added gets one too, and
+    the others keep theirs."""
+    home = os.path.join(work, "windows-lines", "home")
+    project = os.path.join(home, "Win")
+    os.makedirs(project, exist_ok=True)
+    os.makedirs(os.path.join(home, ".config", "freebsd-x"), exist_ok=True)
+    with open(os.path.join(home, ".config", "freebsd-x", "media-folders"), "w") as f: f.write(f"code\t{project}\n")
+    note, code = os.path.join(home, "note.txt"), os.path.join(project, "a.c")
+    for path, text in ((note, b"one\r\ntwo\r\n"), (code, b"int a;\r\nint b;\r\n")):
+        with open(path, "wb") as f: f.write(text)
+    on_disk = lambda path: open(path, "rb").read()
+    with Session(work, "windows-lines") as s:
+        s.shell()
+        ed = MouseDriver(s, "texteditor", "--open", note)
+        time.sleep(1.0 * base.TIME_SCALE)
+        ed.key(102, ctrl=True)
+        ed.key(107)
+        ed.type("x")
+        ed.enter()
+        ed.type("new")
+        ed.key(31, ctrl=True)
+        wait_for(lambda: on_disk(note) == b"onex\r\nnew\r\ntwo\r\n", 6, f"the note: {on_disk(note)!r}")
+        ed.close()
+        d = MouseDriver(s, "code")
+        wait_for(lambda: any(t.strip() == "a.c" for t in d.texts()), 8, f"the folder's files: {d.texts()[:30]}")
+        d.press("a.c")
+        wait_for(lambda: any("int b;" in t for t in d.texts()), 8, f"the file: {d.texts()[:40]}")
+        time.sleep(0.5 * base.TIME_SCALE)
+        d.key(102, ctrl=True)
+        d.key(107)
+        d.enter()
+        d.type("c")
+        d.key(108, alt=True)                                       # Alt+Down: the line moved past the last
+        d.key(31, ctrl=True)
+        wait_for(lambda: on_disk(code) == b"int a;\r\nint b;\r\nc\r\n", 6, f"the code: {on_disk(code)!r}")
+
+
 def s_hanja(work):
     """Korean typed in Text Editor turns into Hanja: F9 opens the list, and
     nothing else (rows 6 and 7 once opened the search and the notifications),
