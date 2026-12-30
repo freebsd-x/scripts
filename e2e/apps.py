@@ -6759,6 +6759,16 @@ def s_xpkg_trust(work):
         check(code == 0 and "require_signed=0" in f.read(), f"the rule turned off: {said!r}")
     code, said = xpkg("install", os.path.join(home, "Pebble.xpkg"))
     check(code == 0 and os.path.exists(installed), f"with no signature required: {code} {said!r}")
+    code, said = xpkg("install", "Pebble.xapp/")                     # (as the shell completes it)
+    check(code == 0 and "Updating" in said, f"a folder with a slash at its end: {code} {said!r}")
+    # The catalogue App Manager fetched is the one it lists.
+    catalogue = data_of(home, "desktop", "catalog.json", cache=True)
+    os.makedirs(os.path.dirname(catalogue), exist_ok=True)
+    with open(catalogue, "w") as f:
+        f.write('{"packages": [{"identifier": "org.example.oak", "name": "Oak", "version": "2.0", "category": "Tools",'
+                ' "size_kb": 912, "description": "Trees", "download_url": "https://example.org/oak.xpkg"}]}')
+    code, said = xpkg("remote-search", "oak")
+    check(code == 0 and "org.example.oak" in said and "912 KB" in said, f"App Manager's catalogue: {code} {said!r}")
 
 
 def s_removals_asked(work):
