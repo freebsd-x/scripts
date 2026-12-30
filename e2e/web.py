@@ -5321,6 +5321,80 @@ def s_web_clicks(work):
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
 
 
+def s_web_sliders(work):
+    """A page's sliders go where they're pressed and dragged, and by the arrows, a step at a time; the page hears `input` for
+    each and `change` once it's let go, before the click. A colour field opens a window: the page sees each colour tried, OK
+    keeps it and Cancel puts back the one it had; a form sends both."""
+    PINK, FIRST = (230, 60, 160), (18, 52, 86)
+    page = (f"<!doctype html><title>Sliders</title><body style='margin:0;background:#fff'><div id=mark style='height:20px;background:rgb{PINK}'></div>"
+            "<form id=f><input type=range id=r name=r step=10 value=20 style='display:block;width:316px;height:20px;margin:40px 40px'>"
+            "<input type=range id=off disabled style='display:block;width:316px;height:20px;margin:40px 40px'>"
+            "<input type=color id=c name=c value='#123456' style='display:block;width:120px;height:60px;margin:40px'></form>"
+            "<script>const $ = (id) => document.getElementById(id), say = (...a) => console.log('websliders: ' + a.join(' '));"
+            "for (const i of ['r', 'off', 'c']) for (const t of ['input', 'change', 'click']) $(i).addEventListener(t, () => say(i, t, $(i).value));"
+            "say('ready');</script>").encode()
+    site = FakeWebServer(extra={"/sliders": ("text/html", page)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-sliders") as s:
+            b = MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/sliders")
+            said = lambda: re.findall(r"websliders: ([^\n]*)", s.read_log("browser"))
+            wait_for(lambda: "ready" in said(), 20, "the page's script")
+            time.sleep(1.0 * base.TIME_SCALE)
+            cx, cy = centre_of(s, FIRST, "sliders-colour")            # (the field's middle: 100, 210 from the page's top left)
+            at = lambda v: (cx - 100 + 40 + 8 + 3 * v, cy - 210 + 70)  # (the handle's middle goes 300 px, from 0 to 100)
+            seen = 1
+
+            def hears(want, what):
+                nonlocal seen
+                wait_for(lambda: len(said()) >= seen + len(want), 5, f"{what}: {want} of {said()[seen:]}")
+                time.sleep(0.3)
+                check(said()[seen:] == want, f"{what}: the page heard {said()[seen:]}, not {want}")
+                seen = len(said())
+
+            b.ptr.click(*at(70))
+            hears(["r input 70", "r change 70", "r click 70"], "pressed along it")
+            b.ptr.click(*at(71))
+            hears(["r click 70"], "pressed where it is")
+            b.ptr.drag(*at(70), -60, 90)                               # (off it, below: still held)
+            wait_for(lambda: "r change 50" in said()[seen:], 5, f"dragged: {said()[seen:]}")
+            time.sleep(0.3)
+            check([t for t in said()[seen:] if "input" not in t][:1] == ["r change 50"] and said()[seen:].count("r change 50") == 1 and "r input 50" in said()[seen:],
+                  f"dragged: the page heard {said()[seen:]}")
+            seen = len(said())
+            for key, v in ((106, 60), (103, 70), (105, 60), (107, 100), (102, 0), (104, 10)):   # Right, Up, Left, End, Home, Page Up
+                b.key(key)
+                hears([f"r input {v}", f"r change {v}"], f"key {key}")
+            x, y = at(70)
+            b.ptr.click(x, y + 60)                                     # one that's switched off
+            time.sleep(0.4)
+            check(not any("input" in t or "change" in t for t in said()[seen:]), f"a slider that's off moved: {said()[seen:]}")
+            seen = len(said())
+
+            b.ptr.click(cx, cy)
+            hears(["c click #123456"], "the colour field")
+            wait_for(lambda: "OK" in b.texts(), 5, f"the window to choose in: {b.texts()[-20:]}")
+            time.sleep(0.4 * base.TIME_SCALE)
+            red = centre_of(s, (229, 57, 53), "sliders-red")
+            b.ptr.click(*red)
+            hears(["c input #e53935"], "a colour tried")
+            b.key(1)                                                   # Esc: as Cancel
+            hears(["c input #123456"], "given up")
+            time.sleep(0.4 * base.TIME_SCALE)
+            b.ptr.click(cx, cy)
+            hears(["c click #123456"], "the colour field again")
+            time.sleep(0.5 * base.TIME_SCALE)
+            b.ptr.click(*red)
+            hears(["c input #e53935"], "a colour tried again")
+            b.press("OK")
+            hears(["c change #e53935"], "chosen")
+            time.sleep(0.5 * base.TIME_SCALE)
+            check(on_screen(s, (229, 57, 53), "sliders-chosen") > 3000, "the field doesn't show the colour chosen")
+    finally:
+        site.close()
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+
+
 def s_web_files(work):
     """A page's file buttons: one of its own that a script presses, and a plain one in a form. The person picks in the
     desktop's picker; the page gets that file and sends it, by a script and by the form, byte for byte. Nothing's asked for
@@ -6037,7 +6111,7 @@ $('area').addEventListener('keydown', (e) => { if (e.key === 'F8') say('caret ' 
             says(["on field"], b.tab, "Tab past the rest of them")
             check(on_screen(s, RING, "field") < 15, "the ring stayed when a field was come to")
             says(["field a"], lambda: b.type("a"), "typing in the field")
-            says(["on trap"], b.tab, "Tab to what has a tabindex")
+            says(["field false", "on trap"], b.tab, "Tab to what has a tabindex (and the field left tells of its change)")
             says(["kept"], b.tab, "Tab, which the page keeps")
             says(["on inside"], b.tab, "Tab into the frame")
             says(["click inside"], b.enter, "Enter in the frame")
