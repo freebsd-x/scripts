@@ -302,6 +302,7 @@ SCENARIOS = {
     "smoke-tools": s_smoke_tools,
     "assistant-chat": s_assistant_chat,
     "chat": s_chat,
+    "chat-encrypted": s_chat_encrypted,
     "update-badge": s_update_badge,
     "tabs": s_tabs,
     "webhistory": s_webhistory,

@@ -8158,6 +8158,321 @@ def s_assistant_music(work):
             httpd.server_close()
 
 
+def s_chat_encrypted(work):
+    """An encrypted room in Chat, against a made-up homeserver and another person (tests/chat_peer:
+    Chat's own steps, as a program the test drives). Chat publishes this device's keys; what the
+    other person writes is read; what's written here reaches the server encrypted and is read by
+    them; a picture of theirs is fetched, opened and drawn, and the server never has it in the
+    clear; a message the server puts into the room a second time isn't shown twice; the keys are
+    kept for nobody else to read, and after a restart the room is still read."""
+    import base64
+    import http.server
+    import json
+    import urllib.parse
+
+    ROOM, ANNA, BOB = "!secret:fake.test", "@anna:fake.test", "@bob:fake.test"
+
+    def png(w, h, rgb):
+        row = b"\0" + bytes(rgb) * w
+        chunk = lambda t, b: struct.pack(">I", len(b)) + t + b + struct.pack(">I", zlib.crc32(t + b))
+        return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(row * h)) + chunk(b"IEND", b"")
+    RED = (201, 37, 43)
+    CAT = png(320, 240, RED)
+
+    class Homeserver:
+        """Two people in one encrypted room. It keeps what a homeserver keeps: devices' public keys,
+        one-time keys (each given out once), messages for devices, the room's events, uploads."""
+        def __init__(self):
+            self.lock = threading.Lock()
+            self.news = threading.Event()
+            self.who = {"tok-1": (ANNA, "DEV"), "tok-BOBDEV": (BOB, "BOBDEV")}
+            self.requests = []          # (method, path, token, raw)
+            self.device_keys = {}       # user -> device -> keys
+            self.one_time = {}          # (user, device) -> {id: key}
+            self.to_device = {}         # (user, device) -> [event]
+            self.timeline = []
+            self.read_to = {}           # token -> how much of the timeline it was given
+            self.media = {}
+            self.batch = 0
+            outer = self
+
+            class Handler(http.server.BaseHTTPRequestHandler):
+                protocol_version = "HTTP/1.1"
+
+                def handle_one(self, method):
+                    raw = self.rfile.read(int(self.headers.get("Content-Length", 0) or 0))
+                    token = self.headers.get("Authorization", "").removeprefix("Bearer ")
+                    status, out = outer.handle(method, self.path, token, raw, held=True)
+                    data = out if isinstance(out, bytes) else json.dumps(out).encode()
+                    self.send_response(status)
+                    self.send_header("Content-Type", "application/octet-stream" if isinstance(out, bytes) else "application/json")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+
+                def do_GET(self): self.handle_one("GET")
+                def do_POST(self): self.handle_one("POST")
+                def do_PUT(self): self.handle_one("PUT")
+
+                def log_message(self, *a):
+                    pass
+
+            self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            self.httpd.daemon_threads = True
+            self.httpd.handle_error = lambda *a: None
+            self.port = self.httpd.server_address[1]
+            threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+        def handle(self, method, target, token, raw, held=False):
+            url = urllib.parse.urlsplit(target)
+            path = urllib.parse.unquote(url.path)
+            query = urllib.parse.parse_qs(url.query)
+            upload = path == "/_matrix/media/v3/upload"
+            body = json.loads(raw) if raw and not upload else {}
+            with self.lock:
+                self.requests.append((method, path, token, raw))
+            if path == "/_matrix/client/v3/login":
+                if method == "GET":
+                    return 200, {"flows": [{"type": "m.login.password"}]}
+                return 200, {"user_id": ANNA, "access_token": "tok-1", "device_id": "DEV"}
+            if token not in self.who:
+                return 401, {"errcode": "M_UNKNOWN_TOKEN", "error": "Unknown token"}
+            user, device = self.who[token]
+            if path == "/_matrix/client/v3/keys/upload":
+                with self.lock:
+                    if "device_keys" in body:
+                        self.device_keys.setdefault(user, {})[device] = body["device_keys"]
+                    mine = self.one_time.setdefault((user, device), {})
+                    mine.update(body.get("one_time_keys", {}))
+                    return 200, {"one_time_key_counts": {"signed_curve25519": len(mine)}}
+            if path == "/_matrix/client/v3/keys/query":
+                with self.lock:
+                    return 200, {"device_keys": {u: dict(self.device_keys.get(u, {})) for u in body.get("device_keys", {})}}
+            if path == "/_matrix/client/v3/keys/claim":
+                out = {}
+                with self.lock:
+                    for u, devices in body.get("one_time_keys", {}).items():
+                        for d in devices:
+                            have = self.one_time.get((u, d), {})
+                            if have:
+                                name = next(iter(have))
+                                out.setdefault(u, {})[d] = {name: have.pop(name)}     # (given out once)
+                return 200, {"one_time_keys": out}
+            if method == "PUT" and path.startswith("/_matrix/client/v3/sendToDevice/"):
+                kind = path.split("/")[5]
+                with self.lock:
+                    for u, devices in body.get("messages", {}).items():
+                        for d, content in devices.items():
+                            self.to_device.setdefault((u, d), []).append({"type": kind, "sender": user, "content": content})
+                self.news.set()
+                return 200, {}
+            if path.endswith("/joined_members"):
+                return 200, {"joined": {ANNA: {}, BOB: {}}}
+            if method == "PUT" and "/send/" in path:
+                kind, txn = path.split("/send/")[1].split("/")
+                with self.lock:
+                    event_id = f"$e{len(self.timeline)}"
+                    self.timeline.append({"type": kind, "event_id": event_id, "sender": user, "origin_server_ts": int(time.time() * 1000),
+                                          "content": body, "unsigned": {"transaction_id": txn}})
+                self.news.set()
+                return 200, {"event_id": event_id}
+            if upload:
+                with self.lock:
+                    name = f"m{len(self.media) + 1}"
+                    self.media[name] = raw
+                return 200, {"content_uri": f"mxc://fake.test/{name}"}
+            if "/media/" in path and "/download/fake.test/" in path:
+                name = path.rsplit("/", 1)[1]
+                return (200, self.media[name]) if name in self.media else (404, {"errcode": "M_NOT_FOUND"})
+            if path == "/_matrix/client/v3/sync":
+                first = "since" not in query
+                has = lambda: len(self.timeline) > self.read_to.get(token, 0) or self.to_device.get((user, device))
+                if held and not first and not has():
+                    self.news.wait(min(int(query.get("timeout", ["0"])[0]) / 1000.0, 1.0))
+                    self.news.clear()
+                with self.lock:
+                    self.batch += 1
+                    start = 0 if first else self.read_to.get(token, 0)
+                    events = [dict(e) for e in self.timeline[start:]]
+                    self.read_to[token] = len(self.timeline)
+                    for e in events:                 # (the transaction's name is the sender's device's alone)
+                        if e["sender"] != user:
+                            e.pop("unsigned", None)
+                    out = {"next_batch": f"s{self.batch}", "to_device": {"events": self.to_device.pop((user, device), [])},
+                           "device_one_time_keys_count": {"signed_curve25519": len(self.one_time.get((user, device), {}))}}
+                    room = {"timeline": {"events": events}}
+                    if first:
+                        member = lambda who, name: {"type": "m.room.member", "state_key": who, "sender": who, "content": {"membership": "join", "displayname": name}}
+                        room["state"] = {"events": [{"type": "m.room.name", "state_key": "", "sender": BOB, "content": {"name": "Secret Room"}},
+                                                    {"type": "m.room.encryption", "state_key": "", "sender": BOB, "content": {"algorithm": "m.megolm.v1.aes-sha2"}},
+                                                    member(BOB, "Bob"), member(ANNA, "Anna")]}
+                    if first or events:
+                        out["rooms"] = {"join": {ROOM: room}}
+                return 200, out
+            return 200, {}
+
+        def asked(self, method, part, token=None):
+            with self.lock:
+                return [r for r in self.requests if r[0] == method and part in r[1] and (token is None or r[2] == token)]
+
+        def close(self):
+            self.news.set()
+            self.httpd.shutdown()
+            self.httpd.server_close()
+
+    class Peer:
+        """Bob: the helper program, its requests answered by the homeserver."""
+        def __init__(self, server):
+            self.server = server
+            self.p = subprocess.Popen([os.path.join(base.OUT, "chat_peer"), BOB, "BOBDEV"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+
+        def do(self, line):
+            self.p.stdin.write(line + "\n")
+            self.p.stdin.flush()
+            while True:
+                got = self.p.stdout.readline()
+                check(got != "", f"the other person's program ended during {line[:40]!r}")
+                if got.startswith("DONE "):
+                    return json.loads(got[5:])
+                ask = json.loads(got[4:])
+                status, out = self.server.handle(ask["method"], ask["path"], ask["token"], base64.b64decode(ask["body"] + "=" * (-len(ask["body"]) % 4)))
+                data = out if isinstance(out, bytes) else json.dumps(out).encode()
+                self.p.stdin.write(json.dumps({"status": status, "body": base64.b64encode(data).decode().rstrip("=")}) + "\n")
+                self.p.stdin.flush()
+
+        def shows(self):
+            return self.do("sync")["shown"].get(ROOM, [])
+
+        def close(self):
+            self.p.stdin.close()
+            self.p.wait(timeout=10)
+
+    def shown(app, text, what):
+        wait_for(lambda: any(text in t for t in app.texts()), 20, f"{what} ({text!r} in {app.texts()[:24]})")
+
+    def picture(s, tag):
+        ppm = os.path.join(s.logs, tag + ".ppm")
+        subprocess.run([os.path.join(base.OUT, "freebsdx-headless-capture"), ppm], env=s.env(), capture_output=True, timeout=15 * base.TIME_SCALE)
+        return ppm
+
+    def red(s):
+        pix = open(picture(s, "chat-encrypted-room"), "rb").read().split(b"\n", 3)[3]
+        return sum(1 for i in range(0, len(pix) - 2, 3) if abs(pix[i] - RED[0]) < 6 and abs(pix[i + 1] - RED[1]) < 6 and abs(pix[i + 2] - RED[2]) < 6)
+
+    with Session(work, "chat-encrypted", strict=True) as s:
+        server = Homeserver()
+        bob = Peer(server)
+        try:
+            folder = data_of(s.home, "com.freebsdx.chat", "chat")
+            check(bob.do("begin")["ok"], "the other person's keys didn't reach the server")
+            s.shell()
+            app = MouseDriver(s, "chat")
+            asked = s.read_log("compositor").count("Consent: asking")
+            shown(app, "Sign in to Matrix", "the sign-in screen")
+            app.type(f"http://127.0.0.1:{server.port}")
+            app.tab()
+            app.type("anna")
+            app.tab()
+            app.type("secret")
+            app.enter()
+            wait_for(lambda: s.read_log("compositor").count("Consent: asking") > asked, 20, "the network consent prompt")
+            h, x, y = consent_card(s)
+            ptr = Pointer()
+            ptr.click(x + 425, y + h - 61)             # Allow
+            ptr.close()
+            shown(app, "Secret Room", "the room in the list")
+
+            # This device's keys are on the server, signed, and kept here for nobody else.
+            wait_for(lambda: ANNA in server.device_keys, 20, "Chat's keys to reach the server")
+            mine = server.device_keys[ANNA]["DEV"]
+            check(mine.get("user_id") == ANNA and mine.get("device_id") == "DEV" and "m.megolm.v1.aes-sha2" in mine.get("algorithms", []), f"the keys published: {mine}")
+            check(set(mine.get("keys", {})) == {"curve25519:DEV", "ed25519:DEV"} and mine.get("signatures", {}).get(ANNA, {}).get("ed25519:DEV"), f"the keys published: {mine}")
+            wait_for(lambda: len(server.one_time.get((ANNA, "DEV"), {})) >= 10, 20, "one-time keys to reach the server")
+            kept = os.path.join(folder, "keys")
+            wait_for(lambda: os.path.exists(kept), 10, "the keys to be kept")
+            check((os.stat(kept).st_mode & 0o777) == 0o600, f"the keys are kept as {oct(os.stat(kept).st_mode & 0o777)}")
+
+            # What the other person writes is read here; the server has only what it can't read.
+            check(bob.do(f"say {ROOM} hello from bob, sealed")["ok"], "the other person's message wasn't sent")
+            app.press("Secret Room")
+            shown(app, "hello from bob, sealed", "the other person's message")
+            check(all(e["type"] == "m.room.encrypted" for e in server.timeline), f"in the room: {[e['type'] for e in server.timeline]}")
+            check(b"hello from bob" not in b"".join(r[3] for r in server.asked("PUT", "/")), "the server was given the words")
+
+            # What's written here goes encrypted, and the other person reads it.
+            app.type("hi bob, sealed too")
+            app.enter()
+            wait_for(lambda: server.asked("PUT", "/send/m.room.encrypted/", "tok-1"), 20, "Chat's message to reach the server")
+            check(not server.asked("PUT", "/send/m.room.message/"), "a message went in the clear in an encrypted room")
+            check(b"hi bob" not in b"".join(r[3] for r in server.asked("PUT", "/", "tok-1")), "the server was given Chat's words")
+            wait_for(lambda: "hi bob, sealed too" in bob.shows(), 20, "the other person to read it")
+            time.sleep(1.0 * base.TIME_SCALE)
+            room_texts = lambda: (lambda t: t[next((i for i, x in enumerate(t) if x.startswith("Encrypted:")), 0):])(app.texts())    # (without the list's last-message line)
+            texts = room_texts()
+            check(sum(1 for t in texts if t == "hi bob, sealed too") == 1, f"the message written shows {sum(1 for t in texts if t == 'hi bob, sealed too')} times: {texts}")
+            check(not any("Sending" in t or "Not sent" in t for t in texts), f"still marked as on its way: {texts}")
+
+            # A picture of theirs: encrypted on the server, opened and drawn here.
+            check(bob.do(f"file {ROOM} cat.png {CAT.hex()}")["ok"], "the other person's picture wasn't sent")
+            check(len(server.media) == 1 and b"PNG" not in next(iter(server.media.values())), "the server has the picture in the clear")
+            shown(app, "cat.png", "the picture's name")
+            wait_for(lambda: red(s) > 2000, 20, "the picture to be drawn")
+            check("isn't what its sender uploaded" not in s.read_log("chat"), "the picture was taken for a changed one")
+
+            # A picture from here: the other person opens it to the same bytes.
+            note = png(40, 30, (20, 120, 200))
+            sent_path = os.path.join(s.home, "mine.png")
+            open(sent_path, "wb").write(note)
+            app.press("Attach…")
+            time.sleep(1.2 * base.TIME_SCALE)
+            for _ in range(folders_in(s.home) + 1):
+                app.tab()
+            app.enter()
+            app.enter()
+            wait_for(lambda: len(server.media) == 2, 20, "Chat's picture to reach the server")
+            stored = list(server.media.values())[1]
+            check(stored != note and b"PNG" not in stored and len(stored) == len(note), "Chat's picture is on the server in the clear")
+            check(all("mine.png" not in r[1] for r in server.asked("POST", "/upload")), "the server was told the file's name")
+            wait_for(lambda: any("mine.png" in t for t in bob.shows()), 20, "the other person to get the picture")
+            # (And here it shows as the picture it is, once the server's copy of the message has come.)
+            shown(app, "Picture: mine.png", "Chat's own picture, as a picture")
+            got = bob.do(f"open {ROOM}")
+            check(got["ok"] and got.get("sealed") and bytes.fromhex(got.get("bytes", "")) == note, f"the other person opened {got.get('name')!r}: ok={got['ok']}")
+
+            # The server puts the other person's first message into the room again, as a new event: not said twice.
+            with server.lock:
+                again = dict(server.timeline[0])
+                again["event_id"] = "$again"
+                again.pop("unsigned", None)
+                server.timeline.append(again)
+            server.news.set()
+            shown(app, "can't be read on this computer", "the message sent anew to be left unread")
+            texts = room_texts()
+            check(sum(1 for t in texts if t == "hello from bob, sealed") == 1, f"the message sent anew shows as said again: {texts}")
+            picture(s, "chat-encrypted-room")
+
+            # At the next start the keys are the same ones, and the room is read again.
+            before = open(kept, "rb").read()
+            uploads = len(server.asked("POST", "/keys/upload", "tok-1"))
+            app.close()
+            app = MouseDriver(s, "chat")
+            shown(app, "Secret Room", "the room after a restart")
+            app.press("Secret Room")
+            shown(app, "hello from bob, sealed", "the other person's message after a restart")
+            shown(app, "hi bob, sealed too", "Chat's own message after a restart")
+            check(server.device_keys[ANNA]["DEV"] == mine, "other keys were published at the next start")
+            check(bob.do(f"say {ROOM} and once more")["ok"], "the other person's second message wasn't sent")
+            shown(app, "and once more", "a message after the restart")
+            check(len(open(kept, "rb").read()) > 0 and before[:4] == open(kept, "rb").read()[:4], "the kept keys aren't a key file any more")
+            app.close()
+        finally:
+            with server.lock, open(os.path.join(s.logs, "homeserver.log"), "w") as f:      # (what was asked, for whoever reads a failure)
+                for method, path, token, raw in server.requests:
+                    f.write(f"{token:12} {method:4} {path} ({len(raw)} bytes)\n")
+            bob.close()
+            server.close()
+
+
 def s_chat(work):
     """Chat signs in to a Matrix server the user names (a fake one on this machine): the desktop
     asks before the first connection; with Allow the rooms show, a room's messages are read, a
