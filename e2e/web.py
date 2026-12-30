@@ -5339,14 +5339,15 @@ def s_web_caret_steps(work):
 def s_web_editor_paste(work):
     """What's copied on a page keeps how it looks when it's pasted in an editor (Ctrl+V), as that page's
     styles showed it and with nothing that runs; Ctrl+Shift+V pastes only the text; cut and put back;
-    and text another program copied since is only text. Indenting and sizes, by the editor's own buttons."""
+    and text another program copied since is only text; what the page says isn't to be selected isn't
+    copied either way. Indenting and sizes, by the editor's own buttons."""
     PINK, FAR, BIG = (230, 60, 160), (200, 240, 200), (240, 220, 160)
-    page = (f"<!doctype html><title>Paste</title><style>.k{{font-weight:bold}}.h{{display:none}}</style>"
+    page = (f"<!doctype html><title>Paste</title><style>.k{{font-weight:bold}}.h{{display:none}}.n{{user-select:none}}</style>"
             f"<body style='margin:0;background:#fff;font:32px/40px \"DejaVu Sans Mono\",monospace'>"
             f"<div style='height:20px;background:rgb{PINK}'></div>"
             f"<button id=far style='display:block;border:0;width:200px;height:40px;margin:20px 40px;background:rgb{FAR}'></button>"
             f"<button id=big style='display:block;border:0;width:200px;height:40px;margin:20px 40px;background:rgb{BIG}'></button>"
-            "<p id=from style='margin:20px 40px' onclick='1'><span class=k>bold</span><span class=h>hidden</span> <a href='/there' id=x>link</a></p>"
+            "<p id=from style='margin:20px 40px' onclick='1'><span class=k>bold</span><span class=h>hidden</span><span class=n>#</span> <a href='/there' id=x>link</a></p>"
             "<div id=ed contenteditable style='margin:20px 40px;outline:0'><div>ab</div></div>"
             "<script>const $ = (id) => document.getElementById(id), ed = $('ed');"
             "ed.addEventListener('input', (e) => console.log('webpaste: ' + e.inputType + ' ' + ed.innerHTML.replace(/&nbsp;/g, '~')));"
