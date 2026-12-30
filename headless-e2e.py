@@ -258,6 +258,7 @@ SCENARIOS = {
     "quick-wifi": s_quick_wifi,
     "sign-in": s_sign_in,
     "accounts": s_accounts,
+    "sharing": s_sharing,
     "reset-settings": s_reset_settings,
     "dnd-stays": s_dnd_stays,
     "dnd-one": s_dnd_one,

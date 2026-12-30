@@ -2596,6 +2596,32 @@ def s_accounts(work):
             check(open(disk).read() == "shorter horse", f"the disk's password is {open(disk).read()!r}")
             for name in ("compositor", "xsessiond", "settings_app"):
                 check("staple" not in s.read_log(name) and "er horse" not in s.read_log(name), f"the disk's password is in {name}'s log")
+
+            # The sharing password (other computers ask for it): only with the right sign-in
+            # password, kept as a hash in root's own file, and taken away again.
+            sharing = os.path.join(accts, "sharing-passwords")
+            st.reveal("Set Sharing Password")
+            shows("You have no sharing password yet.")
+            fill("Your sign-in password", "wrong")
+            fill("New sharing password", "share horse")
+            fill("New sharing password again", "share horse")
+            press("Set Sharing Password")
+            shows("Your sign-in password isn't right.", 12)
+            check(not os.path.exists(sharing), "a wrong sign-in password set it")
+            fill("Your sign-in password", "new-secret")
+            press("Set Sharing Password")
+            shows("Your sharing password has been set.", 12)
+            shows("You have a sharing password.")
+            kept = open(sharing).read()
+            check(re.fullmatch(r"sam:[0-9a-f]{32}\n", kept), f"the sharing passwords file is {kept!r}")
+            check(os.stat(sharing).st_mode & 0o777 == 0o600, "others may read the sharing passwords")
+            for name in ("compositor", "xsessiond", "settings_app"):
+                check("share horse" not in s.read_log(name), f"the sharing password is in {name}'s log")
+            fill("Your sign-in password", "new-secret")
+            press("Remove your sharing password")
+            shows("Your sharing password has been removed.", 12)
+            shows("You have no sharing password yet.")
+            check(open(sharing).read() == "", f"it's still kept: {open(sharing).read()!r}")
             w, h = st.size()
             st.ptr.wheel(st.ox + int(w * 0.6), st.oy + h // 2, -base.WHEEL_NOTCH, 40)      # (back to the top)
 
@@ -2659,6 +2685,138 @@ def s_accounts(work):
     finally:
         del os.environ["FBX_ACCOUNTS_ETC"]
         del os.environ["FBX_FACES_DIR"]
+
+
+def _nt_hash(password):
+    """MD4 of the password's UTF-16 (RFC 1320): OpenSSL 3 left MD4 out of Python's hashlib."""
+    msg = bytearray(password.encode("utf-16-le"))
+    n = len(msg) * 8
+    msg += b"\x80"
+    while len(msg) % 64 != 56:
+        msg += b"\0"
+    msg += struct.pack("<Q", n)
+    rol = lambda x, s: ((x << s) | (x >> (32 - s))) & 0xffffffff
+    h = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476]
+    for at in range(0, len(msg), 64):
+        x = struct.unpack("<16I", msg[at:at + 64])
+        a, b, c, d = h
+        for i in range(16):
+            k = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15][i]
+            f = (b & c) | (~b & d)
+            a, b, c, d = d, rol((a + f + x[k]) & 0xffffffff, [3, 7, 11, 19][i % 4]), b, c
+        for i in range(16):
+            k = [0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15][i]
+            g = (b & c) | (b & d) | (c & d)
+            a, b, c, d = d, rol((a + g + x[k] + 0x5a827999) & 0xffffffff, [3, 5, 9, 13][i % 4]), b, c
+        for i in range(16):
+            k = [0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15][i]
+            e = b ^ c ^ d
+            a, b, c, d = d, rol((a + e + x[k] + 0x6ed9eba1) & 0xffffffff, [3, 9, 11, 15][i % 4]), b, c
+        h = [(v + w) & 0xffffffff for v, w in zip(h, (a, b, c, d))]
+    return struct.pack("<4I", *h).hex()
+
+
+def s_sharing(work):
+    """A folder of this computer's shared with other computers (SMB): Share… in Files, the
+    listener of a test copy of the root service on a port of its own, on this computer's own
+    addresses, Samba's smbclient opening it with a sharing password (if installed), read only,
+    then Settings > Sharing stopping it, and the port closed. Never the computer's own files."""
+    check(_nt_hash("") == "31d6cfe0d16ae931b73c59d7e0c089c0", "MD4 of nothing")      # (RFC 1320's)
+    accts = os.path.join(work, "sharing")
+    etc = os.path.join(accts, "etc")
+    os.makedirs(etc, exist_ok=True)
+    os.makedirs(os.path.join(accts, "dev"), exist_ok=True)
+    listed = os.path.join(accts, "sharing-list")
+    passwords = os.path.join(accts, "sharing-passwords")
+    os.environ["FBX_ACCOUNTS_ETC"] = etc
+    os.environ["FBX_TEST_SHARING"] = listed
+    try:
+        with Session(work, "sharing") as s:
+            uid = os.getuid()
+            with open(os.path.join(etc, "master.passwd"), "w") as f:
+                f.write("root:*:0:0::0:0:Charlie &:/root:/bin/sh\n"
+                        f"sam:*:{uid}:{uid}::0:0:Sam Lee:{s.home}:/bin/sh\n")
+            os.chmod(os.path.join(etc, "master.passwd"), 0o600)
+            with open(os.path.join(etc, "group"), "w") as f:
+                f.write(f"wheel:*:0:root,sam\nsam:*:{uid}:\n")
+            subprocess.run(["/usr/sbin/pwd_mkdb", "-d", etc, "-p", os.path.join(etc, "master.passwd")], check=True)
+            with open(passwords, "w") as f:
+                f.write("sam:" + _nt_hash("share horse") + "\n")
+            os.chmod(passwords, 0o600)
+            os.makedirs(os.path.join(s.home, "Photos"))
+            with open(os.path.join(s.home, "Photos", "cat.txt"), "w") as f:
+                f.write("a cat")
+            with socket.socket() as probe:                  # (a port nobody has)
+                probe.bind(("127.0.0.1", 0))
+                port = probe.getsockname()[1]
+            s.start("xsessiond", [os.path.join(base.OUT, "xsessiond")],
+                    XSESSIOND_COMPOSITOR=os.path.realpath(os.path.join(base.OUT, "freebsdx")),
+                    XSESSIOND_ACCOUNTS=accts, XSESSIOND_FAKE_VT=os.path.join(accts, "vt.log"),
+                    XSESSIOND_DEV_PREFIX=accts + "/dev/", XSESSIOND_SHARING=listed,
+                    XSESSIOND_SHARING_PASSWORDS=passwords, XSESSIOND_XSMBD=os.path.join(base.OUT, "xsmbd"),
+                    XSESSIOND_SHARING_PORT=str(port))
+            wait_for(lambda: os.path.exists(os.path.join(s.runtime, "no-xsessiond")), 10, "the test root service")
+
+            def answers():
+                with socket.socket() as c:
+                    c.settimeout(2)
+                    return c.connect_ex(("127.0.0.1", port)) == 0
+            check(not answers(), "the port is open with nothing shared")
+
+            # Files: Share… on a folder of one's own.
+            f = MouseDriver(s, "files")
+            wait_for(lambda: "Photos" in f.texts(), 8, f"Photos in {f.texts()[:30]}")
+            x, y = f.where("Photos")
+            f.ptr.to(x, y)
+            time.sleep(0.2)
+            for down in (1, 0):
+                f.ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT,
+                                      struct.pack(INPUT_FMT, INPUT_MOUSE_BUTTON, 273, down, 0, 0)))
+                time.sleep(0.1)
+            time.sleep(0.4 * base.TIME_SCALE)
+            f.press("Share…")
+            wait_for(lambda: "Share “Photos”" in f.texts(), 8, f"the Share card: {f.texts()[:30]}")
+            f.press("Share")
+            wait_for(lambda: any("is shared as Photos" in t for t in f.texts()), 12, f"shared: {f.texts()[:30]}")
+            got = open(listed).read()
+            check(got == f"owner\t{uid}\nshare\tPhotos\tro\t{os.path.realpath(os.path.join(s.home, 'Photos'))}\n",
+                  f"the sharing list is {got!r}")
+            wait_for(answers, 5, "the port to be open")
+
+            # Another computer (Samba's own client) opens it with the sharing password.
+            client = shutil.which("smbclient")
+            if client:
+                run = lambda who, what: subprocess.run([client, "-p", str(port), "//127.0.0.1/Photos", "-U", who, "-c", what],
+                                                       capture_output=True, text=True, timeout=30)
+                r = run("sam%share horse", "get cat.txt /dev/stdout")
+                check("a cat" in r.stdout, f"smbclient read: {r.stdout!r} {r.stderr[-300:]!r}")
+                r = run("sam%wrong horse", "ls")
+                check("LOGON_FAILURE" in r.stdout + r.stderr, f"a wrong password: {r.stdout[-200:]!r}")
+                with open(os.path.join(work, "new.txt"), "w") as nf:
+                    nf.write("no")
+                r = run("sam%share horse", f"put {os.path.join(work, 'new.txt')} new.txt")
+                check("ACCESS_DENIED" in r.stdout + r.stderr, f"a read-only folder took a file: {r.stdout[-200:]!r}")
+                check(not os.path.exists(os.path.join(s.home, "Photos", "new.txt")), "the file is there")
+            else:
+                print("    (no smbclient: the folder isn't opened from another computer here)", flush=True)
+            f.close()
+
+            # Settings > Sharing: there, and stopped.
+            st = MouseDriver(s, "settings_app")
+            hits = [(x, y) for x, y, t in st.screen() if t == "Sharing" and x < 270]
+            check(hits, f"Sharing isn't at the left: {st.texts()[:40]}")
+            st.ptr.click(st.ox + hits[0][0] + 20, st.oy + hits[0][1] + 8)
+            wait_for(lambda: "Photos" in st.texts(), 8, f"Photos in Settings: {st.texts()[:40]}")
+            st.press("Stop Sharing")
+            wait_for(lambda: "No folders are shared" in st.texts(), 12, f"stopped: {st.texts()[:40]}")
+            check(open(listed).read() == "", f"still listed: {open(listed).read()!r}")
+            wait_for(lambda: not answers(), 5, "the port to be closed")
+            for name in ("compositor", "xsessiond", "settings_app", "files"):
+                check("share horse" not in s.read_log(name), f"the sharing password is in {name}'s log")
+            st.close()
+    finally:
+        del os.environ["FBX_ACCOUNTS_ETC"]
+        del os.environ["FBX_TEST_SHARING"]
 
 
 def s_sign_in(work):
