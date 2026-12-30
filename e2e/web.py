@@ -6274,6 +6274,44 @@ addEventListener('message', () => { all[0].value = ''; all[0].focus(); });
         site.close()
 
 
+def s_webautofocus(work):
+    """A page that asks for the cursor in its field as it opens can be typed in at once, in
+    Korean too, with nothing clicked; so can the field its script goes to next. A password
+    it goes to is typed as it is, with no Korean made of it."""
+    READY = (40, 180, 90)
+    page = """<!doctype html><meta charset=utf-8><body style='margin:0;background:rgb(40,180,90)'>
+<input id=a autofocus><input id=b><input id=p type=password><script>
+const say = (e) => console.log('autofocus: ' + e.id + ' ' + e.value);
+a.oninput = () => { say(a); if (a.value === '한 ') b.focus(); };
+b.oninput = () => { say(b); if (b.value === '한 ') p.focus(); };
+p.oninput = () => say(p);
+</script>""".encode()
+    site = FakeWebServer(extra={"/ask": ("text/html", page)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "webautofocus") as s:
+            MouseDriver(s, "xshell")
+            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            b = AppDriver(s, "browser", f"http://127.0.0.1:{site.port}/ask")
+            said = lambda: re.findall(r"autofocus: ([^\n]*)", s.read_log("browser"))
+            wait_for(lambda: on_screen(s, READY, "autofocus") > 1000, 25, "the page")
+            time.sleep(1.0)
+            b.key(57, " ", ctrl=True)                       # to Korean
+            for name in ("a", "b"):
+                for code, ch in ((34, "g"), (37, "k"), (31, "s"), (57, " ")):
+                    b.key(code, ch)
+                wait_for(lambda: any(t.startswith(f"{name} 한") for t in said()), 10, f"한 in {name} (said {said()})")
+                time.sleep(0.5)
+            for code, ch in ((34, "g"), (37, "k")):
+                b.key(code, ch)
+            wait_for(lambda: said() and said()[-1].startswith("p "), 10, f"the password typed (said {said()})")
+            time.sleep(0.3)
+            check(said()[-1] == "p gk", f"the password was made Korean: {said()}")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_webframes(work):
     """Frames as reCAPTCHA uses them: one hidden away (visibility:hidden, far off the page)
     is loaded all the same and laid out at its size for its script to measure; it finds

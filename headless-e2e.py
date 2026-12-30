@@ -307,6 +307,7 @@ SCENARIOS = {
     "webframes": s_webframes,
     "web-frame-goes": s_webframegoes,
     "web-frame-keys": s_webframekeys,
+    "web-autofocus": s_webautofocus,
     "web-tab": s_web_tab,
     "bookmarks": s_bookmarks,
     "web-pointer": s_web_pointer,
