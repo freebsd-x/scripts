@@ -205,7 +205,7 @@ def s_maximize_bar(work):
         fill = col[h - 2]                                                     # the bar's colour
         d.locate((960, 500))                                                  # (where it is now, maximized)
         last = d.oy + d.size()[1] - 1                                         # the window's last row, as the app draws it
-        top = min(y for y in range(h // 2, h) if all(c == fill for c in col[y:h - 1]))   # the bar's first
+        top = min(y for y in range(h // 2, h) if all(max(abs(p - q) for p, q in zip(c, fill)) <= 2 for c in col[y:h - 1]))   # the bar's first (shaded, by a step or so)
         check(top <= last + 1, f"a stripe of {top - last - 1} px between the window (to row {last}) and the bar (from row {top}): "
                                + " ".join(f"{y}:{col[y][0]:02x}{col[y][1]:02x}{col[y][2]:02x}" for y in range(last, top + 1)))
 
