@@ -5,7 +5,8 @@ A word is asked for with fbx::xkit::tr("…") or trf("…", {…}), also as
 tr(cond ? "…" : "…"). This finds each such literal in the desktop's C++
 (apps, shell, xkit, the Browser's window) and fails on any that
 sdk/xkit/locale/ko.lang doesn't have: it would show in English on a
-Korean desktop. A literal joined to something else ("{0} " + what) is
+Korean desktop. So does a whole sentence in a service (core/xserver/src),
+which the app that gets it as an answer looks up. A literal joined to something else ("{0} " + what) is
 built at run time and isn't checked.
 
     python3 scripts/lint-translations.py [repo-root] [--unused]
@@ -157,6 +158,26 @@ def sources(root):
                     yield os.path.join(dirpath, fn)
 
 
+# What a service of the desktop answers is whole sentences, in English; the app that shows one
+# looks it up. So each has to be in the catalog, though no tr("…") names it.
+SERVICES = "core/xserver/src"
+SAID_TO_NOBODY = re.compile(r"LOG_|std::c(?:out|err|log)|printf|static_assert|runtime_error")
+
+
+def answered(code):
+    """(line, sentence) for every "Like this." in a service."""
+    for n, line in enumerate(code.split("\n"), 1):
+        if SAID_TO_NOBODY.search(line):
+            continue
+        for m in LITERAL.finditer(line):
+            word = c_unescape(m.group(1))
+            if not re.match(r"[A-Z][^\n=]* [^\n=]*[a-z)]\.$", word):
+                continue
+            if line[:m.start()].rstrip().endswith("+") or line[m.end():].lstrip().startswith(("+", '"')):
+                continue                              # a piece of one, joined at run time
+            yield n, word
+
+
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     root = os.path.abspath(args[0] if args else os.path.join(os.path.dirname(__file__), ".."))
@@ -168,9 +189,14 @@ def main():
                 src = f.read()
         except (UnicodeDecodeError, OSError):
             continue
-        if "tr(" not in src:
+        service = os.path.relpath(os.path.dirname(path), root) == SERVICES
+        if "tr(" not in src and not service:
             continue
         code = without_comments(src)
+        for line, word in answered(code) if service else ():
+            used.add(word)
+            if word not in have and word not in KEEP:
+                missing.setdefault(word, f"{os.path.relpath(path, root)}:{line}")
         for m in CALL.finditer(code):
             for word in asked(argument(code, m.end())):
                 if not re.search(r"[A-Za-z]{2}", word):
