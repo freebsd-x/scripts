@@ -5247,6 +5247,43 @@ def s_web_editor_paste(work):
         site.close()
 
 
+def s_web_clicks(work):
+    """A mouse's click on a box: its page hears of it with the box changed, once; on a label, the box hears of a click
+    too; one a script cancels leaves it as it was. A script's click on a link it made, and on a button, does what one does."""
+    ONE, TWO, KEPT, GO = (230, 60, 160), (200, 240, 200), (240, 220, 160), (200, 210, 250)
+    box = "display:block;border:0;width:300px;height:40px;margin:20px 40px;"
+    page = (f"<!doctype html><title>Clicks</title><body style='margin:0;background:#fff'>"
+            f"<label id=one style='{box}background:rgb{ONE}'><input type=checkbox id=a style='visibility:hidden'></label>"
+            f"<label for=b style='{box}background:rgb{TWO}'></label><input type=radio name=r id=c checked hidden><input type=radio name=r id=b hidden>"
+            f"<label id=kept for=d style='{box}background:rgb{KEPT}'></label><input type=checkbox id=d hidden>"
+            f"<button id=go style='{box}background:rgb{GO}'></button>"
+            "<script>const $ = (id) => document.getElementById(id), say = (...a) => console.log('webclicks: ' + a.join(' '));"
+            "for (const i of ['a', 'b', 'd']) for (const t of ['click', 'change']) $(i).addEventListener(t, () => say(i, t, $(i).checked));"
+            "$('d').addEventListener('click', (e) => e.preventDefault());"
+            "$('kept').addEventListener('click', () => setTimeout(() => say('kept', $('d').checked), 50));"
+            "$('go').onclick = () => { const l = document.createElement('a'); l.href = '#there'; l.dispatchEvent(new MouseEvent('click')); };"
+            "onhashchange = () => say(location.hash); say('ready');</script>").encode()
+    site = FakeWebServer(extra={"/clicks": ("text/html", page)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-clicks") as s:
+            b = MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/clicks")
+            said = lambda: re.findall(r"webclicks: ([^\n]*)", s.read_log("browser"))
+            wait_for(lambda: "ready" in said(), 20, "the page's script")
+            time.sleep(1.0 * base.TIME_SCALE)
+            want = ["ready"]
+            for color, more in ((ONE, ["a click true", "a change true"]), (ONE, ["a click false", "a change false"]),
+                                (TWO, ["b click true", "b change true"]), (KEPT, ["d click true", "kept false"]), (GO, ["#there"])):
+                b.ptr.click(*centre_of(s, color, f"clicks-{len(want)}"))
+                want += more
+                wait_for(lambda: len(said()) >= len(want), 5, f"{want} of {said()}")
+                time.sleep(0.3)
+                check(said() == want, f"the page heard {said()}, not {want}")
+    finally:
+        site.close()
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+
+
 def s_web_files(work):
     """A page's file buttons: one of its own that a script presses, and a plain one in a form. The person picks in the
     desktop's picker; the page gets that file and sends it, by a script and by the form, byte for byte. Nothing's asked for
