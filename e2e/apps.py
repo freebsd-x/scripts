@@ -6723,6 +6723,44 @@ def s_assistant_close(work):
             c.close()
 
 
+def s_xpkg_trust(work):
+    """The Terminal's xpkg goes by what App Manager keeps: its rule that packages be signed, and
+    its keys. (It looked where the desktop kept them once, and installed anything.)"""
+    home = os.path.join(work, "xpkg-trust", "home")
+    trust = data_of(home, "desktop", "package-trust")
+    os.makedirs(os.path.join(trust, "keys"))
+    app = os.path.join(home, "Pebble.xapp")
+    os.makedirs(app)
+    for path, text in ((os.path.join(trust, "policy"), "require_signed=1\nallow_unknown=0\n"),
+                       (os.path.join(app, "manifest.json"), '{"name": "Pebble", "identifier": "org.example.pebble", "version": "1.0", "executable": "run"}'),
+                       (os.path.join(app, "run"), "#!/bin/sh\n"),
+                       (os.path.join(home, "oak.pub"), "untrusted comment: Oak\nRWQf6LRCGA9i53mlYecO4IzT\n"),
+                       (os.path.join(home, "elm.pub"), "untrusted comment: Elm\nRWQaaaaaaaaaaaaaaaaaaaaa\n")):
+        with open(path, "w") as f:
+            f.write(text)
+    os.chmod(os.path.join(app, "run"), 0o755)
+    subprocess.run(["tar", "-czf", "Pebble.xpkg", "Pebble.xapp"], cwd=home, check=True)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("XDG_")} | {"HOME": home}
+
+    def xpkg(*args):
+        r = subprocess.run([os.path.join(base.OUT, "xpkg"), *args], cwd=home, env=env, capture_output=True, text=True, timeout=30 * base.TIME_SCALE)
+        return r.returncode, r.stdout + r.stderr
+    installed = data_of(home, "apps", "Pebble.xapp")
+    code, said = xpkg("install", os.path.join(home, "Pebble.xpkg"))
+    check(code != 0 and "isn't signed" in said and not os.path.exists(installed), f"an unsigned package, with signatures required: {code} {said!r}")
+    keys = lambda: sorted(os.listdir(os.path.join(trust, "keys")))
+    xpkg("trust", "oak.pub")
+    xpkg("trust", "elm.pub")                                         # (within the same second)
+    check(len(keys()) == 2, f"two keys trusted: {keys()}")
+    code, said = xpkg("untrust", "RWQf6LRCGA9i53ml")
+    check(code == 0 and "Oak" in said and len(keys()) == 1, f"a key taken away by its fingerprint: {code} {said!r} {keys()}")
+    code, said = xpkg("signing-policy", "off")
+    with open(os.path.join(trust, "policy")) as f:
+        check(code == 0 and "require_signed=0" in f.read(), f"the rule turned off: {said!r}")
+    code, said = xpkg("install", os.path.join(home, "Pebble.xpkg"))
+    check(code == 0 and os.path.exists(installed), f"with no signature required: {code} {said!r}")
+
+
 def s_removals_asked(work):
     """App Manager's Remove, for an app and for a signing key, and Font Manager's Remove Font ask
     first: nothing goes on Cancel, only the one meant on Remove, and the app's data stays."""
