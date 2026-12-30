@@ -5307,7 +5307,13 @@ def s_web_files(work):
             check(b"\r\n\r\n" + small + b"\r\n--" in got["/script"], "the photo's bytes changed on the way")
             check('name="photo"; filename="내 사진.png"'.encode() in got["/script"], f"its name: {got['/script'][:200]!r}")
 
+            vast = os.path.join(s.home, "vast.bin")
+            with open(vast, "wb") as f: f.truncate(31 << 20)
             b.ptr.click(plain[0] - 100, plain[1])                                # its own "Choose File"
+            answer_picker(shell, vast)
+            wait_for(lambda: any("vast.bin is too large" in t for t in b.texts()), 10, f"the notice that it's too large: {b.texts()[:20]}")
+            check(said()[-1] == "sent 200", f"too large, and yet: {said()[-1]}")
+            b.ptr.click(plain[0] - 100, plain[1])
             answer_picker(shell, big)
             wait_for(lambda: said()[-1].endswith("big.bin"), 10, f"the plain button's file: {said()[-2:]}")
             b.ptr.click(*send)
