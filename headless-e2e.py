@@ -73,6 +73,7 @@ SCENARIOS = {
     "webvideo-sound": s_webvideo_sound,
     "webaudio": s_webaudio,
     "idle-lock": s_idle_lock,
+    "unlock-slow": s_unlock_slow,
     "sign-in-dark": s_sign_in_dark,
     "socket-kept": s_socket_kept,
     "file-open": s_file_open,

@@ -321,6 +321,7 @@ EXPECTED = {
     "consent-two": [r"The shell \(pid \d+\) crashed: Segmentation fault"],
     "shell-freeze": [r"The shell \(pid \d+\) froze, and was stopped"],
     "idle-lock": [r"The lock screen ended while locked"],
+    "unlock-slow": [r"The lock screen ended while locked", r"Unlock refused: wrong password"],
     # Signed out of a desktop xsessiond didn't start: the sign-in screen comes while the shell,
     # told to end, is still there. (Where people sign in, the whole desktop ends instead.)
     "leaving-waits": [r"\[xshell\] \[ERROR\] The display server refused the surface"],
@@ -423,7 +424,8 @@ class Session:
     starts in it. Everything is torn down on exit."""
 
     def __init__(self, workdir, name, strict=False, config=None, browser_engine="/nonexistent", with_shell=False,
-                 test_mic=None, xblued=None):
+                 test_mic=None, xblued=None, xsessiond=None):
+        self.xsessiond = xsessiond   # the root service's socket (FakePasswords); none by default
         self.xblued = xblued   # the Bluetooth service's socket (FakeBluetoothDaemon); none by default
         self.test_mic = test_mic or []   # raw 16 kHz recordings the test microphone plays (FBX_TEST_MIC)
         self.with_shell = with_shell   # the compositor starts the shell, as after logging in
@@ -458,7 +460,7 @@ class Session:
                  # What pages say in their consoles, which the Browser keeps to itself otherwise.
                  XWEB_PAGE_LOG=os.environ.get("XWEB_PAGE_LOG", "1"),
                  # No test talks to the real computer's root service (it can restart it).
-                 XSESSIOND_SOCK=os.path.join(self.runtime, "no-xsessiond"),
+                 XSESSIOND_SOCK=self.xsessiond or os.path.join(self.runtime, "no-xsessiond"),
                  # Nor the real Bluetooth service (a test could turn the adapter off,
                  # or connect and disconnect the person's own devices).
                  XBLUED_SOCK=self.xblued or os.path.join(self.runtime, "no-xblued"),

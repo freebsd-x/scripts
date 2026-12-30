@@ -8,7 +8,7 @@ from unittest import mock
 from . import base
 from .base import *  # the plumbing, and the modules it imports
 from .audits import processor_seconds
-from .fakes import FakePrinter
+from .fakes import FakePasswords, FakePrinter
 
 
 def s_sleep(work):
@@ -3596,6 +3596,61 @@ def s_idle_lock(work):
         check(on_screen(s, (220, 40, 40), "again") == 0, "the desktop shows while locked")
         check(count(s, "Screen unlocked") == 0, "killing the lock screen unlocked it")
         c.close()
+
+
+def s_unlock_slow(work):
+    """A password that takes three seconds to check (a made-up root service): the desktop answers
+    meanwhile. One that's right opens the screen, one that's wrong doesn't; nor does a right one
+    whose lock screen ended before the answer came: the one there now has been told nothing."""
+    path = os.path.join(work, "passwords.sock")
+    right = FakePasswords(path, "nope", 3.0)
+    keys = {"n": 49, "o": 24, "p": 25, "e": 18}
+    with Session(work, "unlock-slow", strict=True, xsessiond=path) as s:
+        s.shell()
+        c = connect()
+        count = lambda text: s.read_log("compositor").count(text)
+
+        def ev(code, ch=0, mods=0):
+            for state in (1, 0):
+                c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, code, state, mods, ch if state else 0)))
+                time.sleep(0.1 * base.TIME_SCALE)
+
+        def lock(n):
+            ev(38, ord("l"), 8)                                 # Super+L
+            wait_for(lambda: count("Lock screen registered") == n, 15, "the lock screen")
+            time.sleep(1.0 * base.TIME_SCALE)
+
+        def give(word):
+            n = right.asked
+            for ch in word: ev(keys[ch], ord(ch))
+            ev(28, 13)
+            wait_for(lambda: right.asked == n + 1, 5, "the password to be asked about")
+
+        lock(1)
+        give("nope")
+        for _ in range(5):
+            t = time.time()
+            check(call("com.freebsdx.Weather", 1, timeout=2) is not None, "the desktop stood still while the password was checked")
+            check(time.time() - t < 1.5, "the desktop was slow to answer")
+        check(count("Screen unlocked") == 0, "unlocked before it was checked")
+        wait_for(lambda: count("Screen unlocked") == 1, 8, "the right password to open it")
+
+        lock(2)
+        right.right = "open"
+        give("nope")
+        wait_for(lambda: count("Unlock refused: wrong password") == 1, 8, "the wrong one to be refused")
+        check(count("Screen unlocked") == 1, "a wrong password opened it")
+        time.sleep(2.5 * base.TIME_SCALE)                       # (its wait after a wrong one)
+        give("open")
+        wait_for(lambda: kill_session(re.escape(os.path.basename(base.OUT)) + "/lockscreen|^lockscreen", signal.SIGKILL) > 0, 5, "a lock screen to kill")
+        wait_for(lambda: count("the lock screen that asked is gone") == 1, 8, "the answer")
+        wait_for(lambda: count("Lock screen registered") == 3, 15, "another lock screen")
+        check(count("Screen unlocked") == 1, "it opened for a lock screen that's gone")
+        time.sleep(1.0 * base.TIME_SCALE)
+        give("open")
+        wait_for(lambda: count("Screen unlocked") == 2, 8, "the right password to open the one there now")
+        c.close()
+    right.close()
 
 
 def s_update_badge(work):

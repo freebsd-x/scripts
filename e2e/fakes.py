@@ -491,6 +491,45 @@ class FakeMailServer:
             srv.close()
 
 
+class FakePasswords:
+    """xsessiond's socket (xsessiond_protocol.h), for passwords alone: one is right, and each takes
+    `seconds` to check. It does nothing else that's asked of the root service. `asked`: how many."""
+
+    MAGIC, VERSION, AUTHENTICATE, AUTH_RESULT = 0x46534431, 1, 2, 2
+
+    def __init__(self, path, right, seconds):
+        self.right, self.seconds, self.asked = right, seconds, 0
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        self.sock.bind(path)
+        self.sock.listen(4)
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self):
+        while True:
+            try:
+                c, _ = self.sock.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._serve, args=(c,), daemon=True).start()
+
+    def _serve(self, c):
+        with c:
+            try:
+                m = c.recv(4096)
+                if len(m) < 20: return
+                magic, version, op, serial, one, two = struct.unpack("<IHHIII", m[:20])
+                if magic != self.MAGIC or op != self.AUTHENTICATE: return
+                self.asked += 1
+                time.sleep(self.seconds)
+                ok = m[20 + one:20 + one + two].decode() == self.right
+                c.sendmsg([struct.pack("<IHHIi", self.MAGIC, self.VERSION, self.AUTH_RESULT, serial, int(ok))], [], socket.MSG_EOR)
+            except OSError:
+                pass
+
+    def close(self):
+        self.sock.close()
+
+
 class FakeBluetoothDaemon:
     """xblued's socket (xblued_protocol.h) with made-up devices and no radio: a scan
     finds one more device; Disconnect and Connect change a paired device at once;
