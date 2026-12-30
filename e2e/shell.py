@@ -551,6 +551,26 @@ def s_korean(work, name="korean", x_hangul=False):
         check(st.p.poll() is None, "Settings was closed with the shell")
 
 
+class Icons(MouseDriver):
+    """The desktop's icons, started as the shell does."""
+    def __init__(self, session):
+        self.s, self.name = session, "desktop"
+        self.p = session.start("desktop", [os.path.join(base.OUT, "files"), "--open", "desktop:"], FBX_UI_DUMP="1")
+        wait_for(lambda: "Painting frame" in session.read_log("desktop"), 15, "the desktop's icons to paint")
+        time.sleep(1.0 * base.TIME_SCALE)
+        self.c = connect()
+        self.ptr = Pointer()
+        self.ox = self.oy = 0
+
+    def press_at(self, x, y, button=BTN_LEFT, mods=0):
+        self.ptr.to(x, y)
+        time.sleep(0.2)
+        for down in (1, 0):
+            self.ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, INPUT_MOUSE_BUTTON, button, down, mods, 0)))
+            time.sleep(0.1)
+        time.sleep(0.4 * base.TIME_SCALE)
+
+
 def s_desktop(work):
     """The desktop's icons (#39): what's in ~/Desktop shows on the wallpaper under the
     windows, a photo as a small picture of it; a right-click on the bare desktop makes a
@@ -568,27 +588,11 @@ def s_desktop(work):
         write_png(os.path.join(desk, "photo.png"), 64, 48, (230, 60, 40))
         os.makedirs(os.path.join(s.home, "Documents"))
 
-        class Icons(MouseDriver):
-            def __init__(self, session):
-                self.s, self.name = session, "desktop"
-                self.p = session.start("desktop", [os.path.join(base.OUT, "files"), "--open", "desktop:"], FBX_UI_DUMP="1")
-                wait_for(lambda: "Painting frame" in session.read_log("desktop"), 15, "the desktop's icons to paint")
-                time.sleep(1.0 * base.TIME_SCALE)
-                self.c = connect()
-                self.ptr = Pointer()
-                self.ox = self.oy = 0
-
         d = Icons(s)
         check("Shell Surface CREATED (ID: 997)" in s.read_log("compositor"), "the desktop's surface wasn't made")
         def shows(what, why=None, gone=False):
             wait_for(lambda: any(what in t for t in d.texts()) != gone, 8, why or f"the desktop to {'not ' if gone else ''}show {what!r}: {d.texts()[:40]}")
-        def press(x, y, button=BTN_LEFT, mods=0):
-            d.ptr.to(x, y)
-            time.sleep(0.2)
-            for down in (1, 0):
-                d.ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, INPUT_MOUSE_BUTTON, button, down, mods, 0)))
-                time.sleep(0.1)
-            time.sleep(0.4 * base.TIME_SCALE)
+        press = d.press_at
         RIGHT = 273
         for n in ("Projects", "notes.txt", "photo.png"):
             shows(n)
@@ -708,6 +712,73 @@ def s_desktop(work):
         d.key(108)                                      # Down
         d.enter()
         wait_for(lambda: s.read_log("desktop").count("com.freebsdx.Shell 0x05") > calls, 6, "Enter to open the icon below the folder")
+
+
+def s_desktop_keeps(work):
+    """The desktop's icons: the order chosen in its menu is there the next time; what's
+    brought from Files keeps the place it was let go at; and with the icons hidden, the
+    keys do nothing to them (Ctrl+A and Delete put them all in the Trash, unseen)."""
+    with Session(work, "desktop-keeps") as s:
+        desk = os.path.join(s.home, "Desktop")
+        docs = os.path.join(s.home, "Documents")
+        os.makedirs(desk)
+        os.makedirs(docs)
+        for n, size in (("a.txt", 10), ("b.txt", 3000), ("c.txt", 200)):
+            with open(os.path.join(desk, n), "w") as f:
+                f.write("x" * size)
+        with open(os.path.join(docs, "letter.txt"), "w") as f:
+            f.write("dear")
+        RIGHT = 273
+
+        def order(d):
+            return sorted(("a.txt", "b.txt", "c.txt"), key=lambda n: d.where(n)[1])
+
+        def shows(d, what, gone=False):
+            wait_for(lambda: any(what in t for t in d.texts()) != gone, 8, f"the desktop to {'not ' if gone else ''}show {what!r}: {d.texts()[:40]}")
+
+        d = Icons(s)
+        shows(d, "c.txt")
+        check(order(d) == ["a.txt", "b.txt", "c.txt"], f"not by name at first: {order(d)}")
+        d.press_at(900, 500, RIGHT)
+        shows(d, "Sort by size")
+        d.press("Sort by size")
+        wait_for(lambda: order(d) == ["b.txt", "c.txt", "a.txt"], 8, "the largest first")
+
+        # From a Files window to a place on the desktop.
+        f = MouseDriver(s, "files", "--open", docs, at=(960, 540))
+        wait_for(lambda: "letter.txt" in f.texts(), 8, "Files to show the letter")
+        x, y = f.where("letter.txt")
+        f.ptr.drag(x, y, 1700 - x, 900 - y, steps=20)
+        wait_for(lambda: os.path.exists(os.path.join(desk, "letter.txt")), 10, f"the letter to come to the desktop: {os.listdir(desk)}")
+        shows(d, "letter.txt")
+        x, y = d.where("letter.txt")
+        check(abs(x - 1700) < 120 and abs(y - 900) < 120, f"the letter is at {x},{y}, not where it was let go")
+        f.close()
+
+        # As at the next sign-in.
+        time.sleep(1.0 * base.TIME_SCALE)
+        d.p.terminate()
+        d.p.wait(10)
+        d = Icons(s)
+        shows(d, "letter.txt")
+        wait_for(lambda: order(d) == ["b.txt", "c.txt", "a.txt"], 8, f"the order chosen the last time: {order(d)}")
+        x, y = d.where("letter.txt")
+        check(abs(x - 1700) < 120 and abs(y - 900) < 120, f"the letter is at {x},{y} the next time, not where it was let go")
+
+        # Hidden: Ctrl+A and Delete find nothing.
+        d.press_at(900, 500, RIGHT)
+        d.press(next(t for t in d.texts() if "Show desktop icons" in t).strip())
+        shows(d, "a.txt", gone=True)
+        d.key(30, ctrl=True)
+        d.key(111)
+        time.sleep(2.0 * base.TIME_SCALE)
+        check(len(os.listdir(desk)) == 4, f"icons that aren't seen went to the Trash: {os.listdir(desk)}")
+        d.press_at(900, 500, RIGHT)
+        d.press(next(t for t in d.texts() if "Show desktop icons" in t).strip())
+        shows(d, "a.txt")
+        d.key(30, ctrl=True)
+        d.key(111)
+        wait_for(lambda: not os.listdir(desk), 8, f"those that are seen to go: {os.listdir(desk)}")
 
 
 def s_taskbar_clicks(work):

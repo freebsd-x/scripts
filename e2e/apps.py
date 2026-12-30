@@ -2494,6 +2494,48 @@ def s_players(work):
             check(not extra, f"nothing was written to {name}: {extra}")
 
 
+def s_media_keys(work):
+    """The keyboard's play key is for the player heard last; when that one closes, for the
+    one before it, and the desktop shows that one's song; with none open nothing plays."""
+    home = os.path.join(work, "media-keys", "home")
+    files = os.path.join(home, "Documents")
+    os.makedirs(files, exist_ok=True)
+    song, film = os.path.join(files, "tune.flac"), os.path.join(files, "clip.mkv")
+    for args, to in ((["-f", "lavfi", "-i", "sine=f=220:d=200", "-metadata", "title=Low Tide"], song),
+                     (["-f", "lavfi", "-i", "color=c=0x2040A0:s=320x180:r=10:d=200", "-f", "lavfi", "-i", "sine=f=300:d=200", "-c:v", "libx264",
+                       "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"], film)):
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *args, to], check=True, stdin=subprocess.DEVNULL)
+
+    def now():
+        """(a player is open, playing, the title), as the desktop says."""
+        r = call("com.freebsdx.MediaPlayer", 9)            # GetState
+        check(r is not None, "the desktop didn't say what is playing")
+        state = r[44:44 + 256]
+        return state[196] == 1, state[192] == 1, state[:80].split(b"\0")[0].decode()
+
+    def becomes(want, what):
+        wait_for(lambda: now() == want, 10, f"{what}: {want}, not {now()}")
+
+    with Session(work, "media-keys") as s:
+        s.shell()
+        m = MouseDriver(s, "musicplayer", "--open", song)
+        becomes((True, True, "Low Tide"), "the song playing")
+        v = MouseDriver(s, "videoplayer", "--open", film)
+        wait_for(lambda: now()[2].startswith("clip"), 10, f"the film heard last: {now()}")
+        title = now()[2]
+        playing = now()[1]
+        v.ptr._inject(39, 1, 0)                            # the play key
+        becomes((True, not playing, title), "the play key for the film")
+        time.sleep(1.0 * base.TIME_SCALE)
+        v.close()
+        wait_for(lambda: now()[2] == "Low Tide", 10, f"the song shown again once the film is closed: {now()}")
+        playing = now()[1]
+        m.ptr._inject(39, 1, 0)
+        becomes((True, not playing, "Low Tide"), "the play key for the song")
+        m.close()
+        becomes((False, False, ""), "nothing, with no player open")
+
+
 def s_viewers(work):
     """Image Viewer reads the folder it was given, and only reads it: a turned and cropped
     picture is saved as a copy, and one opened as a file is replaced only after a yes. PDF
