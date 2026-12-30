@@ -2796,7 +2796,9 @@ def s_sharing(work):
             uid = os.getuid()
             with open(os.path.join(etc, "master.passwd"), "w") as f:
                 f.write("root:*:0:0::0:0:Charlie &:/root:/bin/sh\n"
-                        f"sam:*:{uid}:{uid}::0:0:Sam Lee:{s.home}:/bin/sh\n")
+                        f"sam:*:{uid}:{uid}::0:0:Sam Lee:{s.home}:/bin/sh\n"
+                        f"alex:*:{uid + 1}:{uid + 1}::0:0:Alex Kim:/nonexistent:/bin/sh\n"
+                        f"cara:*:{uid + 2}:{uid + 2}::0:0:Cara Diaz:/nonexistent:/bin/sh\n")
             os.chmod(os.path.join(etc, "master.passwd"), 0o600)
             with open(os.path.join(etc, "group"), "w") as f:
                 f.write(f"wheel:*:0:root,sam\nsam:*:{uid}:\n")
@@ -2890,8 +2892,23 @@ def s_sharing(work):
 
                 # Another person with a sharing password opens it too, until it's Sam's alone.
                 with open(passwords, "a") as pf:
-                    pf.write("alex:" + _nt_hash("alex horse") + "\n")
+                    pf.write("alex:" + _nt_hash("alex horse") + "\n" + "cara:" + _nt_hash("cara horse") + "\n")
                 check("a cat" in run("alex%alex horse", "get cat.txt /dev/stdout").stdout, "alex can't open a folder for everyone")
+                guest = lambda: subprocess.run([client, "-p", str(port), "//127.0.0.1/Photos", "-N", "-c", "get cat.txt /dev/stdout"],
+                                               capture_output=True, text=True, timeout=30)
+                r = guest()
+                check("a cat" not in r.stdout, f"a guest opened it before guests were let in: {r.stdout[-200:]!r}")
+                gs = MouseDriver(s, "settings_app")
+                hits = [(x, y) for x, y, t in gs.screen() if t == "Sharing" and x < 270]
+                check(hits, f"Sharing isn't at the left: {gs.texts()[:40]}")
+                gs.ptr.click(gs.ox + hits[0][0] + 20, gs.oy + hits[0][1] + 8)
+                wait_for(lambda: any(c[6] == "Guests can open Photos, without a password" for c in controls(gs)), 8, f"no guest switch: {controls(gs)}")
+                sw = [c for c in controls(gs) if c[6] == "Guests can open Photos, without a password"][0]
+                gs.ptr.click(gs.ox + sw[0] + sw[2] // 2, gs.oy + sw[1] + sw[3] // 2)
+                wait_for(lambda: open(listed).read().endswith("/Photos\tguest\n"), 12, f"the sharing list is {open(listed).read()!r}")
+                wait_for(lambda: any("and guests" in t for t in gs.texts()), 8, f"Settings doesn't say guests: {gs.texts()[:40]}")
+                wait_for(lambda: "a cat" in guest().stdout, 8, "a guest can't read a folder open to guests")
+                gs.close()
                 share_card()
                 box = [c for c in controls(f) if c[6] == "Only I can open it"]
                 check(box, f"no 'Only I can open it' box: {controls(f)}")
@@ -2900,7 +2917,9 @@ def s_sharing(work):
                 f.press("Save")
                 wait_for(lambda: any("is shared as Photos" in t for t in f.texts()), 12, f"saved: {f.texts()[:30]}")
                 got = open(listed).read()
-                check(got.endswith("/Photos\tmine\n"), f"the sharing list is {got!r}")
+                check(got.endswith("/Photos\tmine\n"), f"the sharing list is {got!r}")   # (and guests no more)
+                r = guest()
+                check("a cat" not in r.stdout, f"a guest opened Sam's own folder: {r.stdout[-200:]!r}")
                 r = run("alex%alex horse", "get cat.txt /dev/stdout")
                 check("a cat" not in r.stdout and "ACCESS_DENIED" in r.stdout + r.stderr, f"alex opened Sam's own folder: {r.stdout[-200:]!r} {r.stderr[-200:]!r}")
                 check("a cat" in run("sam%share horse", "get cat.txt /dev/stdout").stdout, "Sam can't open their own folder")
@@ -2916,6 +2935,19 @@ def s_sharing(work):
             wait_for(lambda: "Photos" in st.texts(), 8, f"Photos in Settings: {st.texts()[:40]}")
             if client:
                 check(any("Only you" in t for t in st.texts()), f"Settings doesn't say it's Sam's alone: {st.texts()[:40]}")
+                # Alex chosen: Alex opens it, Cara (not chosen, with a sharing password too) doesn't.
+                wait_for(lambda: any(c[6] == "Choose who can open Photos" for c in controls(st)), 8, f"no Choose People…: {controls(st)}")
+                st.press("Choose People…")
+                wait_for(lambda: any(c[6] == "Alex Kim (alex)" for c in controls(st)), 8, f"the people to choose: {st.texts()[:40]}")
+                check(not any(c[6].startswith("Sam Lee") for c in controls(st)), "Sam is offered to choose themselves")
+                box = [c for c in controls(st) if c[6] == "Alex Kim (alex)"][0]
+                st.ptr.click(st.ox + box[0] + box[2] // 2, st.oy + box[1] + box[3] // 2)
+                wait_for(lambda: open(listed).read().endswith("/Photos\tonly:alex\n"), 12, f"the sharing list is {open(listed).read()!r}")
+                wait_for(lambda: any("You and Alex Kim" in t for t in st.texts()), 8, f"Settings doesn't name Alex: {st.texts()[:40]}")
+                wait_for(lambda: "a cat" in run("alex%alex horse", "get cat.txt /dev/stdout").stdout, 8, "Alex, chosen, can't open it")
+                r = run("cara%cara horse", "get cat.txt /dev/stdout")
+                check("a cat" not in r.stdout and "ACCESS_DENIED" in r.stdout + r.stderr, f"Cara, not chosen, opened it: {r.stdout[-200:]!r}")
+                check("a cat" in run("sam%share horse", "get cat.txt /dev/stdout").stdout, "Sam can't open their own folder with Alex chosen")
             st.press("Stop Sharing")
             wait_for(lambda: "No folders are shared" in st.texts(), 12, f"stopped: {st.texts()[:40]}")
             check(open(listed).read() == "", f"still listed: {open(listed).read()!r}")
