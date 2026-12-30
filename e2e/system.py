@@ -3298,7 +3298,7 @@ def s_sound_streams(work):
 def s_update_notice(work):
     """The update notice says which package and what it goes to, and is shown once:
     not again at the next login (nor the next check: the shell hears it the same way).
-    A newer version is news; so is whatever comes after being up to date.
+    A newer version is news, and takes its place in the list, which has none when up to date; so is whatever comes after being up to date.
     (--headless reads what pkg would say from FBX_PKG_VERSION_OUTPUT.)"""
     line = "tailscale-1.106.4_1                <   needs updating (remote has {})\n"
     kept = data_of(os.path.join(work, "update-notice", "home"), "desktop", "notifications")
@@ -3321,8 +3321,9 @@ def s_update_notice(work):
         check(messages() == ["tailscale 1.106.4_1 \u2192 1.106.6. Click to update in a Terminal"], f"it said {messages()}")
         check(not login(line.format("1.106.6")), "told again at the next login")
         check(login(line.format("1.106.8")), "a newer version wasn't told")
-        check(any("1.106.8" in m for m in messages()), f"a newer version: {messages()}")
+        check(len(messages()) == 1 and "1.106.8" in messages()[0], f"a newer version, in place of the older notice: {messages()}")
         check(not login(""), "a notice with nothing to update")
+        check(messages() == [], f"up to date, and still in the list: {messages()}")
         check(login(line.format("1.106.8")), "not told after being up to date")
     finally:
         for k, v in saved.items():
