@@ -222,6 +222,7 @@ SCENARIOS = {
     "windows-lines": s_windows_lines,
     "find-case": s_find_case,
     "quick-note": s_quick_note,
+    "big-app": s_big_app,
     "save-over": s_save_over,
     "new-app": s_new_app,
     "open-kinds": s_open_kinds,

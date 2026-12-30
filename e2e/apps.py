@@ -7688,6 +7688,34 @@ def s_new_app(work):
         d.key(1)
 
 
+def s_big_app(work):
+    """An app that takes its time to be unpacked (its package is a pipe nothing has come out of
+    yet): meanwhile the desktop answers as ever, and in the end the app is there."""
+    src = os.path.join(work, "big-app-src")
+    os.makedirs(os.path.join(src, "Boulder.xapp"))
+    with open(os.path.join(src, "Boulder.xapp", "manifest.json"), "w") as f:
+        f.write('{"name": "Boulder", "identifier": "org.example.boulder", "version": "1.0", "executable": "run"}')
+    with open(os.path.join(src, "Boulder.xapp", "run"), "w") as f: f.write("#!/bin/sh\nexec sleep 60\n")
+    os.chmod(os.path.join(src, "Boulder.xapp", "run"), 0o755)
+    subprocess.run(["tar", "-czf", os.path.join(src, "whole"), "-C", src, "Boulder.xapp"], check=True)
+    slow = os.path.join(src, "Boulder.xpkg")
+    os.mkfifo(slow)
+    with Session(work, "big-app") as s:
+        installed = data_of(s.home, "apps", "Boulder.xapp")
+        m = MouseDriver(s, "appmanager")
+        m.press("/path/to/App.xpkg")
+        m.type(slow)
+        m.press("Install")
+        wait_for(lambda: any(t.startswith("Extracting archive") for t in m.texts()), 10, f"it's being unpacked: {m.texts()[-12:]}")
+        for _ in range(3):
+            check(call("com.freebsdx.Weather", 1, timeout=5) is not None, "the desktop stood still while it was unpacked")
+        check(not os.path.exists(installed), "there before it came")
+        with open(slow, "wb") as out, open(os.path.join(src, "whole"), "rb") as whole: out.write(whole.read())
+        wait_for(lambda: os.path.isdir(installed), 10, f"it installed: {m.texts()[-12:]}")
+        wait_for(lambda: "Boulder installed successfully." in m.texts(), 8, f"and says so: {m.texts()[-12:]}")
+        m.close()
+
+
 def s_save_over(work):
     """The save window lists names as Files does (file2 before file10, "apple" before "Zoo"). A file
     clicked in it gives its name, and is replaced only when that's said once more, also when the
