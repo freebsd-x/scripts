@@ -653,7 +653,25 @@ def s_sandbox_audit(work):
             w.setsampwidth(2)
             w.setframerate(8000)
             w.writeframes(b"\0\0" * 8000)
-        args = {"imageviewer": [png], "musicplayer": [wav]}
+        # (A page that uses what engines like to read files for the first time it's asked:
+        # letters' cases, dates and zones, languages, random numbers, fonts, 3D, sound, a worker.)
+        page = os.path.join(media, "page.html")
+        with open(page, "w", encoding="utf-8") as f:
+            f.write("""<!doctype html><meta charset=utf-8><body style="font-family:cursive"><p lang=ja>日本語 العربية ไทย 😀 <i style="font-family:monospace">Ж</i></p>
+<canvas id=c width=50 height=50></canvas><canvas id=g></canvas><img src=p.png><audio id=a src=t.wav></audio><script>
+const tries = {
+  letters: () => 'éαж'.toUpperCase() === 'ÉΑЖ' && /\\p{Lu}/u.test('Ж') && 'é'.normalize('NFD').length === 2 && 'ä'.localeCompare('z', 'de') < 0,
+  dates: () => new Date(2026, 6, 1).toString() + new Date().toLocaleString('ko-KR', { timeZone: 'America/New_York' }) + Intl.DateTimeFormat().resolvedOptions().timeZone,
+  random: () => crypto.randomUUID() + crypto.getRandomValues(new Uint8Array(8)) + Math.random(),
+  canvas: () => { const x = c.getContext('2d'); x.font = 'bold 20px fantasy'; x.fillText('가Ж😀', 0, 20); return c.toDataURL().length > 100; },
+  gl: () => { g.getContext('webgl')?.clear(16384); return true; },
+  sound: () => { a.play().catch(() => {}); new AudioContext(); return true; },
+  words: () => new TextDecoder('euc-kr').decode(new Uint8Array([0xB0, 0xA1])) === '가' && new Intl.NumberFormat('de').format(1234.5).length > 5,
+  worker: () => { new Worker(URL.createObjectURL(new Blob(["postMessage('é'.toUpperCase())"]))).onmessage = (e) => console.log('audit worker ' + (e.data === 'É')); return true; },
+};
+for (const [name, f] of Object.entries(tries)) { let r; try { r = !!f(); } catch (e) { r = e; } console.log('audit ' + name + ' ' + r); }
+</script>""")
+        args = {"imageviewer": [png], "musicplayer": [wav], "browser": [page]}
         denied, audited = [], 0
         apps = built_apps()
         def run(some):
@@ -698,6 +716,9 @@ def s_sandbox_audit(work):
                     what = file or last.get(thread + "call", "") or line.split(" CAP ", 1)[1].strip()
                     denied.append(f"{name}: {what}")
             audited += 1
+        said = re.findall(r"audit (\w+) ([^\n]*)", s.read_log("browser"))
+        wrong = [f"{name} {r.strip()}" for name, r in said if r.strip() != "true"]
+        check(len({name for name, _ in said}) == 8 and not wrong, f"the page in the Browser: {wrong or said}")
         check(audited >= 20, f"only {audited} apps audited")
         check(not denied, f"refused by the sandbox: {sorted(set(denied))[:12]}")
 
