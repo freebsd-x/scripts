@@ -236,6 +236,7 @@ SCENARIOS = {
     "auto-sleep": s_auto_sleep,
     "battery": s_battery,
     "power-each": s_power_each,
+    "disk-full": s_disk_full,
     "swipes": s_swipes,
     "consent": s_consent,
     "consent-two": s_consent_two,

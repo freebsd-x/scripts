@@ -197,6 +197,18 @@ def s_battery(work):
         sess.__exit__(None, None, None)
 
 
+def s_disk_full(work):
+    """The disk nearly full (made up: FBX_TEST_ROOM, the bytes left): told of once, before
+    something can't be saved."""
+    with mock.patch.dict(os.environ, FBX_TEST_ROOM=str(700 << 20)), Session(work, "disk-full") as s:
+        d = MouseDriver(s, "xshell")
+        wait_for(lambda: "The disk is nearly full" in d.texts(), 25, f"told of it: {d.texts()[-20:]}")
+        check(any(t.startswith("700 MB is left.") for t in d.texts()), f"how much is left: {d.texts()[-20:]}")
+        time.sleep(11 * base.TIME_SCALE)                          # (looked at again)
+        n = s.read_log("compositor").count("MB left in the home folder")
+        check(n == 1, f"said {n} times")
+
+
 def s_power_each(work):
     """A laptop has its own screen-off, sleep and brightness for plugged in and on battery
     (FBX_TEST_BATTERY): the one in use follows the plug. Set never plugged in, the screen
