@@ -2964,11 +2964,10 @@ def s_app_settings(work):
         check((third.ox - other.ox, third.oy - other.oy) == (30, 30),
               f"the second window in a place isn't beside the first: {(other.ox, other.oy)} {(third.ox, third.oy)}")
         super_q(third)
-        super_q(other)
-        x, y, w, h, full = place(ED)
-        check((x, y) == first, f"the last one closed was at {first}, kept {(x, y)}")
+        super_q(other)                                # (it's on the disk a moment after)
+        wait_for(lambda: tuple(place(ED)[:2]) == first, 4, f"the place of the last one closed, {first} (kept {place(ED)})")
         super_q(ed)
-        check(place(ED)[:2] == [first[0] - 120, first[1]], f"moved by -120 from {first}, kept {place(ED)}")
+        wait_for(lambda: place(ED)[:2] == [first[0] - 120, first[1]], 4, f"moved by -120 from {first} (kept {place(ED)})")
 
         # One that draws its own title bar comes back to its place too, each time.
         was = None
@@ -2976,6 +2975,8 @@ def s_app_settings(work):
             tm = MouseDriver(s, "terminal", env={"SHELL": "/bin/sh"})
             now = (tm.ox, tm.oy)
             super_q(tm, 34)
+            wait_for(lambda: place("com.freebsdx.terminal")[2] > 0, 4, "Terminal's place kept")
+            time.sleep(0.3 * base.TIME_SCALE)
             now += tuple(place("com.freebsdx.terminal"))
             check(now[4] > 0, f"no place kept for Terminal: {os.listdir(kept)}")
             check(was in (None, now), f"Terminal opened elsewhere: {was}, then {now}")
