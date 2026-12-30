@@ -7046,6 +7046,26 @@ def s_editor_korean_file(work):
         check(on_disk().decode("utf-8").replace("🎂", "").replace("a", "") == was.decode("cp949"), f"all of it kept: {on_disk()!r}")
 
 
+def s_editor_wide_file(work):
+    """Text Editor and files in UTF-16, in both byte orders: shown as text, saved in the same."""
+    with Session(work, "editor-wide-file", strict=True) as s:
+        s.shell()
+        said = "안녕 wide 🎂\r\nsecond"
+        for name, mark, codec in (("little.txt", b"\xff\xfe", "utf-16-le"), ("big.txt", b"\xfe\xff", "utf-16-be")):
+            path = os.path.join(s.home, name)
+            with open(path, "wb") as f: f.write(mark + said.encode(codec))
+            on_disk = lambda: open(path, "rb").read()
+            ed = MouseDriver(s, "texteditor", "--open", path)
+            wait_for(lambda: any("안녕 wide" in t for t in ed.texts()), 8, f"{name} as text: {ed.texts()[:12]}")
+            ed.type("a")
+            time.sleep(0.3 * base.TIME_SCALE)
+            ed.key(31, ctrl=True)
+            wait_for(lambda: on_disk() in (mark + ("a" + said).encode(codec), mark + (said + "a").encode(codec)), 5,
+                     f"{name} saved as it was: {on_disk()!r}")
+            close_button(ed)
+            time.sleep(0.5 * base.TIME_SCALE)
+
+
 def s_mail_draft_kept(work):
     """Mail: what's being written isn't dropped when it can't be kept: with a drafts folder
     that can't be written to, and before there's an account, whose draft it becomes."""
