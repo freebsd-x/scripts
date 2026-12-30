@@ -1117,7 +1117,7 @@ def s_notes_helper(work):
 def s_quick_note(work):
     """The quick note (Super+N): "Save", "New" and another "Save" while the first is still being
     written (its helper is held up) are two notes, each with its own words; saved twice at once, a
-    note is one. And Notes finds one whatever the case of its letters, not only of English ones."""
+    note is one, with the words of the second time. And Notes finds one whatever the case of its letters, not only of English ones."""
     with Session(work, "quick-note") as s:
         d = MouseDriver(s, "xshell")
         c = connect()
@@ -1129,9 +1129,9 @@ def s_quick_note(work):
             for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
                 with open(os.path.join(folder, name)) as f: out.append(f.read())
             return out
+        body = next((x, y) for x, y, t in d.screen() if t == "Write a note…")      # (while it's written in, it doesn't say so)
         def write(title):
-            x, y = next((x, y) for x, y, t in d.screen() if t == "Write a note…")
-            d.ptr.click(d.ox + x + 20, d.oy + y - 38)                # (the title's field, over it)
+            d.ptr.click(d.ox + body[0] + 20, d.oy + body[1] - 38)    # (the title's field, over it)
             time.sleep(0.4 * base.TIME_SCALE)
             d.type(title)
         call("com.freebsdx.Notes", 0x05, bytes(256), timeout=5)      # (the first question starts it)
@@ -1141,7 +1141,10 @@ def s_quick_note(work):
         os.kill(helper, signal.SIGSTOP)
         try:
             d.press("Save")
-            d.press("Save")
+            d.ptr.click(d.ox + body[0] + 20, d.oy + body[1] + 6)
+            time.sleep(0.4 * base.TIME_SCALE)
+            d.type("added after")
+            d.press("Save")                                          # (what it had now, not what the card has when it's its turn)
             d.press("New")
             write("second")
             d.press("Save")
@@ -1150,6 +1153,7 @@ def s_quick_note(work):
             os.kill(helper, signal.SIGCONT)
         wait_for(lambda: len(notes()) >= 2, 10, f"two notes: {notes()}")
         time.sleep(1.0 * base.TIME_SCALE)
+        check(sum("added after" in n for n in notes()) == 1, f"what was added before the second Save is lost: {notes()}")
         check(len(notes()) == 2 and sum("CAF\u00c9 one" in n for n in notes()) == 1 and sum("second" in n for n in notes()) == 1, f"each once: {notes()}")
         c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 45, 0, 0, 8, 0)))      # (away, with the keys)
         wait_for(lambda: "Quick Note" not in d.texts(), 8, "the quick note to go")
