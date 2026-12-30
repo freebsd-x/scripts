@@ -860,7 +860,7 @@ def s_camera(work):
             c.send(render_msg(999, SHELL_SURFACE_CREATED))   # (the switch is the shell's)
             time.sleep(0.5)
             c.send(xbus_msg("com.freebsdx.Privacy", 0x02, struct.pack("<I", 1) + b"\0" * 252))
-            wait_for(lambda: "The camera stopped" in cam.texts(), 5, "Privacy to end it")
+            wait_for(lambda: any("switched off in Privacy" in t for t in cam.texts()), 8, f"Privacy to end it, and the app to say so: {cam.texts()}")   # (it looked for the camera again)
             check(not running(), "ffmpeg still has the camera")
             c.close()
             cam.close()
