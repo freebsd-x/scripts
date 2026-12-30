@@ -7907,6 +7907,65 @@ def s_bluetooth(work):
         fake.close()
 
 
+def s_font_install(work):
+    """Font Manager's Install Font: a font takes the place of an older one of its own, never of
+    another font whose file has the same name ("Regular.ttf"), and what isn't a font is turned
+    down. One with "|" in its name is listed by it."""
+    place = "/usr/local/share/fonts/dejavu/"
+    home = os.path.join(work, "font-install", "home")
+    fonts = os.path.join(home, ".fonts")
+    os.makedirs(home)
+    sans, serif, bold = (open(place + n, "rb").read() for n in ("DejaVuSans.ttf", "DejaVuSerif.ttf", "DejaVuSerif-Bold.ttf"))
+    odd = bold.replace("DejaVu Serif".encode("utf-16-be"), "DejaVu|Serif".encode("utf-16-be")).replace(b"DejaVu Serif", b"DejaVu|Serif")
+
+    def write(name, data):
+        with open(os.path.join(home, name), "wb") as f:
+            f.write(data)
+
+    def there():
+        found = {}
+        for n in sorted(os.listdir(fonts)) if os.path.isdir(fonts) else []:
+            if n.endswith((".ttf", ".new")):
+                with open(os.path.join(fonts, n), "rb") as f:
+                    found[n] = f.read()
+        return found
+    write("Regular.ttf", sans)
+    write("wrong.ttf", b"not a font\n")
+    with Session(work, "font-install") as s:
+        s.shell()                                                    # (the chooser is the shell's)
+        time.sleep(1.5 * base.TIME_SCALE)
+        f = MouseDriver(s, "fontmanager")
+        wait_for(lambda: any(t.endswith("fonts installed") for t in f.texts()), 20, "the fonts")
+
+        def install(index):
+            asked = lambda: s.read_log("compositor").count(" queued (save=")
+            before = asked()
+            f.press("+ Install Font")
+            wait_for(lambda: asked() > before, 10, "the file chooser")
+            time.sleep(1.5 * base.TIME_SCALE)
+            for _ in range(index + folders_in(home) + 1):            # (the picker: folders first, then files)
+                f.tab()
+            f.enter()
+            f.enter()
+        want = {"Regular.ttf": sans}
+        install(0)
+        wait_for(lambda: there() == want, 15, f"the first: {list(there())}")
+        for data in (serif, serif + b"\0" * 16):                     # another of that name, and a newer one of it
+            write("Regular.ttf", data)
+            want["Regular (2).ttf"] = data
+            install(0)
+            wait_for(lambda: there() == want, 15, f"another of that name: {[(n, len(d)) for n, d in there().items()]}")
+        install(1)
+        wait_for(lambda: "Install failed." in f.texts(), 15, f"what isn't a font turned down: {f.texts()[-6:]}")
+        write("Regular.ttf", odd)
+        want["Regular (3).ttf"] = odd
+        install(0)
+        wait_for(lambda: there() == want, 15, f"the third: {list(there())}")
+        f.press("Search fonts…")
+        f.type("DejaVu|")
+        wait_for(lambda: "DejaVu|Serif" in f.texts(), 10, f"it in the list: {f.texts()[:20]}")
+
+
 def s_font_search(work):
     """Font Manager's list: a search leaves the fonts of that name, a click picks the one it's
     on: the search's third isn't the third of all; and so do the arrow keys."""
