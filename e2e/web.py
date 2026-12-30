@@ -1081,6 +1081,157 @@ addEventListener("keydown", e => {{ if (e.key == "a") document.body.style.backgr
         wait_for(lambda: not session_pids("ozone-platform=wayland"), 20, "Chromium to end")
 
 
+def s_wayland_menus(work):
+    """A Wayland program's menus, dialogs and parts: each click is told to what's drawn there,
+    with its place on that. (A menu was looked for as far from the screen's corner as it is
+    from its window's, a menu's own submenu wasn't drawn, and a dialog was drawn over a
+    window that got its clicks.) A part that lets the pointer through does, and one moved
+    without a new picture is moved."""
+    from . import wl
+    # (None the bytes of another from the second on: looked for in a row, that would be found.)
+    RED, GREEN, BLUE = (210, 30, 50), (50, 190, 70), (30, 60, 220)
+    PURPLE, YELLOW, CYAN = (180, 40, 160), (215, 200, 20), (60, 170, 185)
+    with Session(work, "wayland-menus") as s:
+        s.shell()
+        path = os.path.join(s.runtime, "wayland-0")
+        wait_for(lambda: os.path.exists(path), 15, "the Wayland bridge")
+
+        def area(rgb, tag):
+            """Where this colour is on the screen: (left, top, right, bottom), or None."""
+            if on_screen(s, rgb, tag) < 200:
+                return None
+            head = open(os.path.join(s.logs, tag + ".ppm"), "rb").read().split(b"\n", 3)
+            w, h = map(int, head[1].split())
+            line = bytes(rgb)
+            rows = [y for y in range(h) if head[3].find(line * 20, y * w * 3, (y + 1) * w * 3) >= 0]
+            if not rows:
+                return None
+            row = lambda y: head[3][y * w * 3:(y + 1) * w * 3]
+            left = min(row(y).find(line * 20) for y in rows) // 3
+            right = max(row(y).rfind(line * 20) for y in rows) // 3 + 20
+            return (left, rows[0], right, rows[-1] + 1)
+
+        def rests(rgb, tag, what):
+            last = [None]
+            def there():
+                now = area(rgb, tag)
+                same, last[0] = now is not None and now == last[0], now
+                return same
+            wait_for(there, 15, what)
+            return last[0]
+
+        mouse = Pointer()
+        def pressed(x, y, what):
+            before = len(app.presses)
+            mouse.click(x, y)
+            wait_for(lambda: len(app.presses) > before, 5, "a click on " + what)
+            return app.presses[-1]
+        def lands(x, y, name, on_x, on_y, what):
+            who, px, py = pressed(x, y, what)
+            check(who == name and abs(px - on_x) <= 1.5 and abs(py - on_y) <= 1.5,
+                  f"a click on {what} was told to {who} at {px:.0f}, {py:.0f}, not to {name} at {on_x}, {on_y}")
+
+        app = wl.Wayland(path)
+        try:
+            main = app.window("main", 700, 500, RED)
+            x, y = rests(RED, "main", "the window")[:2]
+            check(x > 20 and y > 20, f"the window is in the screen's corner ({x}, {y}): nothing would be tested")
+            lands(x + 30, y + 40, "main", 30, 40, "the window")
+
+            # A menu that reaches out of the window, and its submenu.
+            menu = app.menu("menu", main, 600, 100, 200, 200, BLUE)
+            at = rests(BLUE, "menu", "the menu")
+            check(at[:2] == (x + 600, y + 100), f"the menu is at {at[:2]}, the window at {(x, y)}")
+            lands(at[0] + 150, at[1] + 50, "menu", 150, 50, "the menu, out of its window")
+            lands(at[0] + 20, at[1] + 150, "menu", 20, 150, "the menu, over its window")
+            check(not app.done, "a click on the menu closed it")
+            sub = app.menu("submenu", menu, 190, 40, 100, 100, GREEN)
+            at = rests(GREEN, "submenu", "the menu's submenu")
+            check(at[:2] == (x + 790, y + 140), f"the submenu is at {at[:2]}, the window at {(x, y)}")
+            lands(at[0] + 60, at[1] + 70, "submenu", 60, 70, "the submenu")
+            app.close(sub)
+            app.close(menu)
+            wait_for(lambda: not area(BLUE, "closed"), 5, "the menu to go")
+
+            # A part that lets the pointer through (a video on a page), and one that doesn't.
+            seen = app.part("seen", main, 50, 300, 100, 100, PURPLE, through=True)
+            at = rests(PURPLE, "part", "the part")
+            check(at[:2] == (x + 50, y + 300), f"the part is at {at[:2]}, the window at {(x, y)}")
+            lands(at[0] + 20, at[1] + 30, "main", 70, 330, "a part that lets the pointer through")
+            app.move_part(seen, main, 250, 320)
+            wait_for(lambda: (area(PURPLE, "moved") or (0, 0))[:2] == (x + 250, y + 320), 5, "the part to be moved")
+            app.part("takes", main, 400, 300, 100, 100, CYAN)
+            at = rests(CYAN, "takes", "the other part")
+            lands(at[0] + 20, at[1] + 30, "takes", 20, 30, "a part that takes clicks")
+            wait_for(lambda: app.typing == "main", 5, "what's typed to go to the part's window")
+
+            # A dialog, then another window over both: what's seen there is what's clicked.
+            app.window("dialog", 300, 200, YELLOW, parent=main)
+            at = rests(YELLOW, "dialog", "the dialog")
+            lands(at[0] + 100, at[1] + 100, "dialog", 100, 100, "the dialog")
+            app.window("other", 900, 700, BLUE)
+            over = rests(BLUE, "other", "the other window")
+            check(not area(YELLOW, "under"), "the dialog is over another program's window")
+            px, py = at[0] + 100, at[1] + 100
+            lands(px, py, "other", px - over[0], py - over[1], "the window over the dialog")
+            check(not app.error, f"the bridge said: {app.error}")
+        finally:
+            mouse.close()
+            app.end()
+
+
+def s_chromium_pick(work):
+    """A drop-down in a window of Chromium that isn't in the corner of the screen: the choice
+    clicked is the one that's taken. (It was looked for as far from the screen's corner as it
+    is from the window's, so the click went to the page and only closed it.)"""
+    engine = "/usr/local/bin/chrome"
+    if not os.access(engine, os.X_OK):
+        print("  (chromium isn't installed: nothing to test)")
+        return
+    RED, GREEN, BLUE, PURPLE = (220, 40, 40), (40, 200, 40), (40, 40, 220), (200, 40, 200)
+    with Session(work, "chromium-pick", browser_engine=engine) as s:
+        s.shell()
+        page = os.path.join(s.home, "pick.html")
+        with open(page, "w") as f:
+            f.write(f"""<!doctype html><title>Pick</title>
+<body style="margin:0;height:100vh;background:rgb{RED}">
+<select style="position:absolute;left:40%;top:30%;width:200px;height:40px;font-size:24px;background:rgb{PURPLE};color:rgb{PURPLE};border:0"
+ onchange="document.body.style.background = this.value">
+<option value="white" style="background:rgb{PURPLE};color:rgb{PURPLE}">One</option>
+<option value="rgb{GREEN}" style="background:rgb{BLUE};color:rgb{BLUE}">Two</option>
+<option value="black" style="background:rgb{PURPLE};color:rgb{PURPLE}">Three</option></select>""")
+        launch_with_file("com.freebsdx.browser", "chromium:" + page)
+
+        def middle(rgb, tag, least):
+            """The middle of what's this colour on the screen, or None."""
+            if on_screen(s, rgb, tag) < least:
+                return None
+            head = open(os.path.join(s.logs, tag + ".ppm"), "rb").read().split(b"\n", 3)
+            w, h = map(int, head[1].split())
+            px = head[3]
+            at = [(x, y) for y in range(0, h, 4) for x in range(0, w, 4)
+                  if all(abs(px[(y * w + x) * 3 + i] - rgb[i]) < 12 for i in range(3))]
+            return (sorted(x for x, _ in at)[len(at) // 2], sorted(y for _, y in at)[len(at) // 2]) if at else None
+
+        wait_for(lambda: middle(RED, "page", 5000), 60, "the page in Chromium")
+        time.sleep(1.5 * base.TIME_SCALE)                    # (its opening animation)
+        field = middle(PURPLE, "field", 1000)
+        check(field, "the drop-down isn't there")
+        mouse = Pointer()
+        mouse.click(*field)
+        wait_for(lambda: middle(BLUE, "open", 300), 10, "the drop-down to open")
+        time.sleep(0.5 * base.TIME_SCALE)
+        mouse.click(*middle(BLUE, "open", 300))
+        wait_for(lambda: middle(GREEN, "picked", 5000), 10, "the choice clicked to be taken")
+        mouse.close()
+        for pid in session_pids("ozone-platform=wayland"):
+            try:
+                os.kill(int(pid), signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        wait_for(lambda: not session_pids("ozone-platform=wayland"), 20, "Chromium to end")
+
+
 def s_chromium_pointer(work):
     """A page in Chromium that takes the pointer (a game, a 3D view) hears of movement on
     past the screen's edge, and Esc gives the pointer back."""

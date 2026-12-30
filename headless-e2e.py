@@ -131,6 +131,8 @@ SCENARIOS = {
     "long-address": s_long_address,
     "chromium-window": s_chromium_window,
     "chromium-menus": s_chromium_menus,
+    "chromium-pick": s_chromium_pick,
+    "wayland-menus": s_wayland_menus,
     "chromium-pointer": s_chromium_pointer,
     "chromium-typing": s_chromium_typing,
     "chromium-drag": s_chromium_drag,
