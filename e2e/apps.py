@@ -287,9 +287,10 @@ def s_weather(work):
         with open(os.path.join(kept, f"{h:016x}"), "w") as f:
             f.write(f"{now} {place}\n{report}")
     with open(os.path.join(settings, "com.freebsdx.weather"), "w") as f:
-        f.write("places=Testville|Faraway\n")
+        f.write("places=Testville|Faraway|Nowhere\n")
 
     with Session(work, "weather") as s:
+        desk = MouseDriver(s, "xshell")
         w = MouseDriver(s, "weather")
 
         def shows(part, what):
@@ -308,7 +309,17 @@ def s_weather(work):
         w.press("Faraway")
         w.press("Remove")
         wait_for(lambda: "Faraway" not in w.texts(), 5, "the place gone")
-        wait_for(lambda: "places=Testville" in open(os.path.join(settings, "com.freebsdx.weather")).read().splitlines(), 5, "that saved")
+        wait_for(lambda: "places=Testville|Nowhere" in open(os.path.join(settings, "com.freebsdx.weather")).read().splitlines(), 5, "that saved")
+        # The taskbar's: the place chosen for the desktop. One there's nothing of yet has no
+        # weather there: the last place's stayed, as if it were this one's.
+        there = lambda: [t for t in desk.texts() if re.fullmatch(r"-?\d+°", t.strip())]
+        check(not there(), f"weather on the taskbar with no place chosen: {there()}")
+        w.press("Testville")
+        w.press("Show on the Desktop")
+        wait_for(there, 8, f"Testville's weather on the taskbar: {desk.texts()[-12:]}")
+        w.press("Nowhere")
+        w.press("Show on the Desktop")
+        wait_for(lambda: not there(), 8, f"nothing of a place not heard of: {there()}")
         w.close()
 
 
