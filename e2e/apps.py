@@ -7778,6 +7778,12 @@ def s_clipboard_history(work):
         time.sleep(0.6 * base.TIME_SCALE)
         keys(30, 47, 31)
         wait_for(lambda: saved() == long.upper(), 8, f"all of it in capitals: {len(saved())} {saved()[:30]!r}")
+        # The entry tapped is cleared: its buttons say so (nothing happened, and nothing was said).
+        toggle()
+        d.press("Clear")
+        wait_for(lambda: "No clipboard history" in d.texts(), 8, f"cleared: {d.texts()[-14:]}")
+        d.press("lower")
+        wait_for(lambda: "Tap an entry first" in d.texts(), 8, f"nothing to change: {d.texts()[-14:]}")
         c.close()
 
 
