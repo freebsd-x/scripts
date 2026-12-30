@@ -4694,6 +4694,7 @@ def s_web_selection(work):
             "<script>const s = getSelection(), $ = (id) => document.getElementById(id);"
             "const say = (w) => console.log('websel: ' + w + ' ' + [JSON.stringify(String(s)), s.type, s.anchorOffset, s.focusOffset, s.direction].join(' '));"
             "document.addEventListener('selectionchange', () => say('now'));"
+            "let no = false; onkeydown = (e) => { if (e.key === 'n') no = true, say('no more'); }; document.addEventListener('selectstart', (e) => { if (no) e.preventDefault(); });"
             "$('quote').onclick = () => { const d = document.createElement('div'); d.append(s.getRangeAt(0).cloneContents()); say('quote ' + d.textContent + ' ' + d.children.length); };"
             "$('pick').onclick = () => s.selectAllChildren($('caps'));"
             # (Nothing's loaded in this one: the page writes it.)
@@ -4760,7 +4761,12 @@ def s_web_selection(work):
             b.ptr.click(at(40), pick[1])
             says('blank "" None 0 0 none', "a press in the page")
             b.key(30, ctrl=True)
-            says('now "alpha bravo charlie\\nDELTA ECHO\\nkilo lima mike november" Range 0 24 forward', "Ctrl+A in the page: not the frame's, and a paragraph of three lines as one")
+            says('now "alpha bravo charlie\\n\\nDELTA ECHO\\n\\nkilo lima mike november" Range 0 24 forward', "Ctrl+A in the page: not the frame's, and a paragraph of three lines as one")
+            b.key(49)
+            wait_for(lambda: "no more" in s.read_log("browser"), 5, "the page's own key")
+            b.ptr.drag(at(0) + 1, line1, int(ch * 5), 0)
+            says('now "" None 0 0 none', "a drag on a page that won't have selecting: what was selected let go of, and no more")
+            check(on_screen(s, SELECTED, "sel-refused") < 50, "text is lit though the page refused it")
     finally:
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
         site.close()
