@@ -1530,7 +1530,8 @@ def s_own_desktop(work):
     screen itself, as xgreeter; a wrong password there starts nothing, a right one hands over:
     the sign-in screen ends and xsessiond starts that person's desktop with their own home,
     environment and socket, and nothing of its own. Signing out ends it and the sign-in screen
-    comes back; stopping xsessiond ends the sign-in screen. Made-up accounts, headless; in its
+    comes back, where a PIN may be used now (a wrong one refused); stopping xsessiond ends the
+    sign-in screen. Made-up accounts, headless; in its
     test mode xsessiond changes nobody's uid (everything runs as us)."""
     accts = os.path.join(work, "own-accts")
     run = os.path.join(work, "own-run")
@@ -1645,6 +1646,46 @@ def s_own_desktop(work):
         wait_for(lambda: xs().count("the sign-in screen started") == 2, 15, "the sign-in screen again")
         check("not starting it again" not in xs(), "xsessiond gave up")
         check(subprocess.run(["pgrep", "-P", str(leader)], capture_output=True).returncode != 0, "sam's desktop left processes")
+
+        # A PIN (pin.h), kept as Settings keeps it (a crypt(3) SHA-512 hash, the digits beside):
+        # the sign-in screen that came back asks for it (the password was given since xsessiond
+        # started), a wrong one starts nothing, the right one starts the desktop, no Enter.
+        pin_hash = subprocess.run(["openssl", "passwd", "-6", "-salt", "fbxpin00", "2580"],
+                                  capture_output=True, text=True, check=True).stdout.strip()
+        with open(os.path.join(accts, "pins"), "w") as f:
+            f.write(f"sam:4:{pin_hash}\n")
+        os.chmod(os.path.join(accts, "pins"), 0o600)
+        wait_for(lambda: os.path.exists(greeter_sock), 20, "the sign-in screen's socket again")
+        time.sleep(1.0 * base.TIME_SCALE)
+        d = MouseDriver(s, "xlogin", env={"XBUS_SOCKET": greeter_sock})
+        wait_for(lambda: any(t.strip() == "Sam Lee" for t in d.texts()), 10, f"Sam Lee in {d.texts()[:30]}")
+        hits = [(x, y) for x, y, l in controls() if l == "sam" or l.startswith("sam,")]
+        if hits:
+            d.ptr.click(d.ox + hits[0][0], d.oy + hits[0][1])
+            time.sleep(0.6 * base.TIME_SCALE)
+        wait_for(lambda: any(l == "Use my password instead" for *_, l in controls()), 10, "the PIN to be asked for")
+        d.type("1111")                                    # (tried at the fourth digit)
+        wait_for(lambda: any("That PIN isn't right" in t for t in d.texts()), 10, "the wrong PIN refused")
+        check(xs().count("signed in: sam") == 1, "a wrong PIN started a desktop")
+        check("a wrong PIN for sam (1 in a row)" in xs(), "xsessiond doesn't count the wrong PIN")
+        time.sleep(1.5 * base.TIME_SCALE)                 # (a second's wait after it)
+        try:
+            d.type("2580")
+        except OSError:
+            pass                                          # (it ends at the last digit)
+        wait_for(lambda: xs().count("signed in: sam") == 2, 15, "the right PIN to sign in")
+        wait_for(lambda: xs().count("sam's desktop started") == 2, 15, "sam's desktop, by PIN")
+        check("2580" not in xs() + open(greeter_log, errors="replace").read(), "the PIN is in a log")
+        try:
+            d.close()
+        except Exception:
+            pass
+        wait_for(lambda: os.path.exists(desk_sock), 20, "sam's desktop's socket again")
+        time.sleep(1.0 * base.TIME_SCALE)
+        out = subprocess.run([os.path.join(base.OUT, "xsession"), "sign-out"], env=outside,
+                             capture_output=True, text=True, timeout=10)
+        check(out.returncode == 0, f"xsession sign-out again: {out.stdout} {out.stderr}")
+        wait_for(lambda: xs().count("the sign-in screen started") == 3, 15, "the sign-in screen a third time")
         again = int(re.findall(r"the sign-in screen started \(pid (\d+)\)", xs())[-1])
     finally:
         base.SOCK = saved_sock
@@ -2603,6 +2644,15 @@ def s_accounts(work):
             def control(label):
                 st.screen()
                 block = s.read_log("settings_app").rsplit("[ui-dump] begin", 1)[1]
+                for _ in range(12):                         # (below or above the window: scrolled to)
+                    out = [int(y) for y, rest in re.findall(r"control -?\d+,(-?\d+),\d+x\d+ out [^|\n]*\|([^\n]*)", block)
+                           if rest.split("|")[-1] in (label, label + ", secure")]
+                    if not out or re.search(r"control [^\n]* in [^|\n]*\|(?:[^\n]*\|)?" + re.escape(label) + r"(?:, secure)?\n", block):
+                        break
+                    w_, h_ = st.size()
+                    st.ptr.wheel(st.ox + int(w_ * 0.6), st.oy + h_ // 2, base.WHEEL_NOTCH if out[0] > 0 else -base.WHEEL_NOTCH, 3)
+                    st.screen()
+                    block = s.read_log("settings_app").rsplit("[ui-dump] begin", 1)[1]
                 for x, y, w, h, rest in re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in [^|\n]*\|([^\n]*)", block):
                     if rest.split("|")[-1] in (label, label + ", secure"):   # (a password field says so)
                         return int(x) + int(w) // 2, int(y) + int(h) // 2
@@ -2746,6 +2796,184 @@ def s_accounts(work):
     finally:
         del os.environ["FBX_ACCOUNTS_ETC"]
         del os.environ["FBX_FACES_DIR"]
+
+
+def s_pin(work):
+    """Signing in with a PIN, step 1 (pin.h), through a test copy of the root service on
+    made-up accounts: set in Settings > Accounts with the password first (a wrong one sets
+    nothing), kept as a slow hash; the lock screen asks for it and unlocks once its digits are
+    in, with no Enter; a wrong one says so; after xsessiond starts again the password is asked
+    for, saying why, and takes over; five wrong PINs and it's the password again. The account
+    has this user's own login (the lock service names the person by it), in a test folder."""
+    import pwd
+    me = pwd.getpwuid(os.getuid()).pw_name
+    accts = os.path.join(work, "accounts")
+    etc = os.path.join(accts, "etc")
+    os.makedirs(etc, exist_ok=True)
+    os.makedirs(os.path.join(accts, "dev"), exist_ok=True)
+    os.environ["FBX_ACCOUNTS_ETC"] = etc
+    os.environ["FBX_FACES_DIR"] = os.path.join(accts, "faces")
+    os.environ["FBX_UI_DUMP"] = "1"                        # (what the lock screen shows)
+    pins = os.path.join(accts, "pins")
+    LOCK, IDLE, HOLD = "com.freebsdx.Lock", "com.freebsdx.Idle", 2
+    config = "screenlock.enabled=1\nscreenlock.timeout=6\nscreen.timeout_secs=600\n"
+    try:
+        with Session(work, "pin", strict=True, config=config) as s:
+            holder = connect()
+            holder.send(xbus_msg(IDLE, HOLD))               # (no lock till Settings is done)
+            uid = os.getuid()
+            with open(os.path.join(etc, "master.passwd"), "w") as f:
+                f.write("root:*:0:0::0:0:Charlie &:/root:/bin/sh\n"
+                        f"{me}:*:{uid}:{uid}::0:0:Sam Lee:{s.home}:/bin/sh\n")
+            os.chmod(os.path.join(etc, "master.passwd"), 0o600)
+            with open(os.path.join(etc, "group"), "w") as f:
+                f.write(f"wheel:*:0:root,{me}\n{me}:*:{uid}:\n")
+            subprocess.run(["/usr/sbin/pwd_mkdb", "-d", etc, "-p", os.path.join(etc, "master.passwd")], check=True)
+            subprocess.run(["/usr/sbin/pw", "-V", etc, "usermod", me, "-h", "0"], input=b"old-secret\n", check=True)
+            root_env = dict(XSESSIOND_COMPOSITOR=os.path.realpath(os.path.join(base.OUT, "freebsdx")),
+                            XSESSIOND_ACCOUNTS=accts, XSESSIOND_FAKE_VT=os.path.join(accts, "vt.log"),
+                            XSESSIOND_DEV_PREFIX=accts + "/dev/")
+            root = s.start("xsessiond", [os.path.join(base.OUT, "xsessiond")], **root_env)
+            wait_for(lambda: os.path.exists(os.path.join(s.runtime, "no-xsessiond")), 10, "the test root service")
+            log = lambda: s.read_log("compositor")
+
+            # ── Settings > Accounts > PIN ──
+            st = MouseDriver(s, "settings_app")
+
+            def shows(what, secs=8):
+                is_it = what if callable(what) else (lambda t: t.strip() == what)
+                wait_for(lambda: any(is_it(t) for t in st.texts()), secs, f"{what!r} in {st.texts()[:60]}")
+
+            def control(label):
+                st.screen()
+                block = s.read_log("settings_app").rsplit("[ui-dump] begin", 1)[1]
+                for _ in range(12):                         # (below or above the window: scrolled to)
+                    out = [int(y) for y, rest in re.findall(r"control -?\d+,(-?\d+),\d+x\d+ out [^|\n]*\|([^\n]*)", block)
+                           if rest.split("|")[-1] in (label, label + ", secure")]
+                    if not out or re.search(r"control [^\n]* in [^|\n]*\|(?:[^\n]*\|)?" + re.escape(label) + r"(?:, secure)?\n", block):
+                        break
+                    w_, h_ = st.size()
+                    st.ptr.wheel(st.ox + int(w_ * 0.6), st.oy + h_ // 2, base.WHEEL_NOTCH if out[0] > 0 else -base.WHEEL_NOTCH, 3)
+                    st.screen()
+                    block = s.read_log("settings_app").rsplit("[ui-dump] begin", 1)[1]
+                for x, y, w, h, rest in re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in [^|\n]*\|([^\n]*)", block):
+                    if rest.split("|")[-1] in (label, label + ", secure"):
+                        return int(x) + int(w) // 2, int(y) + int(h) // 2
+                raise Failed(f"no control {label}: " + str(re.findall(r"\|([^|\n]*)\n", block)[:80]))
+
+            def press(label):
+                x, y = control(label)
+                st.ptr.click(st.ox + x, st.oy + y)
+                time.sleep(0.5 * base.TIME_SCALE)
+
+            def fill(label, what):
+                press(label)
+                st.type(what)
+                time.sleep(0.3 * base.TIME_SCALE)
+
+            hits = [(x, y) for x, y, t in st.screen() if t == "Accounts" and x < 270]
+            check(hits, f"Accounts isn't at the left: {st.texts()[:40]}")
+            st.ptr.click(st.ox + hits[0][0] + 20, st.oy + hits[0][1] + 8)
+            shows("You have no PIN.")
+            fill("Your password", "wrong")
+            fill("New PIN, 4 to 12 digits", "482915")
+            fill("New PIN again", "482915")
+            press("Set Up PIN")
+            shows("Your password isn't right.", 12)
+            check(not os.path.exists(pins), "a wrong password set a PIN")
+            def refill(label, what):                        # (a refused try keeps what was typed)
+                press(label)
+                for _ in range(14):
+                    st.key(14)                              # (Backspace)
+                st.type(what)
+                time.sleep(0.3 * base.TIME_SCALE)
+            refill("Your password", "old-secret")
+            refill("New PIN, 4 to 12 digits", "48a9")
+            refill("New PIN again", "48a9")
+            press("Set Up PIN")
+            shows("A PIN is 4 to 12 digits.")
+            for label in ("New PIN, 4 to 12 digits", "New PIN again"):
+                refill(label, "482915")
+            press("Set Up PIN")
+            shows("Your PIN has been set.", 12)
+            shows("You have a PIN.")
+            kept = open(pins).read()
+            check(re.fullmatch(re.escape(me) + r":6:\$6\$rounds=100000\$[./0-9A-Za-z]{16}\$[./0-9A-Za-z]{86}\n", kept), f"the PIN is kept as {kept!r}")
+            check(os.stat(pins).st_mode & 0o077 == 0, "others can read the PINs")
+            st.close()
+
+            # ── The lock screen ──
+            def lock_now(n):
+                wait_for(lambda: log().count("Lock screen registered") >= n, 20, f"lock screen {n}")
+                time.sleep(1.0 * base.TIME_SCALE)
+
+            def seen():
+                n = log().count("[ui-dump] end")
+                kill_session(re.escape(os.path.basename(base.OUT)) + "/lockscreen|^lockscreen", signal.SIGUSR1)
+                wait_for(lambda: log().count("[ui-dump] end") > n, 5, "what the lock screen shows")
+                block = log().rsplit("[ui-dump] begin", 1)[1].split("[ui-dump] end")[0]
+                return [m.group(3) for m in re.finditer(r"\[ui-dump\] (-?\d+),(-?\d+) (.*)", block)]
+
+            def key(code, ch=""):
+                c = connect()
+                for state in (1, 0):
+                    c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, code, state, 0, ord(ch) if ch else 0)))
+                    time.sleep(0.08 * base.TIME_SCALE)
+                c.close()
+                time.sleep(0.15 * base.TIME_SCALE)
+
+            DIGIT = {"1": 2, "2": 3, "3": 4, "4": 5, "5": 6, "6": 7, "7": 8, "8": 9, "9": 10, "0": 11}
+
+            def digits(text):
+                for ch in text:
+                    key(DIGIT[ch], ch)
+
+            def text_of(word, secs=8):
+                wait_for(lambda: any(word in t for t in seen()), secs, f"{word!r} on the lock screen")
+
+            holder.close()                                  # the idle lock may come now
+            lock_now(1)
+            key(28)                                         # (Enter lifts it, typing nothing)
+            text_of("Use my password instead")
+            digits("111111")                                # wrong: tried at the sixth, no Enter
+            text_of("That PIN isn't right")
+            check(log().count("Screen unlocked") == 0, "a wrong PIN unlocked it")
+            time.sleep(1.5 * base.TIME_SCALE)               # (the second waits a second)
+            digits("482915")
+            wait_for(lambda: "Screen unlocked (PIN)" in log(), 10, "the right PIN to unlock")
+
+            # ── xsessiond starts again: the password first, saying why ──
+            root.terminate()
+            root.wait(10)
+            os.unlink(os.path.join(s.runtime, "no-xsessiond")) if os.path.exists(os.path.join(s.runtime, "no-xsessiond")) else None
+            root = s.start("xsessiond-again", [os.path.join(base.OUT, "xsessiond")], **root_env)
+            wait_for(lambda: os.path.exists(os.path.join(s.runtime, "no-xsessiond")), 10, "the test root service again")
+            lock_now(2)
+            key(28)
+            text_of("Your password is needed after a restart.")
+            check(not any("Use my password instead" in t or "Use my PIN instead" in t for t in seen()), "the PIN is offered after a restart")
+            for ch in "old-secret":
+                code = {"o": 24, "l": 38, "d": 32, "-": 12, "s": 31, "e": 18, "c": 46, "r": 19, "t": 20}[ch]
+                key(code, ch)
+            key(28)
+            wait_for(lambda: log().count("Screen unlocked") == 2, 15, "the password to unlock after the restart")
+
+            # ── Five wrong ones: the password again ──
+            lock_now(3)
+            digits("000000")                                # typed on the curtain: its first digit lifts it
+            text_of("That PIN isn't right")                 # (and isn't lost: all six were tried)
+            check(any("Use my password instead" in t for t in seen()), "no PIN asked for after the password")
+            time.sleep(1.8 * base.TIME_SCALE)
+            for wait in (2, 4, 8, 0):
+                digits("000000")
+                time.sleep((wait + 0.8) * base.TIME_SCALE)
+            text_of("Too many wrong PINs. Enter your password.")
+            check(log().count("Screen unlocked") == 2, "a wrong PIN unlocked it")
+            check("a wrong PIN for " + me + " (5 in a row)" in s.read_log("xsessiond-again"), "xsessiond doesn't count them")
+            check("482915" not in s.read_log("xsessiond") + s.read_log("xsessiond-again") + log(), "the PIN is in a log")
+    finally:
+        for k in ("FBX_ACCOUNTS_ETC", "FBX_FACES_DIR", "FBX_UI_DUMP"):
+            os.environ.pop(k, None)
 
 
 def _nt_hash(password):
