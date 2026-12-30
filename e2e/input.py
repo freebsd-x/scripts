@@ -425,7 +425,7 @@ def s_hanja(work):
 
 def s_ctrl_space(work):
     """Ctrl+Space switches the text being typed between English and Korean, as the Hangul
-    key does: a, then 한 (g k s), then b again, in Text Editor."""
+    key does: a, then 한 (g k s), then b again, in Text Editor. And 있, with Shift."""
     with Session(work, "ctrl-space") as s:
         s.shell()
         ed = AppDriver(s, "texteditor")
@@ -437,6 +437,14 @@ def s_ctrl_space(work):
         ed.key(48, "b")
         wait_for(lambda: any("a\ud55cb" in t for t in ed.texts()), 10, "a한b in the text")
         check(s.read_log("compositor").count("[ime] Toggled") == 2, "Ctrl+Space didn't toggle twice")
+        # Shift's own press, as a keyboard sends it, doesn't end the syllable: 있, not 이ㅆ.
+        ed.key(57, " ", ctrl=True)
+        ed.key(32, "d")
+        ed.key(38, "l")
+        ed.key(42, shift=True)
+        ed.key(20, "T", shift=True)
+        ed.key(57, " ", ctrl=True)
+        wait_for(lambda: any("b있" in t for t in ed.texts()), 10, f"있 typed with Shift: {ed.texts()[:12]}")
         ed.close()
 
 

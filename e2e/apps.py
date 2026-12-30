@@ -256,6 +256,19 @@ def s_archive(work):
             check(z.testzip() is None and "trip/photos/one.txt" in z.namelist(), f"the new zip holds {z.namelist()}")
         check(not [n for d, ds, fs in os.walk(home) for n in ds + fs if n.startswith(".fbx-")], "something half done was left behind")
 
+    # What was done is told in the desktop's language.
+    korean = os.path.join(work, "archive-korean", "home")
+    os.makedirs(korean, exist_ok=True)
+    shutil.copy(os.path.join(home, "Trip.zip"), korean)
+    with open(os.path.join(korean, ".freebsdx-locale"), "w") as f:
+        f.write("ko_KR.UTF-8\n")
+    with Session(work, "archive-korean") as s:
+        a = MouseDriver(s, "archive", "--open", os.path.join(korean, "Trip.zip"), env={"FBX_LOCALE": "ko_KR.UTF-8"})
+        shows(a, "photos", "the archive on a Korean desktop")
+        a.press("여기에 풀기")
+        shows(a, "압축을 풀었습니다.", "in Korean, that it's extracted")
+        a.close()
+
 
 def s_weather(work):
     """Weather shows the last report of a place it can't ask about now, hours, days and either
