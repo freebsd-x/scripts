@@ -2699,7 +2699,7 @@ def s_viewers(work):
         shows(v, "Save the changes to Beach 2.png?", "the question before the slideshow")
         v.press("Don't Save")
         wait_for(held, 5, "the slideshow to keep the screen on")
-        titled("Beach 2 edited.png")
+        titled("Beach 10.png")                                    # (the copy, by its name, is before the one it's of)
         check(not any("Save the changes" in t for t in v.texts()), f"asked again: {v.texts()[:40]}")
         v.key(1)                                                  # Esc
         wait_for(lambda: not held(), 5, "the screen left to itself again")
