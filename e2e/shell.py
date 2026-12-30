@@ -2749,12 +2749,14 @@ def s_sharing(work):
             with socket.socket() as probe:                  # (a port nobody has)
                 probe.bind(("127.0.0.1", 0))
                 port = probe.getsockname()[1]
+            mport = port + 1                                 # (the announcer's: mDNS, then WS-Discovery, its HTTP)
             s.start("xsessiond", [os.path.join(base.OUT, "xsessiond")],
                     XSESSIOND_COMPOSITOR=os.path.realpath(os.path.join(base.OUT, "freebsdx")),
                     XSESSIOND_ACCOUNTS=accts, XSESSIOND_FAKE_VT=os.path.join(accts, "vt.log"),
                     XSESSIOND_DEV_PREFIX=accts + "/dev/", XSESSIOND_SHARING=listed,
                     XSESSIOND_SHARING_PASSWORDS=passwords, XSESSIOND_XSMBD=os.path.join(base.OUT, "xsmbd"),
-                    XSESSIOND_SHARING_PORT=str(port))
+                    XSESSIOND_SHARING_PORT=str(port), XSESSIOND_XANNOUNCE=os.path.join(base.OUT, "xannounce"),
+                    XSESSIOND_MDNS_PORT=str(mport))
             wait_for(lambda: os.path.exists(os.path.join(s.runtime, "no-xsessiond")), 10, "the test root service")
 
             def answers():
@@ -2763,25 +2765,52 @@ def s_sharing(work):
                     return c.connect_ex(("127.0.0.1", port)) == 0
             check(not answers(), "the port is open with nothing shared")
 
+            def announced():
+                """Whether the announcer answers: mDNS for _smb._tcp, a WS-Discovery Probe, LLMNR for its bare name."""
+                q = struct.pack(">6H", 5, 0, 1, 0, 0, 0) + b"".join(bytes([len(l)]) + l for l in (b"_smb", b"_tcp", b"local")) + b"\0" + struct.pack(">HH", 12, 1)
+                probe = ('<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope" xmlns:wsa="http://schemas.xmlsoap.org/ws/2004/08/addressing" '
+                         'xmlns:wsd="http://schemas.xmlsoap.org/ws/2005/04/discovery"><soap:Header><wsa:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe'
+                         '</wsa:Action><wsa:MessageID>urn:uuid:%s</wsa:MessageID></soap:Header><soap:Body><wsd:Probe><wsd:Types>wsdp:Device</wsd:Types>'
+                         '</wsd:Probe></soap:Body></soap:Envelope>' % os.urandom(16).hex()).encode()
+                name = socket.gethostname().split(".")[0].encode()
+                bare = struct.pack(">6H", 6, 0, 1, 0, 0, 0) + bytes([len(name)]) + name + b"\0" + struct.pack(">HH", 1, 1)
+                got = []
+                for what, at in ((q, mport), (probe, mport + 1), (bare, mport + 3)):
+                    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as u:
+                        u.settimeout(0.5)
+                        u.sendto(what, ("127.0.0.1", at))
+                        try:
+                            got.append(u.recv(8192))
+                        except OSError:
+                            got.append(b"")
+                return got
+            check(announced() == [b"", b"", b""], "announced with nothing shared")
+
             # Files: Share… on a folder of one's own.
             f = MouseDriver(s, "files")
             wait_for(lambda: "Photos" in f.texts(), 8, f"Photos in {f.texts()[:30]}")
-            x, y = f.where("Photos")
-            f.ptr.to(x, y)
-            time.sleep(0.2)
-            for down in (1, 0):
-                f.ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT,
-                                      struct.pack(INPUT_FMT, INPUT_MOUSE_BUTTON, 273, down, 0, 0)))
-                time.sleep(0.1)
-            time.sleep(0.4 * base.TIME_SCALE)
-            f.press("Share…")
-            wait_for(lambda: "Share “Photos”" in f.texts(), 8, f"the Share card: {f.texts()[:30]}")
+            def share_card():
+                x, y = f.where("Photos")
+                f.ptr.to(x, y)
+                time.sleep(0.2)
+                for down in (1, 0):
+                    f.ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT,
+                                          struct.pack(INPUT_FMT, INPUT_MOUSE_BUTTON, 273, down, 0, 0)))
+                    time.sleep(0.1)
+                time.sleep(0.4 * base.TIME_SCALE)
+                f.press("Share…")
+                wait_for(lambda: "Share “Photos”" in f.texts(), 8, f"the Share card: {f.texts()[:30]}")
+            share_card()
             f.press("Share")
             wait_for(lambda: any("is shared as Photos" in t for t in f.texts()), 12, f"shared: {f.texts()[:30]}")
             got = open(listed).read()
             check(got == f"owner\t{uid}\nshare\tPhotos\tro\t{os.path.realpath(os.path.join(s.home, 'Photos'))}\n",
                   f"the sharing list is {got!r}")
             wait_for(answers, 5, "the port to be open")
+            wait_for(lambda: all(announced()), 5, "the announcer to answer")
+            m, w, bare = announced()
+            check(b"_smb" in m and b"ProbeMatch" in w and b"pub:Computer" in w and bare.endswith(socket.inet_aton("127.0.0.1")),
+                  f"what's announced: {m!r} {w[:300]!r} {bare!r}")
 
             # Another computer (Samba's own client) opens it with the sharing password.
             client = shutil.which("smbclient")
@@ -2797,6 +2826,23 @@ def s_sharing(work):
                 r = run("sam%share horse", f"put {os.path.join(work, 'new.txt')} new.txt")
                 check("ACCESS_DENIED" in r.stdout + r.stderr, f"a read-only folder took a file: {r.stdout[-200:]!r}")
                 check(not os.path.exists(os.path.join(s.home, "Photos", "new.txt")), "the file is there")
+
+                # Another person with a sharing password opens it too, until it's Sam's alone.
+                with open(passwords, "a") as pf:
+                    pf.write("alex:" + _nt_hash("alex horse") + "\n")
+                check("a cat" in run("alex%alex horse", "get cat.txt /dev/stdout").stdout, "alex can't open a folder for everyone")
+                share_card()
+                box = [c for c in controls(f) if c[6] == "Only I can open it"]
+                check(box, f"no 'Only I can open it' box: {controls(f)}")
+                f.ptr.click(f.ox + box[0][0] + box[0][2] // 2, f.oy + box[0][1] + box[0][3] // 2)
+                time.sleep(0.3 * base.TIME_SCALE)
+                f.press("Save")
+                wait_for(lambda: any("is shared as Photos" in t for t in f.texts()), 12, f"saved: {f.texts()[:30]}")
+                got = open(listed).read()
+                check(got.endswith("/Photos\tmine\n"), f"the sharing list is {got!r}")
+                r = run("alex%alex horse", "get cat.txt /dev/stdout")
+                check("a cat" not in r.stdout and "ACCESS_DENIED" in r.stdout + r.stderr, f"alex opened Sam's own folder: {r.stdout[-200:]!r} {r.stderr[-200:]!r}")
+                check("a cat" in run("sam%share horse", "get cat.txt /dev/stdout").stdout, "Sam can't open their own folder")
             else:
                 print("    (no smbclient: the folder isn't opened from another computer here)", flush=True)
             f.close()
@@ -2807,10 +2853,13 @@ def s_sharing(work):
             check(hits, f"Sharing isn't at the left: {st.texts()[:40]}")
             st.ptr.click(st.ox + hits[0][0] + 20, st.oy + hits[0][1] + 8)
             wait_for(lambda: "Photos" in st.texts(), 8, f"Photos in Settings: {st.texts()[:40]}")
+            if client:
+                check(any("Only you" in t for t in st.texts()), f"Settings doesn't say it's Sam's alone: {st.texts()[:40]}")
             st.press("Stop Sharing")
             wait_for(lambda: "No folders are shared" in st.texts(), 12, f"stopped: {st.texts()[:40]}")
             check(open(listed).read() == "", f"still listed: {open(listed).read()!r}")
             wait_for(lambda: not answers(), 5, "the port to be closed")
+            check(announced() == [b"", b"", b""], "still announced once stopped")
             for name in ("compositor", "xsessiond", "settings_app", "files"):
                 check("share horse" not in s.read_log(name), f"the sharing password is in {name}'s log")
             st.close()
