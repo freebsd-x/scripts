@@ -5546,6 +5546,70 @@ def s_web_sliders(work):
         os.environ.pop("FBX_TEST_WEB_LOCAL", None)
 
 
+def s_web_several(work):
+    """Several files for a page at once, in the desktop's own window: only the kinds it takes are
+    listed, a click marks one or takes the mark off, marks stay in another folder, and the page
+    gets those files and no others."""
+    FIELD, READY = (240, 220, 160), (230, 60, 160)
+    page = (f"<!doctype html><body style='margin:0;background:#fff'><div style='height:20px;background:rgb{READY}'></div>"
+            f"<input type=file id=f multiple accept='image/*' style='display:block;border:0;width:300px;height:40px;margin:20px 40px;background:rgb{FIELD}'>"
+            "<script>f.onchange = async () => console.log('several: ' + (await Promise.all([...f.files].map(async (x) => x.name + '=' + (await x.text())))).join(' '));</script>").encode()
+    site = FakeWebServer(extra={"/several": ("text/html", page)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-several") as s:
+            os.makedirs(os.path.join(s.home, "more"), exist_ok=True)
+            for name in ("one.png", "two.png", "words.txt", "more/three.jpg", "more/four.png"):
+                with open(os.path.join(s.home, name), "w") as f: f.write("in " + name)
+            sh = MouseDriver(s, "xshell")
+            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            b = MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/several")
+            said = lambda: re.findall(r"several: ([^\n]*)", s.read_log("browser"))
+            wait_for(lambda: on_screen(s, READY, "several") > 1000, 25, "the page")
+            time.sleep(1.0 * base.TIME_SCALE)
+            x, y = centre_of(s, FIELD, "several-field")
+            shown = lambda name: any(t.strip() == name for t in sh.texts())
+            def ask():
+                b.ptr.click(x - 100, y)
+                wait_for(lambda: shown("one.png") and shown("two.png"), 10, "the pictures in the window")
+                time.sleep(0.5 * base.TIME_SCALE)
+            ask()
+            check(not shown("words.txt"), "a text file listed among the pictures")
+            sh.press("Show all files")
+            wait_for(lambda: shown("words.txt"), 5, "every file")
+            sh.press("one.png")
+            sh.press("two.png")
+            wait_for(lambda: shown("2 files chosen"), 5, "two marked")
+            sh.press("two.png")
+            wait_for(lambda: not shown("2 files chosen"), 5, "a mark taken off")
+            sh.press("more/")
+            wait_for(lambda: shown("three.jpg"), 5, "the other folder")
+            sh.press("three.jpg")
+            wait_for(lambda: shown("2 files chosen"), 5, "one marked in each folder")
+            time.sleep(0.5 * base.TIME_SCALE)
+            on_screen(s, READY, "several-window")            # (a picture of it, kept with the logs)
+            sh.press("Open")
+            wait_for(lambda: said(), 10, "the page to have them")
+            check(said() == ["one.png=in one.png three.jpg=in more/three.jpg"], f"the page got {said()}")
+            ask()                                            # nothing marked from the time before
+            check(not shown("one.png=") and not any("chosen" in t for t in sh.texts()), f"marks left over: {sh.texts()[-12:]}")
+            sh.press("two.png")
+            sh.press("Open")
+            wait_for(lambda: len(said()) == 2, 10, "one alone")
+            check(said()[1] == "two.png=in two.png", f"the page got {said()[1]}")
+            ask()
+            sh.open("one.png")                               # a double click: that one it is
+            wait_for(lambda: len(said()) == 3, 10, f"a double click to open it: {sh.texts()[-12:]}")
+            check(said()[2] == "one.png=in one.png", f"the page got {said()[2]}")
+            ask()
+            sh.press("Cancel")
+            time.sleep(1.0 * base.TIME_SCALE)
+            check(len(said()) == 3, f"cancelled, and yet: {said()}")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_web_files(work):
     """A page's file buttons: one of its own that a script presses, and a plain one in a form. The person picks in the
     desktop's picker; the page gets that file and sends it, by a script and by the form, byte for byte. Nothing's asked for
