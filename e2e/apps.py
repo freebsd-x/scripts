@@ -322,6 +322,9 @@ def s_clock(work):
         c.type("lond")
         c.press("London, United Kingdom")
         shows(c, "United Kingdom  ·", "London's time")
+        # (12 hours, unless changed: here with its seconds, London without)
+        for form in (r"\d{1,2}:\d\d:\d\d [AP]M", r"\d{1,2}:\d\d [AP]M"):
+            wait_for(lambda: any(re.fullmatch(form, t) for t in c.texts()), 5, f"the time as the user has the clock: {c.texts()[:20]}")
         c.press("Alarms")
         c.press("New Alarm")
         shows(c, "Once", "the new alarm")
@@ -5885,7 +5888,7 @@ def s_assistant_clock(work):
             # Don't Allow: nothing set, and said at once.
             focus()
             ask("gym alarm")
-            wait_for(lambda: shows(clock, "Another app asks Clock to set an alarm for 07:30, Weekdays (“Gym”)."), 15,
+            wait_for(lambda: shows(clock, "Another app asks Clock to set an alarm for 7:30 AM, Weekdays (“Gym”)."), 15,
                      f"the alarm question ({clock.texts()[:8]})")
             clock.press("Don't Allow")
             wait_for(lambda: len(server.tool_results) >= 3, 6, "Don't Allow to reach the Assistant at once")
@@ -5907,7 +5910,7 @@ def s_assistant_clock(work):
             wait_for(lambda: not session_pids("clock", exact=True), 8, "it to close")
             time.sleep(1.0 * base.TIME_SCALE)                        # (its window to go too)
             clock = MouseDriver(s, "clock", "--open", args[0].split("--open ", 1)[1].strip())
-            wait_for(lambda: shows(clock, "set an alarm for 07:30, Weekdays"), 10, "the question at start")
+            wait_for(lambda: shows(clock, "set an alarm for 7:30 AM, Weekdays"), 10, "the question at start")
             clock.press("Allow")
             check(result(5, "Allow").startswith("Alarm set for 07:30 (weekdays), Gym."), f"said {server.tool_results[4]!r}")
             focus()
