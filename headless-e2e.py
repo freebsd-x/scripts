@@ -214,6 +214,8 @@ SCENARIOS = {
     "windows-lines": s_windows_lines,
     "find-case": s_find_case,
     "quick-note": s_quick_note,
+    "save-over": s_save_over,
+    "new-app": s_new_app,
     "files-manage": s_files_manage,
     "trash-counted": s_trash_counted,
     "files-path": s_files_path,

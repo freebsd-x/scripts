@@ -7295,6 +7295,104 @@ def s_long_save_names(work):
         wait_for(lambda: os.path.exists(short) and open(short).read() == "hello", 8, "a shorter one saved")
 
 
+def s_new_app(work):
+    """An app installed while the desktop runs (App Manager, from its folder) is in Start and in
+    the search at once, with its icon, and opens; uninstalled, it's gone from both."""
+    src = os.path.join(work, "new-app-src", "Pebble.xapp")
+    os.makedirs(os.path.join(src, "Resources"))
+    with open(os.path.join(src, "manifest.json"), "w") as f:
+        f.write('{"name": "Pebble", "identifier": "org.example.pebble", "version": "1.0", "executable": "run"}')
+    with open(os.path.join(src, "Resources", "icon.svg"), "w") as f:
+        f.write('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect x="0" y="0" width="32" height="32" fill="#ff00ff"/></svg>')
+    ran = os.path.join(work, "new-app-src", "ran")
+    with open(os.path.join(src, "run"), "w") as f:
+        f.write(f"#!/bin/sh\necho $XAPP_ID >> {ran}\nexec sleep 60\n")
+    os.chmod(os.path.join(src, "run"), 0o755)
+    with Session(work, "new-app", strict=True) as s:
+        d = MouseDriver(s, "xshell")
+        installed = data_of(s.home, "apps", "Pebble.xapp")
+
+        def searched(what):
+            d.ptr._inject(6, 0, 0)                                 # Super+Space
+            time.sleep(0.6 * base.TIME_SCALE)
+            d.type(what)
+            time.sleep(1.0 * base.TIME_SCALE)
+            return [t.strip() for t in d.texts()]
+
+        check("Pebble" not in searched("pebb"), "there before it's installed")
+        d.key(1)
+        m = MouseDriver(s, "appmanager")
+        m.press("/path/to/App.xpkg")
+        m.type(src)
+        m.press("Install")
+        wait_for(lambda: os.path.isdir(installed), 10, f"it installed: {m.texts()[-12:]}")
+        time.sleep(1.0 * base.TIME_SCALE)
+        m.close()
+
+        wait_for(lambda: "Pebble" in searched("pebb") or d.key(1), 12, "it in the search")
+        d.enter()
+        wait_for(lambda: os.path.exists(ran), 8, "it opened")
+        check(open(ran).read().split()[0] == "org.example.pebble", "opened without its identifier")
+        check("the launcher refused" not in s.read_log("xshell"), "the launcher refused it")
+        m = MouseDriver(s, "appmanager")
+        def remove():
+            m.screen()
+            block = s.read_log("appmanager").rsplit("[ui-dump] begin", 1)[1]
+            return re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in [^\n]*\|Remove Pebble\n", block)
+        wait_for(remove, 8, f"its Remove: {m.texts()[-12:]}")
+        x, y, w, h = map(int, remove()[0])
+        m.ptr.click(m.ox + x + w // 2, m.oy + y + h // 2)
+        wait_for(lambda: "Uninstall Pebble?" in m.texts(), 6, "the question")
+        x, y = [(x, y) for x, y, t in m.screen() if t == "Remove"][-1]   # (the question's, over the row's)
+        m.ptr.click(m.ox + x + 5, m.oy + y + 6)
+        wait_for(lambda: not os.path.exists(installed), 10, "it uninstalled")
+        time.sleep(1.0 * base.TIME_SCALE)
+        m.close()
+        check("Pebble" not in searched("pebb"), "still in the search")
+        d.key(1)
+
+
+def s_save_over(work):
+    """The save window lists names as Files does (file2 before file10, "apple" before "Zoo"). A file
+    clicked in it gives its name, and is replaced only when that's said once more, also when the
+    name was typed already."""
+    with Session(work, "save-over", strict=True) as s:
+        d = MouseDriver(s, "xshell")
+        for name in ("Zoo.txt", "apple.txt", "file10.txt", "file2.txt"):
+            with open(os.path.join(s.home, name), "w") as f: f.write("old " + name)
+        now = lambda name: open(os.path.join(s.home, name)).read()
+        saving = lambda: "600x520@" in (re.findall(r"Input region: (.*)", s.read_log("compositor")) or [""])[-1]
+        ed = MouseDriver(s, "texteditor")
+        ed.type("hello")
+        ed.key(31, ctrl=True)
+        wait_for(saving, 10, "where to save it")
+        rows = lambda: sorted((y, x, t) for x, y, t in d.screen() if t.endswith(".txt"))
+        wait_for(lambda: len(rows()) >= 4, 8, f"the four files: {d.texts()[-14:]}")
+        names = [t for _, _, t in rows() if t in ("Zoo.txt", "apple.txt", "file10.txt", "file2.txt")][:4]
+        check(names == ["apple.txt", "file2.txt", "file10.txt", "Zoo.txt"], f"in Files' order, not {names}")
+        time.sleep(0.5 * base.TIME_SCALE)
+        ed.key(30, ctrl=True)
+        ed.type("file2.txt")
+        def click(name):
+            y, x, _ = next(r for r in rows() if r[2] == name)
+            d.ptr.click(d.ox + x + 5, d.oy + y + 6)
+            time.sleep(0.5 * base.TIME_SCALE)
+        asked = lambda: any("exists. Press Save again" in t for t in d.texts())
+        click("file2.txt")
+        d.press("Save")
+        wait_for(asked, 6, f"to be asked: {d.texts()[-12:]}")
+        check(saving() and now("file2.txt") == "old file2.txt", f"replaced without asking: {now('file2.txt')!r}")
+        click("apple.txt")                                         # another one: its name, and asked again
+        check(not asked(), "still asking about the other")
+        d.press("Save")
+        wait_for(asked, 6, f"to be asked about apple.txt: {d.texts()[-12:]}")
+        check(now("apple.txt") == "old apple.txt", "replaced without asking")
+        d.press("Save")
+        wait_for(lambda: now("apple.txt") == "hello", 8, "the one chosen replaced, asked for twice")
+        check(now("file2.txt") == "old file2.txt", "and the other left as it was")
+        ed.close()
+
+
 def s_clipboard_history(work):
     """Super+V: the texts copied in an app (the Text Editor), each once, the latest first."""
     with Session(work, "clipboard-history") as s:
