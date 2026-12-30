@@ -679,16 +679,24 @@ def s_sandbox_audit(work):
         for name, trace in itertools.chain.from_iterable(run(apps[i:i + 4]) for i in range(0, len(apps), 4)):
             dump = subprocess.run(["kdump", "-H", "-f", trace, "-t", "cnp"], capture_output=True, text=True, errors="replace").stdout
             os.unlink(trace)
-            inside, last = False, {}                       # (the file each thread named last: they take turns)
+            # The file each thread named last, since the sandbox began: they take turns. A name
+            # from before it isn't what a later refusal was about (a call naming no file, say),
+            # so then the refusal is told as kdump has it.
+            inside, last = False, {}
             for line in dump.splitlines():
                 if "CALL" in line and "cap_enter" in line:
                     inside = True
+                    last.clear()
                 thread = (line.split(None, 2) + ["", ""])[1]
                 m = re.search(r'NAMI\s+"(.*)"', line)
                 if m:
                     last[thread] = m.group(1)
+                elif " CALL " in line and inside:
+                    last.pop(thread, None)                 # (a new call: the name was the last one's)
+                    last[thread + "call"] = line.split(" CALL ", 1)[1].strip()
                 elif inside and " CAP " in line and (file := last.get(thread, "")) not in probes and not any(h in file for h in harmless):
-                    denied.append(f"{name}: {file or line.strip()}")
+                    what = file or last.get(thread + "call", "") or line.split(" CAP ", 1)[1].strip()
+                    denied.append(f"{name}: {what}")
             audited += 1
         check(audited >= 20, f"only {audited} apps audited")
         check(not denied, f"refused by the sandbox: {sorted(set(denied))[:12]}")
