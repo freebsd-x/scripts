@@ -1421,6 +1421,8 @@ def s_widgets(work):
             has(name)
         has("Processor")
         wait_for(lambda: any(re.fullmatch(r"\d+%", t.strip()) for t in sh.texts()), 10, f"a percentage: {sh.texts()[-80:]}")
+        # Each of the computer's readings, the disk's too: a dash is one that isn't known.
+        hasnt("\u2014")
         has("sunset.png")
         has("Nothing playing")
         has("New note")
