@@ -245,6 +245,7 @@ SCENARIOS = {
     "terminal-tabs": s_terminal_tabs,
     "terminal-paste": s_terminal_paste,
     "terminal-clipboard": s_terminal_clipboard,
+    "terminal-drag-scroll": s_terminal_drag_scroll,
     "terminal-font": s_terminal_font,
     "vkb-korean": s_vkb_korean,
     "start-quick": s_start_quick,

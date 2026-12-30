@@ -3205,6 +3205,48 @@ def s_terminal_paste(work):
             os.environ["SHELL"] = saved_shell
 
 
+def s_terminal_drag_scroll(work):
+    """A selection dragged above the Terminal's first line brings the earlier ones down under
+    it, for as long as it's held there; let go, it stops, and it's all selected."""
+    saved_shell = os.environ.get("SHELL")
+    os.environ["SHELL"] = "/bin/sh"
+    try:
+        with Session(work, "terminal-drag-scroll") as s:
+            t = MouseDriver(s, "terminal")
+            numbers = lambda: [int(m.group(1)) for _, _, x in t.screen() if (m := re.fullmatch(r"line(\d+)", x.strip()))]
+            t.type("seq -f line%g 1 300")
+            t.enter()
+            wait_for(lambda: 300 in numbers(), 6, f"300 lines: {numbers()[-5:]}")
+            first = min(numbers())
+            x, y = [(x, y) for x, y, what in t.screen() if what.strip() == "line295"][-1]
+            top = min(y for _, y, what in t.screen() if what.strip() == f"line{first}")
+            t.ptr.to(t.ox + x + 4, t.oy + y + 6)
+            t.ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 1)
+            for step in range(1, 7):
+                t.ptr.to(t.ox + x + 4, t.oy + y + 6 + (top - 30 - y) * step // 6)
+                time.sleep(0.05)
+            wait_for(lambda: numbers() and min(numbers()) < first - 20, 10, f"the earlier lines: from {first}, now {numbers()[:3]}")
+            t.ptr._inject(INPUT_MOUSE_BUTTON, BTN_LEFT, 0)
+            time.sleep(0.5 * base.TIME_SCALE)
+            at = min(numbers())
+            time.sleep(1.0 * base.TIME_SCALE)
+            check(min(numbers()) == at, f"it goes on once let go: {at}, then {min(numbers())}")
+            t.key(46, "C", shift=True, ctrl=True)
+            time.sleep(0.5 * base.TIME_SCALE)
+            t.type("cat > got; wc -l got")
+            t.enter()
+            t.key(47, "V", shift=True, ctrl=True)
+            time.sleep(0.5 * base.TIME_SCALE)
+            t.enter()
+            t.key(32, "d", ctrl=True)
+            count = lambda: [int(m.group(1)) for x in t.texts() if (m := re.fullmatch(r"\s*(\d+) got", x))]
+            wait_for(count, 6, f"how much was copied: {t.texts()[-6:]}")
+            check(count()[-1] >= 295 - at, f"only {count()[-1]} lines were copied, of {at} to 295")
+    finally:
+        if saved_shell is None: os.environ.pop("SHELL", None)
+        else: os.environ["SHELL"] = saved_shell
+
+
 def s_terminal_clipboard(work):
     """Copy and paste in the Terminal: a line selected (three clicks) is copied by
     Ctrl+Shift+C and pasted back by Ctrl+Shift+V; Ctrl+C is the program's ^C even with a
