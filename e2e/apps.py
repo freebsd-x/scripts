@@ -7973,12 +7973,14 @@ def s_chat(work):
     nobody else to read) and is there at the next start; signing out forgets it, and a wrong
     password says so. With Don't Allow nothing reaches the server. A picture among the messages
     is fetched (from where an older server has it, when the newer place isn't known) and drawn; it
-    is saved where the person says; a file they pick is put on the server and sent."""
+    is saved where the person says; a file they pick is put on the server and sent. A message
+    that comes to another room is told of by the desktop, many at once as one, and none for the
+    room that's open; started from such a notification, Chat opens its room."""
     import http.server
     import json
     import urllib.parse
 
-    ROOM = "!room:fake.test"
+    ROOM, SIDE = "!room:fake.test", "!side:fake.test"
 
     def png(w, h, rgb):
         row = b"\0" + bytes(rgb) * w
@@ -8044,7 +8046,12 @@ def s_chat(work):
                                 batch = outer.batch
                             member = lambda who, name: {"type": "m.room.member", "state_key": who, "sender": who,
                                                         "content": {"membership": "join", "displayname": name}}
-                            return self.answer(200, {"next_batch": f"s{batch}", "rooms": {"join": {ROOM: {
+                            side = {"state": {"events": [{"type": "m.room.name", "state_key": "", "sender": "@bob:fake.test", "content": {"name": "Side Room"}},
+                                                         member("@bob:fake.test", "Bob"), member("@anna:fake.test", "Anna")]},
+                                    "timeline": {"events": [{"type": "m.room.message", "event_id": f"$side{i}", "sender": "@bob:fake.test",
+                                                             "origin_server_ts": 1798500000000 + i, "content": {"msgtype": "m.text", "body": text}}
+                                                            for i, text in enumerate(["side hello", "side later"])]}}
+                            return self.answer(200, {"next_batch": f"s{batch}", "rooms": {"join": {SIDE: side, ROOM: {
                                 "state": {"events": [{"type": "m.room.name", "state_key": "", "sender": "@bob:fake.test", "content": {"name": "Test Room"}},
                                                      member("@bob:fake.test", "Bob"), member("@anna:fake.test", "Anna")]},
                                 "timeline": {"events": [{"type": "m.room.message", "event_id": "$one", "sender": "@bob:fake.test",
@@ -8061,16 +8068,22 @@ def s_chat(work):
                             batch = outer.batch
                         out = {"next_batch": f"s{batch}"}
                         if events:
-                            out["rooms"] = {"join": {ROOM: {"timeline": {"events": events}}}}
+                            joined = {}
+                            for room, e in events:
+                                joined.setdefault(room, {"timeline": {"events": []}})["timeline"]["events"].append(e)
+                            for room, r in joined.items():
+                                if room == SIDE:
+                                    r["unread_notifications"] = {"notification_count": len(r["timeline"]["events"])}
+                            out["rooms"] = {"join": joined}
                         return self.answer(200, out)
                     if method == "PUT" and "/send/m.room.message/" in path:
                         txn = path.rsplit("/", 1)[1]
                         now = int(time.time() * 1000)
                         with outer.lock:
-                            outer.pending.append({"type": "m.room.message", "event_id": "$sent-" + txn, "sender": "@anna:fake.test", "origin_server_ts": now,
-                                                  "content": body, "unsigned": {"transaction_id": txn}})
-                            outer.pending.append({"type": "m.room.message", "event_id": "$reply-" + txn, "sender": "@bob:fake.test", "origin_server_ts": now + 1,
-                                                  "content": {"msgtype": "m.text", "body": "FAKE-REPLY: " + body.get("body", "")}})
+                            outer.pending.append((ROOM, {"type": "m.room.message", "event_id": "$sent-" + txn, "sender": "@anna:fake.test", "origin_server_ts": now,
+                                                         "content": body, "unsigned": {"transaction_id": txn}}))
+                            outer.pending.append((ROOM, {"type": "m.room.message", "event_id": "$reply-" + txn, "sender": "@bob:fake.test", "origin_server_ts": now + 1,
+                                                         "content": {"msgtype": "m.text", "body": "FAKE-REPLY: " + body.get("body", "")}}))
                         outer.news.set()
                         return self.answer(200, {"event_id": "$sent-" + txn})
                     return self.answer(200, {})
@@ -8087,6 +8100,15 @@ def s_chat(work):
             self.httpd.handle_error = lambda *a: None      # (a held sync given up by the app)
             self.port = self.httpd.server_address[1]
             threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+        def say(self, room, *texts):
+            """Bob writes in a room: the next sync brings it."""
+            with self.lock:
+                for text in texts:
+                    self.said = getattr(self, "said", 0) + 1
+                    self.pending.append((room, {"type": "m.room.message", "event_id": f"$said{self.said}", "sender": "@bob:fake.test",
+                                                "origin_server_ts": int(time.time() * 1000), "content": {"msgtype": "m.text", "body": text}}))
+            self.news.set()
 
         def asked(self, method, part):
             return [r for r in self.requests if r[0] == method and part in r[1]]
@@ -8201,11 +8223,27 @@ def s_chat(work):
             shown(app, "Saved cat.png", "that it was saved")
             asked_now = s.read_log("compositor").count("Consent: asking")
             check(asked_now == asked + 1, f"asked {asked_now - asked} times for one server")
+
+            # Told of by the desktop: a message to another room, by who wrote it and where; not one to the room that's open;
+            # many at once as one.
+            notices = data_of(s.home, "desktop", "notifications")
+            told = lambda: open(notices).read() if os.path.exists(notices) else ""
+            server.say(ROOM, "seen as it comes")
+            shown(app, "seen as it comes", "a message to the open room")
+            server.say(SIDE, "psst over here")
+            wait_for(lambda: "psst over here" in told(), 20, f"the desktop to tell of the other room's message ({told()[-300:]!r})")
+            check("Bob in Side Room" in told(), f"it doesn't say who and where: {told()[-300:]!r}")
+            check("seen as it comes" not in told(), "told of a message to the room that's open")
+            check("FAKE-REPLY" not in told() and "hello from bob" not in told(), f"told of what was read here: {told()[-300:]!r}")
+            server.say(SIDE, "one", "two", "three", "four")
+            wait_for(lambda: "4 new chat messages" in told(), 20, f"four at once told of as one ({told()[-300:]!r})")
+            check("three" not in told(), "four at once were each told of")
             app.close()
 
-            # Kept: the next start goes straight to the rooms, and doesn't ask again.
+            # Kept: the next start goes straight to the rooms, and doesn't ask again. Started from a notification, its room is open.
             logins = len(server.asked("POST", "/login"))
-            app = MouseDriver(s, "chat")
+            app = MouseDriver(s, "chat", "--open", "chat:" + SIDE)
+            shown(app, "side hello", "the notification's room, open")
             shown(app, "Test Room", "the rooms at the next start")
             check(len(server.asked("POST", "/login")) == logins, "signed in again though the account was kept")
             check(s.read_log("compositor").count("Consent: asking") == asked_now, "asked again for a server agreed to")
