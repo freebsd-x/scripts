@@ -292,6 +292,7 @@ SCENARIOS = {
     "printing": s_printing,
     "smoke-tools": s_smoke_tools,
     "assistant-chat": s_assistant_chat,
+    "chat": s_chat,
     "update-badge": s_update_badge,
     "tabs": s_tabs,
     "webhistory": s_webhistory,

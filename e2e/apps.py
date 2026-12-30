@@ -7964,3 +7964,207 @@ def s_assistant_music(work):
         finally:
             httpd.shutdown()
             httpd.server_close()
+
+
+def s_chat(work):
+    """Chat signs in to a Matrix server the user names (a fake one on this machine): the desktop
+    asks before the first connection; with Allow the rooms show, a room's messages are read, a
+    written message reaches the server and the answer to it arrives; the account is kept (for
+    nobody else to read) and is there at the next start; signing out forgets it, and a wrong
+    password says so. With Don't Allow nothing reaches the server."""
+    import http.server
+    import json
+    import urllib.parse
+
+    ROOM = "!room:fake.test"
+
+    class Homeserver:
+        def __init__(self):
+            self.requests = []          # (method, path, authorization, body)
+            self.pending = []           # events the next sync gives
+            self.batch = 0
+            self.news = threading.Event()
+            self.lock = threading.Lock()
+            outer = self
+
+            class Handler(http.server.BaseHTTPRequestHandler):
+                protocol_version = "HTTP/1.1"
+
+                def answer(self, status, obj):
+                    data = json.dumps(obj).encode()
+                    self.send_response(status)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+
+                def handle_one(self, method):
+                    body = self.rfile.read(int(self.headers.get("Content-Length", 0) or 0))
+                    body = json.loads(body) if body else {}
+                    url = urllib.parse.urlsplit(self.path)
+                    path = urllib.parse.unquote(url.path)
+                    query = urllib.parse.parse_qs(url.query)
+                    auth = self.headers.get("Authorization", "")
+                    outer.requests.append((method, path, auth, body))
+                    if path == "/_matrix/client/v3/login" and method == "GET":
+                        return self.answer(200, {"flows": [{"type": "m.login.password"}]})
+                    if path == "/_matrix/client/v3/login":
+                        if body.get("password") != "secret":
+                            return self.answer(403, {"errcode": "M_FORBIDDEN", "error": "Invalid username or password"})
+                        return self.answer(200, {"user_id": "@anna:fake.test", "access_token": "tok-1", "device_id": "DEV"})
+                    if not path.startswith("/_matrix/"):
+                        return self.answer(404, {"errcode": "M_NOT_FOUND"})
+                    if auth != "Bearer tok-1":
+                        return self.answer(401, {"errcode": "M_UNKNOWN_TOKEN", "error": "Unknown token"})
+                    if path == "/_matrix/client/v3/sync":
+                        if "since" not in query:
+                            with outer.lock:
+                                outer.batch += 1
+                                batch = outer.batch
+                            member = lambda who, name: {"type": "m.room.member", "state_key": who, "sender": who,
+                                                        "content": {"membership": "join", "displayname": name}}
+                            return self.answer(200, {"next_batch": f"s{batch}", "rooms": {"join": {ROOM: {
+                                "state": {"events": [{"type": "m.room.name", "state_key": "", "sender": "@bob:fake.test", "content": {"name": "Test Room"}},
+                                                     member("@bob:fake.test", "Bob"), member("@anna:fake.test", "Anna")]},
+                                "timeline": {"events": [{"type": "m.room.message", "event_id": "$one", "sender": "@bob:fake.test",
+                                                         "origin_server_ts": 1798600000000, "content": {"msgtype": "m.text", "body": "hello from bob"}}]},
+                                "unread_notifications": {"notification_count": 1}}}}})
+                        outer.news.wait(min(int(query.get("timeout", ["0"])[0]) / 1000.0, 2.0))
+                        with outer.lock:
+                            events, outer.pending = outer.pending, []
+                            outer.news.clear()
+                            outer.batch += 1
+                            batch = outer.batch
+                        out = {"next_batch": f"s{batch}"}
+                        if events:
+                            out["rooms"] = {"join": {ROOM: {"timeline": {"events": events}}}}
+                        return self.answer(200, out)
+                    if method == "PUT" and "/send/m.room.message/" in path:
+                        txn = path.rsplit("/", 1)[1]
+                        now = int(time.time() * 1000)
+                        with outer.lock:
+                            outer.pending.append({"type": "m.room.message", "event_id": "$sent-" + txn, "sender": "@anna:fake.test", "origin_server_ts": now,
+                                                  "content": body, "unsigned": {"transaction_id": txn}})
+                            outer.pending.append({"type": "m.room.message", "event_id": "$reply-" + txn, "sender": "@bob:fake.test", "origin_server_ts": now + 1,
+                                                  "content": {"msgtype": "m.text", "body": "FAKE-REPLY: " + body.get("body", "")}})
+                        outer.news.set()
+                        return self.answer(200, {"event_id": "$sent-" + txn})
+                    return self.answer(200, {})
+
+                def do_GET(self): self.handle_one("GET")
+                def do_POST(self): self.handle_one("POST")
+                def do_PUT(self): self.handle_one("PUT")
+
+                def log_message(self, *a):
+                    pass
+
+            self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            self.httpd.daemon_threads = True
+            self.httpd.handle_error = lambda *a: None      # (a held sync given up by the app)
+            self.port = self.httpd.server_address[1]
+            threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+        def asked(self, method, part):
+            return [r for r in self.requests if r[0] == method and part in r[1]]
+
+        def close(self):
+            self.news.set()
+            self.httpd.shutdown()
+            self.httpd.server_close()
+
+    def answer_card(s, allow, asked_before):
+        wait_for(lambda: s.read_log("compositor").count("Consent: asking") > asked_before, 20, "the network consent prompt")
+        h, x, y = consent_card(s)
+        ptr = Pointer()
+        ptr.click(x + (425 if allow else 345), y + h - 61)             # Allow / Don't Allow
+        ptr.close()
+
+    def shown(app, text, what):
+        wait_for(lambda: any(text in t for t in app.texts()), 20, f"{what} ({text!r} in {app.texts()[:20]})")
+
+    def sign_in(app, server, password):
+        shown(app, "Sign in to Matrix", "the sign-in screen")
+        app.type(f"http://127.0.0.1:{server.port}")
+        app.tab()
+        app.type("anna")
+        app.tab()
+        app.type(password)
+        app.enter()
+
+    def picture(s, tag):
+        ppm = os.path.join(s.logs, tag + ".ppm")
+        subprocess.run([os.path.join(base.OUT, "freebsdx-headless-capture"), ppm], env=s.env(), capture_output=True, timeout=15 * base.TIME_SCALE)
+
+    with Session(work, "chat-allow", strict=True) as s:
+        server = Homeserver()
+        try:
+            kept = os.path.join(data_of(s.home, "com.freebsdx.chat", "chat"), "account")
+            s.shell()
+            app = MouseDriver(s, "chat")
+            asked = s.read_log("compositor").count("Consent: asking")
+            picture(s, "chat-sign-in")
+            sign_in(app, server, "secret")
+            answer_card(s, True, asked)
+            shown(app, "Test Room", "the room in the list")
+            shown(app, "@anna:fake.test", "who is signed in")
+            login = server.asked("POST", "/login")
+            check(len(login) == 1 and login[0][2] == "", f"signing in: {[(r[0], r[1], r[2]) for r in login]}")
+            check(login[0][3].get("identifier", {}).get("user", "").startswith("@anna:127.0.0.1"), f"signed in as {login[0][3].get('identifier')!r}")
+            check(os.path.exists(kept) and (os.stat(kept).st_mode & 0o777) == 0o600, "the account isn't kept for its owner alone")
+            check(json.load(open(kept)).get("token") == "tok-1", "the account kept isn't the one signed in")
+            picture(s, "chat-rooms")
+
+            app.press("Test Room")
+            shown(app, "hello from bob", "the room's message")
+            shown(app, "Bob", "who wrote it, by the name they show")
+            wait_for(lambda: server.asked("POST", "/read_markers"), 20, "the server to be told the room was read")
+            check(server.asked("POST", "/read_markers")[0][3].get("m.read") == "$one", f"read up to {server.asked('POST', '/read_markers')[0][3]!r}")
+            app.type("hi there")
+            app.enter()
+            wait_for(lambda: server.asked("PUT", "/send/m.room.message/"), 20, "the message to reach the server")
+            sent = server.asked("PUT", "/send/m.room.message/")[0]
+            check(sent[2] == "Bearer tok-1" and ROOM in sent[1], f"sent as {sent[:3]}")
+            check(sent[3] == {"msgtype": "m.text", "body": "hi there"}, f"the message went as {sent[3]!r}")
+            shown(app, "FAKE-REPLY: hi there", "the answer to it")
+            time.sleep(1.0 * base.TIME_SCALE)
+            texts = app.texts()
+            check(sum(1 for t in texts if t == "hi there") == 1, f"the message written shows {sum(1 for t in texts if t == 'hi there')} times")
+            check(not any("Sending" in t or "Not sent" in t for t in texts), f"still marked as on its way: {texts}")
+            check(len(server.asked("PUT", "/send/")) == 1, "the message was sent more than once")
+            picture(s, "chat-room")
+            asked_now = s.read_log("compositor").count("Consent: asking")
+            check(asked_now == asked + 1, f"asked {asked_now - asked} times for one server")
+            app.close()
+
+            # Kept: the next start goes straight to the rooms, and doesn't ask again.
+            logins = len(server.asked("POST", "/login"))
+            app = MouseDriver(s, "chat")
+            shown(app, "Test Room", "the rooms at the next start")
+            check(len(server.asked("POST", "/login")) == logins, "signed in again though the account was kept")
+            check(s.read_log("compositor").count("Consent: asking") == asked_now, "asked again for a server agreed to")
+
+            # Signing out forgets the account here and tells the server; a wrong password says so.
+            app.press("Sign out")
+            shown(app, "Sign in to Matrix", "the sign-in screen after signing out")
+            wait_for(lambda: server.asked("POST", "/logout"), 20, "the server to be told of the sign-out")
+            check(not os.path.exists(kept), "the account is still kept after signing out")
+            sign_in(app, server, "wrong")
+            shown(app, "password isn't right", "what's wrong with the sign-in")
+            check(not os.path.exists(kept), "an account was kept from a sign-in that failed")
+            app.close()
+        finally:
+            server.close()
+
+    with Session(work, "chat-deny", strict=True) as s:
+        server = Homeserver()
+        try:
+            s.shell()
+            app = MouseDriver(s, "chat")
+            asked = s.read_log("compositor").count("Consent: asking")
+            sign_in(app, server, "secret")
+            answer_card(s, False, asked)
+            shown(app, "Settings, Privacy", "how to turn the network back on")
+            check(not server.requests, f"the server was reached {len(server.requests)} time(s) after Don't Allow")
+            app.close()
+        finally:
+            server.close()
