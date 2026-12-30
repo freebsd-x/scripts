@@ -2539,7 +2539,8 @@ def s_players(work):
 
 def s_media_keys(work):
     """The keyboard's play key is for the player heard last; when that one closes, for the
-    one before it, and the desktop shows that one's song; with none open nothing plays."""
+    one before it, and the desktop shows that one's song; with none open nothing plays. The
+    desktop is told how far a film is, and Space on one of its menus opens that."""
     home = os.path.join(work, "media-keys", "home")
     files = os.path.join(home, "Documents")
     os.makedirs(files, exist_ok=True)
@@ -2566,6 +2567,19 @@ def s_media_keys(work):
         v = MouseDriver(s, "videoplayer", "--open", film)
         wait_for(lambda: now()[2].startswith("clip"), 10, f"the film heard last: {now()}")
         title = now()[2]
+        at = lambda: int.from_bytes(call("com.freebsdx.MediaPlayer", 9)[44 + 180:44 + 184], "little")
+        first = at()
+        wait_for(lambda: at() >= first + 1500, 8, f"the desktop told how far the film is: {first}, {at()}")
+        for _ in range(20):
+            v.tab()
+            if keyboard_on(v) in ("Speed", "1\u00d7"):
+                break
+        check(keyboard_on(v) in ("Speed", "1\u00d7"), f"Tab to the speeds: {keyboard_on(v)}")
+        v.key(57)                                          # Space
+        wait_for(lambda: "2\u00d7" in v.texts(), 5, f"Space opens the speeds: {v.texts()}")
+        v.key(1)
+        time.sleep(0.5 * base.TIME_SCALE)
+        check(now()[1], "Space on the speeds stopped the film")
         playing = now()[1]
         v.ptr._inject(39, 1, 0)                            # the play key
         becomes((True, not playing, title), "the play key for the film")
