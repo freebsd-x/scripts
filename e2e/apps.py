@@ -6758,7 +6758,7 @@ def s_removals_asked(work):
             f.write("untrusted comment: Birch\nRWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3\n")
         m.press("/path/to/key.pub")
         m.type("~/birch.pub")
-        named(m, "Import Key")()
+        m.enter()                                                    # (or its button)
         wait_for(lambda: any(c[6] == "Remove Birch" for c in controls(m)), 8, f"the key from ~: {[t for t in m.texts() if 'key' in t.lower()]}")
 
         f = MouseDriver(s, "fontmanager")
@@ -7290,6 +7290,51 @@ def s_mail_closing(work):
             wait_for(lambda: d.p.poll() is not None, 8, "it to close when asked again")
     finally:
         server.close()
+
+
+def s_mail_account_fixed(work):
+    """Mail: a server that doesn't answer, put right in the account's settings: the mail comes,
+    and nothing goes on being synced. A message that comes late leaves alone what's being written."""
+    ports = FakeMailServer.free_ports()
+    silent = socket.socket()
+    silent.bind(("127.0.0.1", 0))
+    silent.listen(8)
+    wrong = silent.getsockname()[1]
+    os.environ["FBX_TEST_CONNECT_PORTS"] = ",".join(map(str, (*ports, wrong)))
+    server = FakeMailServer(ports=ports)
+    try:
+        with Session(work, "mail-account-fixed", strict=True) as s:
+            s.shell()
+            store = data_of(s.home, "com.freebsdx.mail", "mail")
+            os.makedirs(store, exist_ok=True)
+            with open(os.path.join(store, "accounts"), "w") as f:
+                f.write("\t".join(["me", "Me", "me@example.com", "localhost", str(wrong), "0", "localhost", str(ports[2]), "0", "me", "secret"]) + "\n")
+            d = MouseDriver(s, "mail")
+            wait_for(lambda: any("Syncing" in t for t in d.texts()), 10, f"it to ask the server: {d.texts()[:20]}")
+            d.press("Account settings")
+            wait_for(lambda: str(wrong) in d.texts(), 5, "the account's form")
+            d.press(str(wrong))
+            d.key(30, ctrl=True)                                  # Ctrl+A
+            d.type(str(ports[0]))
+            d.press("Save")
+            wait_for(lambda: any("Hello from IMAP" in t for t in d.texts()), 15, "the mail")
+            wait_for(lambda: "1 message" in d.texts(), 8, f"the sync to be over: {[t for t in d.texts() if 'message' in t]}")
+
+            server.slow_reading = 3 * base.TIME_SCALE
+            d.press(next(t for t in d.texts() if "Hello from IMAP" in t))
+            wait_for(lambda: "Loading…" in d.texts(), 5, "the message to be asked for")
+            d.press(next(t for t in d.texts() if "Compose" in t))
+            wait_for(lambda: "Discard" in d.texts(), 5, "the form")
+            time.sleep(0.4 * base.TIME_SCALE)
+            d.type("bob@")
+            time.sleep(4.0 * base.TIME_SCALE)                     # (it has come by now)
+            d.type("example.com")
+            wait_for(lambda: "bob@example.com" in d.texts(), 5, f"the address, typed on: {d.texts()[-14:]}")
+            d.key(1)                                              # Esc: kept, and the message is there
+            wait_for(lambda: any("The body of the message." in t for t in d.texts()), 5, "the message that came meanwhile")
+    finally:
+        server.close()
+        silent.close()
 
 
 def form_kept(work, name, app, add, typed, leave, saved=None):

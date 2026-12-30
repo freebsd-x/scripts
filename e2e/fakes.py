@@ -310,6 +310,7 @@ class FakeMailServer:
             self.put("INBOX", message)
         self.refuse_sending = False
         self.slow = 0                                    # seconds before a sent message is taken
+        self.slow_reading = 0                            # and before one that's opened is given
         self.listen(self.IMAP_PORT, self.imap)
         self.listen(self.SMTP_PORT, self.smtp)
         if cert:
@@ -438,6 +439,7 @@ class FakeMailServer:
                             head = m[2].split(b"\r\n\r\n")[0] + b"\r\n\r\n"
                             out += b" BODY[HEADER.FIELDS (DATE FROM)] {%d}\r\n" % len(head) + head
                         elif "BODY.PEEK[]" in rest:
+                            time.sleep(self.slow_reading)
                             out += b" BODY[] {%d}\r\n" % len(m[2]) + m[2]
                         out += b")\r\n"
                     conn.sendall(out)
