@@ -72,6 +72,7 @@ SCENARIOS = {
     "webhover": s_webhover,
     "webvideo-sound": s_webvideo_sound,
     "webaudio": s_webaudio,
+    "web-synth": s_web_synth,
     "idle-lock": s_idle_lock,
     "unlock-slow": s_unlock_slow,
     "sign-in-dark": s_sign_in_dark,

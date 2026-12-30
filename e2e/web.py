@@ -2149,6 +2149,63 @@ def s_web_camera(work):
         site.close()
 
 
+def s_web_synth(work):
+    """A page makes its own sound (Web Audio): silent till it's clicked, then heard, its clock
+    moving; a file it fetched, decoded, plays to its end; the bars it draws of what it hears
+    move; and closed, its sound is gone."""
+    tone = os.path.join(work, "synth.mp3")
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-c:a", "libmp3lame", tone], check=True, timeout=60)
+    GREY, TAN, BAR = (200, 190, 180), (180, 160, 120), (30, 120, 220)
+    page = (f"""<!doctype html><title>Synth</title><body style="margin:0">
+            <div style="width:300px;height:120px;background:rgb{GREY}" onclick="play()"></div>
+            <div style="width:300px;height:120px;background:rgb{TAN}" onclick="c.close().then(() => console.log(c.state + ';'))"></div>
+            <canvas id=v width=300 height=200></canvas>
+            <script>const c = new AudioContext(), a = c.createAnalyser(), g = c.createGain(), draw = v.getContext('2d');
+            a.connect(g); g.gain.value = 0.2; g.connect(c.destination); draw.fillStyle = 'rgb{BAR}';
+            console.log('at first ' + c.state + ';');
+            fetch('synth.mp3').then((r) => r.arrayBuffer()).then((b) => c.decodeAudioData(b)).then((b) => {{ window.file = b; console.log('file ' + b.duration.toFixed(1) + ' ' + b.numberOfChannels + ';'); }},
+                (e) => console.log('FAILED ' + e + ';'));
+            async function play() {{
+              await c.resume(); console.log('now ' + c.state + ';');
+              const s = c.createBufferSource(); s.buffer = file; s.connect(a); s.start(c.currentTime + 0.1);
+              const t = c.currentTime; s.onended = () => {{ console.log('ended after ' + (c.currentTime - t).toFixed(1) + ';'); note(); }};
+            }}
+            function note() {{ const o = new OscillatorNode(c, {{ type: 'sawtooth', frequency: 220 }}); o.connect(a); o.start(); bars(); }}
+            const levels = new Uint8Array(a.frequencyBinCount);
+            function bars() {{
+              if (c.state !== 'running') return;
+              a.getByteFrequencyData(levels); draw.clearRect(0, 0, 300, 200);
+              for (let i = 0; i < 30; i++) draw.fillRect(i * 10, 200 - levels[i * 5] * 0.78, 8, 200);
+              requestAnimationFrame(bars);
+            }}</script>""")
+    site = FakeWebServer(extra={"/synth": ("text/html", page.encode()), "/synth.mp3": ("audio/mpeg", open(tone, "rb").read())})
+    os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+    try:
+        with Session(work, "web-synth") as s:
+            s.shell()
+            opened = lambda: len(re.findall(r"\[AudioService\] Stream \d+ opened by ", s.read_log("compositor")))
+            said = lambda text: text in s.read_log("browser")
+            before = opened()
+            s.start("browser", [os.path.join(base.OUT, "browser"), f"http://127.0.0.1:{site.port}/synth"])
+            wait_for(lambda: on_screen(s, GREY, "synth0") > 2000, 20, "the page")
+            wait_for(lambda: said("file 1.0 1;") or said("FAILED"), 20, "the file to be read")
+            check(said("file 1.0 1;"), "a sound file wasn't decoded")
+            check(said("at first suspended;") and opened() == before, "a page nobody has clicked is heard")
+            ptr, OX, OY = Pointer(), 360, 186
+            ptr.click(OX + 150, OY + 60)
+            wait_for(lambda: said("now running;"), 10, "the click to let it be heard")
+            wait_for(lambda: opened() > before, 10, "its sound to open")
+            wait_for(lambda: said("ended after 1."), 15, "the file to play to its end")
+            wait_for(lambda: on_screen(s, BAR, "synth1") > 300, 10, "the bars of what's heard")
+            ptr.click(OX + 150, OY + 180)
+            wait_for(lambda: said("closed;"), 10, "it to be closed")
+            wait_for(lambda: re.search(r"\[AudioService\] Stream \d+ closed", s.read_log("compositor")), 10, "its sound to go")
+            ptr.close()
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_webaudio(work):
     """A page's sound with no pictures plays: an <audio> element the page's button plays is
     heard, its time moves on and it ends; and one a script makes (new Audio) is heard too.
