@@ -6185,6 +6185,53 @@ $('area').addEventListener('keydown', (e) => { if (e.key === 'F8') say('caret ' 
         site.close()
 
 
+def s_webframegoes(work):
+    """A page in a frame goes elsewhere by its own script, as login and payment boxes do: by
+    its address, a form sent by its script (with the button's value), one posted, a link its
+    script presses, and a reload. The page it's in stays. A frame that sends itself on for
+    ever is stopped, and one can't take the window with nobody having clicked."""
+    GREEN = (40, 180, 90)
+    page = lambda script: b"<!doctype html><body style='margin:0'>" + script
+    site = FakeWebServer(extra={
+        "/top": page(b"""<script>addEventListener('message', (e) => { console.log('framegoes: ' + e.data); document.body.style.background = 'rgb(40,180,90)'; });</script>
+<iframe src=/a width=200 height=100></iframe><iframe src=/loop width=50 height=50></iframe><iframe src=/taker width=50 height=50></iframe>
+<iframe src=/shut sandbox='allow-scripts' width=50 height=50></iframe>"""),
+        "/a": page(b"<script>setTimeout(() => { location.href = '/b?from=a'; }, 50)</script>"),
+        "/b": page(b"""<form id=f action=/nowhere><input name=q value=1><button id=k name=k value=go formaction=/c>s</button></form>
+<script>setTimeout(() => f.requestSubmit(k), 50)</script>"""),
+        "/c": page(b"<form id=f method=post action=/d><input name=token value='x y'></form><script>f.submit()</script>"),
+        "/thanks": page(b"<a id=l href=/e>on</a><script>setTimeout(() => l.click(), 50)</script>"),
+        "/e": page(b"""<script>if (!sessionStorage.again) { sessionStorage.again = '1'; setTimeout(() => location.reload(), 50); } else parent.postMessage('done ' + location.pathname, '*');</script>"""),
+        "/loop": page(b"<script>location.href = '/loop?' + Math.random()</script>"),
+        "/taker": page(b"<a id=l href=/taken target=_top>x</a><form id=f action=/taken target=_top></form><script>setTimeout(() => { l.click(); f.submit(); }, 50)</script>"),
+        "/shut": page(b"<form id=f action=/sent></form><script>f.submit()</script>"),
+        "/taken": page(b"taken"), "/sent": page(b"sent")})
+    for path in list(site.pages):
+        if isinstance(site.pages[path], bytes):
+            site.pages[path] = ("text/html", site.pages[path])
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "webframegoes") as s:
+            MouseDriver(s, "xshell")
+            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/top")
+            said = lambda: re.findall(r"framegoes: ([^\n]*)", s.read_log("browser"))
+            wait_for(lambda: said(), 30, "the frame to get through its pages")
+            asked = [r for r in site.requests if r.split("?")[0] in ("/a", "/b", "/c", "/e")]
+            check(said()[-1].startswith("done /e"), f"the frame ended elsewhere: {said()}")
+            check(asked[:3] == ["/a", "/b?from=a", "/c?q=1&k=go"] and asked[3:] in (["/e", "/e"], ["/e"]), f"asked for {asked}")
+            check([(p, b) for p, _, b in site.posts] == [("/d", "token=x+y")], f"posted {site.posts}")
+            wait_for(lambda: on_screen(s, GREEN, "framegoes") > 1000, 10, "the page, still there, green")
+            time.sleep(1.5)
+            loops = sum(r.startswith("/loop") for r in site.requests)
+            check(3 <= loops <= 45, f"the frame that goes on for ever was loaded {loops} times")
+            check("/taken" not in " ".join(site.requests), "a frame took the window with nobody having clicked")
+            check("/sent" not in " ".join(site.requests), "a sandboxed frame sent its form")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_webframes(work):
     """Frames as reCAPTCHA uses them: one hidden away (visibility:hidden, far off the page)
     is loaded all the same and laid out at its size for its script to measure; it finds

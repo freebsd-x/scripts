@@ -305,6 +305,7 @@ SCENARIOS = {
     "webswap": s_webswap,
     "websearch": s_websearch,
     "webframes": s_webframes,
+    "web-frame-goes": s_webframegoes,
     "web-tab": s_web_tab,
     "bookmarks": s_bookmarks,
     "web-pointer": s_web_pointer,
