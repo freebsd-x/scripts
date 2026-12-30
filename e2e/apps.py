@@ -7971,17 +7971,27 @@ def s_chat(work):
     asks before the first connection; with Allow the rooms show, a room's messages are read, a
     written message reaches the server and the answer to it arrives; the account is kept (for
     nobody else to read) and is there at the next start; signing out forgets it, and a wrong
-    password says so. With Don't Allow nothing reaches the server."""
+    password says so. With Don't Allow nothing reaches the server. A picture among the messages
+    is fetched (from where an older server has it, when the newer place isn't known) and drawn; it
+    is saved where the person says; a file they pick is put on the server and sent."""
     import http.server
     import json
     import urllib.parse
 
     ROOM = "!room:fake.test"
 
+    def png(w, h, rgb):
+        row = b"\0" + bytes(rgb) * w
+        chunk = lambda t, b: struct.pack(">I", len(b)) + t + b + struct.pack(">I", zlib.crc32(t + b))
+        return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(row * h)) + chunk(b"IEND", b"")
+    RED = (201, 37, 43)
+    SMALL, WHOLE = png(64, 48, RED), png(640, 480, RED)
+
     class Homeserver:
         def __init__(self):
             self.requests = []          # (method, path, authorization, body)
             self.pending = []           # events the next sync gives
+            self.uploads = []           # (file name, content type, bytes)
             self.batch = 0
             self.news = threading.Event()
             self.lock = threading.Lock()
@@ -7990,18 +8000,19 @@ def s_chat(work):
             class Handler(http.server.BaseHTTPRequestHandler):
                 protocol_version = "HTTP/1.1"
 
-                def answer(self, status, obj):
-                    data = json.dumps(obj).encode()
+                def answer(self, status, obj, kind="application/json"):
+                    data = obj if isinstance(obj, bytes) else json.dumps(obj).encode()
                     self.send_response(status)
-                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Type", kind)
                     self.send_header("Content-Length", str(len(data)))
                     self.end_headers()
                     self.wfile.write(data)
 
                 def handle_one(self, method):
-                    body = self.rfile.read(int(self.headers.get("Content-Length", 0) or 0))
-                    body = json.loads(body) if body else {}
+                    raw = self.rfile.read(int(self.headers.get("Content-Length", 0) or 0))
                     url = urllib.parse.urlsplit(self.path)
+                    upload = url.path == "/_matrix/media/v3/upload"
+                    body = json.loads(raw) if raw and not upload else {}
                     path = urllib.parse.unquote(url.path)
                     query = urllib.parse.parse_qs(url.query)
                     auth = self.headers.get("Authorization", "")
@@ -8016,6 +8027,16 @@ def s_chat(work):
                         return self.answer(404, {"errcode": "M_NOT_FOUND"})
                     if auth != "Bearer tok-1":
                         return self.answer(401, {"errcode": "M_UNKNOWN_TOKEN", "error": "Unknown token"})
+                    # (A server from before files were asked for with the token: small pictures only at the old place.)
+                    if path == "/_matrix/client/v1/media/thumbnail/fake.test/cat":
+                        return self.answer(404, {"errcode": "M_UNRECOGNIZED", "error": "Unrecognized request"})
+                    if path == "/_matrix/media/v3/thumbnail/fake.test/cat":
+                        return self.answer(200, SMALL, "image/png")
+                    if path == "/_matrix/client/v1/media/download/fake.test/cat":
+                        return self.answer(200, WHOLE, "image/png")
+                    if upload:
+                        outer.uploads.append((query.get("filename", [""])[0], self.headers.get("Content-Type", ""), raw))
+                        return self.answer(200, {"content_uri": f"mxc://fake.test/up{len(outer.uploads)}"})
                     if path == "/_matrix/client/v3/sync":
                         if "since" not in query:
                             with outer.lock:
@@ -8027,7 +8048,10 @@ def s_chat(work):
                                 "state": {"events": [{"type": "m.room.name", "state_key": "", "sender": "@bob:fake.test", "content": {"name": "Test Room"}},
                                                      member("@bob:fake.test", "Bob"), member("@anna:fake.test", "Anna")]},
                                 "timeline": {"events": [{"type": "m.room.message", "event_id": "$one", "sender": "@bob:fake.test",
-                                                         "origin_server_ts": 1798600000000, "content": {"msgtype": "m.text", "body": "hello from bob"}}]},
+                                                         "origin_server_ts": 1798600000000, "content": {"msgtype": "m.text", "body": "hello from bob"}},
+                                                        {"type": "m.room.message", "event_id": "$pic", "sender": "@bob:fake.test", "origin_server_ts": 1798600060000,
+                                                         "content": {"msgtype": "m.image", "body": "cat.png", "url": "mxc://fake.test/cat",
+                                                                     "info": {"mimetype": "image/png", "w": 640, "h": 480, "size": len(WHOLE)}}}]},
                                 "unread_notifications": {"notification_count": 1}}}}})
                         outer.news.wait(min(int(query.get("timeout", ["0"])[0]) / 1000.0, 2.0))
                         with outer.lock:
@@ -8094,6 +8118,7 @@ def s_chat(work):
     def picture(s, tag):
         ppm = os.path.join(s.logs, tag + ".ppm")
         subprocess.run([os.path.join(base.OUT, "freebsdx-headless-capture"), ppm], env=s.env(), capture_output=True, timeout=15 * base.TIME_SCALE)
+        return ppm
 
     with Session(work, "chat-allow", strict=True) as s:
         server = Homeserver()
@@ -8118,7 +8143,7 @@ def s_chat(work):
             shown(app, "hello from bob", "the room's message")
             shown(app, "Bob", "who wrote it, by the name they show")
             wait_for(lambda: server.asked("POST", "/read_markers"), 20, "the server to be told the room was read")
-            check(server.asked("POST", "/read_markers")[0][3].get("m.read") == "$one", f"read up to {server.asked('POST', '/read_markers')[0][3]!r}")
+            check(server.asked("POST", "/read_markers")[0][3].get("m.read") == "$pic", f"read up to {server.asked('POST', '/read_markers')[0][3]!r}")
             app.type("hi there")
             app.enter()
             wait_for(lambda: server.asked("PUT", "/send/m.room.message/"), 20, "the message to reach the server")
@@ -8132,6 +8157,48 @@ def s_chat(work):
             check(not any("Sending" in t or "Not sent" in t for t in texts), f"still marked as on its way: {texts}")
             check(len(server.asked("PUT", "/send/")) == 1, "the message was sent more than once")
             picture(s, "chat-room")
+
+            # The picture: asked for small (at the old place, the new one not being known there), with the token, once; and drawn.
+            shown(app, "Picture: cat.png", "the picture's name")
+            wait_for(lambda: server.asked("GET", "/_matrix/media/v3/thumbnail/fake.test/cat"), 20, "the picture to be asked for")
+            def red():
+                ppm = picture(s, "chat-room")
+                pix = open(ppm, "rb").read().split(b"\n", 3)[3]
+                return pix.count(bytes(RED))
+            wait_for(lambda: red() > 2000, 20, f"the picture to be drawn ({red()} of its pixels on the screen)")
+            small = server.asked("GET", "/thumbnail/fake.test/cat")
+            check(all(r[2] == "Bearer tok-1" for r in small), "the picture was asked for without the token")
+            check(len(small) == 2, f"the picture was asked for {len(small)} times (once at each place expected)")
+
+            # A file the person picks: put on the server as it is, then sent as a message naming where it is.
+            note = b"attached bytes, \x00\xff and all"
+            with open(os.path.join(s.home, "note.txt"), "wb") as f:
+                f.write(note)
+            app.press("Attach…")
+            time.sleep(1.2 * base.TIME_SCALE)
+            for _ in range(folders_in(s.home) + 1):
+                app.tab()
+            app.enter()
+            app.enter()
+            wait_for(lambda: server.uploads, 20, "the file to be put on the server")
+            check(server.uploads[0] == ("note.txt", "text/plain", note), f"it went up as {server.uploads[0][:2]} with {len(server.uploads[0][2])} bytes")
+            wait_for(lambda: len(server.asked("PUT", "/send/m.room.message/")) == 2, 20, "the file's message")
+            sent = server.asked("PUT", "/send/m.room.message/")[1][3]
+            check(sent.get("msgtype") == "m.file" and sent.get("url") == "mxc://fake.test/up1" and sent.get("body") == "note.txt" and
+                  sent.get("info") == {"size": len(note), "mimetype": "text/plain"}, f"the file's message went as {sent!r}")
+            shown(app, "FAKE-REPLY: note.txt", "the answer to the file")
+            time.sleep(1.0 * base.TIME_SCALE)
+            check(sum(1 for t in app.texts() if t.startswith("File: note.txt")) == 1, f"the file shows {[t for t in app.texts() if 'note.txt' in t]}")
+            check(len(server.uploads) == 1, "the file was put on the server more than once")
+
+            # Saving the picture: the whole of it, where the person says.
+            app.press("Save…")
+            wait_for(lambda: "600x520@" in (re.findall(r"Input region: (.*)", s.read_log("compositor")) or [""])[-1], 10, "where to save it")
+            time.sleep(0.5 * base.TIME_SCALE)
+            app.enter()
+            saved = os.path.join(s.home, "cat.png")
+            wait_for(lambda: os.path.exists(saved) and open(saved, "rb").read() == WHOLE, 20, "cat.png saved whole")
+            shown(app, "Saved cat.png", "that it was saved")
             asked_now = s.read_log("compositor").count("Consent: asking")
             check(asked_now == asked + 1, f"asked {asked_now - asked} times for one server")
             app.close()
