@@ -306,6 +306,7 @@ SCENARIOS = {
     "websearch": s_websearch,
     "webframes": s_webframes,
     "web-frame-goes": s_webframegoes,
+    "web-frame-keys": s_webframekeys,
     "web-tab": s_web_tab,
     "bookmarks": s_bookmarks,
     "web-pointer": s_web_pointer,

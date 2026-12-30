@@ -6232,6 +6232,48 @@ def s_webframegoes(work):
         site.close()
 
 
+def s_webframekeys(work):
+    """A code asked for in a frame, a box a digit, as banks and sign-ins do: its script moves
+    the keyboard to the next box as each is filled. It can't take it from a field of the page
+    that's being typed in."""
+    BOX, FIELD = (240, 200, 40), (40, 180, 200)
+    style = b"border:0;outline:0;color:#000"
+    top = b"""<!doctype html><body style='margin:0;background:#fff'>
+<input id=t style='position:absolute;left:0;top:200px;width:200px;height:60px;background:rgb(40,180,200);""" + style + b"""'>
+<iframe src=/code width=400 height=100 style='border:0'></iframe><script>
+t.addEventListener('input', () => { console.log('framekeys: top ' + t.value); document.querySelector('iframe').contentWindow.postMessage('steal', '*'); });
+</script>"""
+    code = b"""<!doctype html><body style='margin:0'>""" + b"".join(
+        b"<input maxlength=1 style='position:absolute;left:%dpx;top:0;width:80px;height:80px;background:%s;%s'>" % (100 * i, b"rgb(240,200,40)" if i == 0 else b"#eee", style)
+        for i in range(3)) + b"""<script>
+const all = [...document.querySelectorAll('input')];
+all.forEach((e, i) => e.addEventListener('input', () => { if (all[i + 1]) all[i + 1].focus(); else e.blur(); console.log('framekeys: code ' + all.map((x) => x.value).join('') + ' ' + all.indexOf(document.activeElement)); }));
+addEventListener('message', () => { all[0].value = ''; all[0].focus(); });
+</script>"""
+    site = FakeWebServer(extra={"/top": ("text/html", top), "/code": ("text/html", code)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "webframekeys") as s:
+            MouseDriver(s, "xshell")
+            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            b = MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/top")
+            said = lambda: re.findall(r"framekeys: ([^\n]*)", s.read_log("browser"))
+            wait_for(lambda: on_screen(s, BOX, "framekeys") > 300 and on_screen(s, FIELD, "framekeys") > 300, 25, "the boxes")
+            b.ptr.click(*centre_of(s, BOX, "framekeys-box"))
+            time.sleep(0.3)
+            b.type("123")
+            wait_for(lambda: len(said()) >= 3, 10, f"three digits (said {said()})")
+            check(said() == ["code 1 1", "code 12 2", "code 123 -1"], f"the digits went {said()}")
+            b.ptr.click(*centre_of(s, FIELD, "framekeys-field"))
+            time.sleep(0.3)
+            b.type("ab")
+            wait_for(lambda: len(said()) >= 5, 10, f"two letters in the page (said {said()})")
+            check(said()[3:] == ["top a", "top ab"], f"the frame took the keyboard from the page: {said()}")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_webframes(work):
     """Frames as reCAPTCHA uses them: one hidden away (visibility:hidden, far off the page)
     is loaded all the same and laid out at its size for its script to measure; it finds
