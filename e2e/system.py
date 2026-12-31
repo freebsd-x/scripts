@@ -2993,6 +2993,12 @@ def s_notices_korean(work):
         f.write("ko_KR.UTF-8\n")
     if os.access("/dev/pf", os.W_OK) or os.access("/etc/resolv.conf", os.W_OK):
         return                                              # (this user could: nothing of the computer's is a test's to change)
+    os.environ["FBX_TEST_DNS_REFUSED"] = "1"                # (else a test's desktop takes any name servers, and writes nothing)
+    try: notices_korean(work)
+    finally: del os.environ["FBX_TEST_DNS_REFUSED"]
+
+
+def notices_korean(work):
     with Session(work, "notices-korean") as s:
         korean = {"FBX_LOCALE": "ko_KR.UTF-8"}              # (as the compositor and the shell start them)
         shell = MouseDriver(s, "xshell", env=korean)
