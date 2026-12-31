@@ -99,6 +99,7 @@ SCENARIOS = {
     "power-saver-lent": s_power_saver_lent,
     "wifi-all": s_wifi_all,
     "wifi-deaf": s_wifi_deaf,
+    "modem": s_modem,
     "look-elsewhere": s_look_elsewhere,
     "settings-live": s_settings_live,
     "refresh-rate": s_refresh_rate,

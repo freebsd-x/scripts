@@ -3817,3 +3817,173 @@ def s_named_driver_missing(work):
     # (An app started by the desktop inherits what it was left with; one started by the test,
     # as here, is given the test's own names, so that isn't tried here.)
 
+
+
+def s_modem(work):
+    """Mobile internet (com.freebsdx.Modem, ROADMAP "Mobile internet"), with a made-up MBIM modem
+    (FBX_TEST_MODEM) and a test root service whose umbctl, ifconfig, route, dhclient and
+    resolvconf are stand-ins that write down what they were given: the modem is found and told
+    to every app, changes are broadcast, the SIM's PIN goes to umbctl on its input (never its
+    command line, never a log), connecting gives the APN and roaming, brings it up, adds the
+    default route (there was none) and the DNS servers it was given; going offline takes it down.
+    All of it as a person does it: Settings' Mobile Network (the PIN, the APN, Connect), the
+    taskbar's signal and Quick Settings' Mobile Data tile; an app asking itself is refused."""
+    STATUS = "<BBBBBbbBBB2xii16s64s20s64s72x"
+    MODEM, GET, PIN, CONNECT, DISCONNECT, CHANGED = "com.freebsdx.Modem", 1, 2, 3, 4, 5
+
+    def status(reply):
+        f = struct.unpack(STATUS, reply[44:44 + 256])
+        z = lambda b: b.split(b"\0", 1)[0].decode()
+        return dict(present=f[0], kind=f[1], sim=f[2], reg=f[3], tech=f[4], bars=f[5], tries=f[6],
+                    connected=f[7], roaming=f[8], can_connect=f[9], dbm=f[10], result=f[11],
+                    iface=z(f[12]), provider=z(f[13]), address=z(f[14]), model=z(f[15]))
+
+    def get():
+        r = call(MODEM, GET)
+        check(r is not None, "the modem service doesn't answer")
+        return status(r)
+
+    fake = os.path.join(work, "modem.txt")
+    tools = os.path.join(work, "modem-tools")
+    calls = os.path.join(tools, "calls.log")
+    os.makedirs(tools, exist_ok=True)
+
+    def made_up(**kv):
+        with open(fake + ".new", "w") as f:
+            f.write("".join(f"{k}={v}\n" for k, v in kv.items()))
+        os.replace(fake + ".new", fake)
+
+    made_up(kind="mbim", iface="umb0", sim=2, pin_tries=3, reg=2, dbm=-80, model="Test LTE modem")
+    stand_in = ("#!/bin/sh\n"
+                "{ echo \"$(basename \"$0\") $*\"; case \"$*\" in *-f\\ /dev/stdin*|-a\\ *) sed 's/^/  < /';; esac; } >> '%s'\n"
+                "case \"$(basename \"$0\") $*\" in 'route -n -q get default') exit 1;; esac\n"
+                "exit 0\n") % calls
+    for tool in ("umbctl", "ifconfig", "route", "dhclient", "resolvconf"):
+        with open(os.path.join(tools, tool), "w") as f:
+            f.write(stand_in)
+        os.chmod(os.path.join(tools, tool), 0o755)
+    with open(os.path.join(tools, "umb0.address"), "w") as f:
+        f.write("10.64.20.7 10.64.20.1\n")
+    with open(os.path.join(tools, "umb0.dns"), "w") as f:
+        f.write("nameserver 10.64.0.53\n")
+    os.environ["FBX_TEST_MODEM"] = fake
+    os.environ["FBX_UI_DUMP"] = "1"                        # (what Settings shows, and where)
+    try:
+        with Session(work, "modem") as s:
+            root = s.start("xsessiond", [os.path.join(base.OUT, "xsessiond")],
+                           XSESSIOND_COMPOSITOR=os.path.realpath(os.path.join(base.OUT, "freebsdx")),
+                           XSESSIOND_MODEM_TOOLS=tools, XSESSIOND_FAKE_VT=os.path.join(tools, "vt.log"),
+                           XSESSIOND_DEV_PREFIX=tools + "/dev/")      # (never the real console)
+            wait_for(lambda: os.path.exists(os.path.join(s.runtime, "no-xsessiond")), 10, "the test root service")
+
+            # Found, and said as it is: the SIM wants its PIN, three tries left, four bars.
+            wait_for(lambda: get()["present"] == 1, 10, "the modem to be found")
+            st = get()
+            check(st["kind"] == 1 and st["iface"] == "umb0" and st["model"] == "Test LTE modem", f"the modem is {st}")
+            check(st["sim"] == 2 and st["tries"] == 3, f"the SIM's PIN isn't asked for: {st}")
+            check(st["bars"] == 4 and st["dbm"] == -80 and st["can_connect"] == 1, f"the signal is {st}")
+
+            # Settings > Network > Mobile Network: the SIM asks for its PIN, given there.
+            stg = MouseDriver(s, "settings_app", "--open", "mobile")
+
+            def shows(what, secs=10):
+                wait_for(lambda: any(what in t for t in stg.texts()), secs, f"{what!r} in Settings: {stg.texts()[:60]}")
+
+            def control(label):
+                stg.screen()
+                block = s.read_log("settings_app").rsplit("[ui-dump] begin", 1)[1]
+                for x, y, w, h, rest in re.findall(r"control (-?\d+),(-?\d+),(\d+)x(\d+) in [^|\n]*\|([^\n]*)", block):
+                    if rest.split("|")[-1] in (label, label + ", secure"):
+                        return int(x) + int(w) // 2, int(y) + int(h) // 2
+                raise Failed(f"no control {label}: " + str(re.findall(r"\|([^|\n]*)\n", block)[:80]))
+
+            def press(label):
+                x, y = control(label)
+                stg.ptr.click(stg.ox + x, stg.oy + y)
+                time.sleep(0.5 * base.TIME_SCALE)
+
+            shows("Test LTE modem")
+            shows("The SIM card is locked")
+            shows("3 tries left before the SIM card is blocked.")
+            press("SIM card's PIN")
+            stg.type("4071")
+            press("Unlock the SIM card")
+            wait_for(lambda: "  < pin=4071\n" in open(calls).read(), 15, "Settings' PIN to reach umbctl")
+
+            # A change is told to everyone.
+            listener = connect()
+            listener.settimeout(0.5)
+            made_up(kind="mbim", iface="umb0", sim=1, reg=3, tech=4, dbm=-101, provider="Test Net", model="Test LTE modem")
+            heard, end = None, time.time() + 10 * base.TIME_SCALE
+            while heard is None and time.time() < end:
+                try:
+                    d = listener.recv(4096)
+                except socket.timeout:
+                    continue
+                if len(d) >= 300 and d[8:40].split(b"\0", 1)[0] == MODEM.encode() and struct.unpack("<I", d[40:44])[0] == CHANGED:
+                    heard = status(d)
+            listener.close()
+            check(heard is not None, "no ModemChanged was broadcast")
+            check(heard["sim"] == 1 and heard["provider"] == "Test Net" and heard["tech"] == 4 and heard["bars"] == 2,
+                  f"the change told is {heard}")
+            shows("The SIM card is unlocked.")
+            shows("Test Net · LTE · Signal 2 of 4 · Not connected")
+
+            # Online from Settings, with an APN typed there; it's kept for the next time.
+            open(calls, "w").close()
+            press("Access point (APN)")
+            stg.type("web.test")
+            press("Connect to the mobile network")
+            wait_for(lambda: "  < apn=web.test\n" in open(calls).read(), 40, "Settings' APN to reach umbctl")
+            wait_for(lambda: "modem.apn=web.test" in open(os.path.join(s.home, ".config", "freebsd-x", "config")).read(), 5,
+                     "the APN to be kept")
+            # What going online did: the APN and roaming, up, the way out and the DNS servers.
+            log = open(calls).read()
+            for said in ("umbctl -f /dev/stdin umb0\n  < apn=web.test\n  < -roaming\n", "ifconfig umb0 up\n",
+                         "route -n -q get default\n", "route -q add default 10.64.20.1\n",
+                         "resolvconf -a umb0\n  < nameserver 10.64.0.53\n"):
+                check(said in log, f"{said!r} wasn't done: {log!r}")
+            check(log.index("ifconfig umb0 up") < log.index("route -q add default"), "the route came before the link")
+            stg.close()
+
+            # Only Settings gives a SIM its PIN, or takes the computer online: an app can't.
+            open(calls, "w").close()
+            r = call(MODEM, PIN, struct.pack("<16s16s16s208x", b"umb0", b"1234", b""), timeout=3)
+            check(r is None, "an app was let give the SIM a PIN")
+            r = call(MODEM, CONNECT, struct.pack("<16s64s48s48sB79x", b"umb0", b"", b"", b"", 0), timeout=3)
+            check(r is None, "an app was let go online")
+            check(open(calls).read() == "", f"an app's request reached root: {open(calls).read()!r}")
+
+            # Quick Settings' Mobile Data tile (there with a modem): on, with the APN Settings kept.
+            open(calls, "w").close()
+            d = MouseDriver(s, "xshell")
+            time.sleep(1.5 * base.TIME_SCALE)
+            # The taskbar's signal bars, named for the network.
+            wait_for(lambda: control_at(s, d, "Mobile network: Test Net, Not connected"), 10, "the taskbar's mobile signal")
+            quick_tiles(s, d)
+            wait_for(lambda: control_at(s, d, "Mobile Data, off"), 5, "the Mobile Data tile, off")
+            x, y = control_at(s, d, "Mobile Data, off")
+            d.ptr.click(d.ox + x, d.oy + y)
+            wait_for(lambda: "  < apn=web.test\n" in open(calls).read(), 40, "the tile to connect with the kept APN")
+            check(control_at(s, d, "More about Mobile Data"), "the tile has no \u203a to its settings")
+
+            # Online (as the modem says), the tile is on; pressed, it goes offline.
+            made_up(kind="mbim", iface="umb0", sim=1, reg=3, tech=4, dbm=-101, provider="Test Net", model="Test LTE modem",
+                    connected=1, address="10.64.20.7")
+            wait_for(lambda: control_at(s, d, "Mobile Data, on"), 10, "the Mobile Data tile, on")
+            open(calls, "w").close()
+            x, y = control_at(s, d, "Mobile Data, on")
+            d.ptr.click(d.ox + x, d.oy + y)
+            wait_for(lambda: "ifconfig umb0 down\n" in open(calls).read(), 15, "the tile to go offline")
+            check("resolvconf -d umb0\n" in open(calls).read(), f"offline was {open(calls).read()!r}")
+            d.key(1)
+
+            # And nothing secret in a log.
+            for name in ("compositor", "xsessiond", "settings_app"):
+                check("4071" not in s.read_log(name), f"the SIM's PIN is in {name}'s log")
+            check("online" in s.read_log("xsessiond") and "a PIN given to umb0's SIM" in s.read_log("xsessiond"),
+                  "xsessiond doesn't say what it did")
+            root.terminate()
+    finally:
+        os.environ.pop("FBX_TEST_MODEM", None)
+        os.environ.pop("FBX_UI_DUMP", None)
