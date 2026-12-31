@@ -176,6 +176,7 @@ SCENARIOS = {
     "mail-draft-kept": s_mail_draft_kept,
     "mail-keys": s_mail_keys,
     "mail-closing": s_mail_closing,
+    "mail-ended": s_mail_ended,
     "mail-account-fixed": s_mail_account_fixed,
     "editor-selection": s_editor_selection,
     "capture": s_capture,

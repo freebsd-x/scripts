@@ -7264,6 +7264,32 @@ def s_mail_draft_kept(work):
         check("early" in found() and "more" in found(), f"the draft: {found()[:200]}")
 
 
+def s_mail_ended(work):
+    """Mail: what was typed a moment ago is kept when Mail is ended from outside (asked to end by a
+    signal, as on switching off), before the draft's own saving, a little after the last key, came."""
+    with Session(work, "mail-ended", strict=True) as s:
+        s.shell()
+        store = data_of(s.home, "com.freebsdx.mail", "mail")
+        found = lambda: "".join(open(f).read() for f in glob.glob(store + "/*/drafts/*.draft"))
+        d = MouseDriver(s, "mail")
+        wait_for(lambda: "+ Add Account" in d.texts(), 8, "Mail")
+        d.press("+ Add Account")
+        wait_for(lambda: "Add Email Account" in d.texts(), 5, "the account's form")
+        for value, field in (("me@example.com", "you@example.com"), ("localhost", "imap.example.com"), ("localhost", "smtp.example.com")):
+            d.press(field)
+            d.type(value)
+        d.press("Add Account")
+        wait_for(lambda: any("Compose" in t for t in d.texts()), 8, "the account")
+        d.press(next(t for t in d.texts() if "Compose" in t))
+        wait_for(lambda: "Discard" in d.texts(), 5, "the form")
+        d.type("first words")
+        wait_for(lambda: "first words" in found(), 8, "the draft's own saving")
+        d.type(" torn away")          # (and at once, sooner than the draft is saved by itself:)
+        d.close()
+        time.sleep(1.0 * base.TIME_SCALE)
+        check("first words torn away" in found(), f"the last words went with Mail: {found()[-200:]!r}")
+
+
 def s_mail_keys(work):
     """Mail by the keyboard: Enter saves an account's form and goes on through a message's
     fields; Esc leaves the form (asking first if something was typed), keeps what's being
