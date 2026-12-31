@@ -3395,6 +3395,106 @@ def s_tab_close(work):
         site.close()
 
 
+def s_tab_close_asked(work):
+    """Closing a tab whose page asks not to be left (beforeunload, with something typed in it)
+    asks first, by its ✕ from behind (it comes in front to ask), Ctrl+W and its window's ✕:
+    Cancel keeps it, Leave closes it. One nothing was done in closes at once, and one whose
+    page never answers is closed after two seconds."""
+    BLUE, GREEN = (40, 40, 220), (40, 180, 60)
+    links = "".join(f"<a href={to} style='display:block;height:250px'>{to}</a>" for to in ("/again", "/plain"))
+    def page(handler):
+        return ("<!doctype html><title>Edit</title><body style='margin:0;height:100vh;background:rgb(40,40,220)'>"
+                f"{links}<input autofocus><script>addEventListener('beforeunload', (e) => {{ {handler} }});</script>").encode()
+    ask = page("e.preventDefault()")
+    plain = b"<!doctype html><title>Plain</title><body style='margin:0;height:100vh;background:rgb(40,180,60)'>"
+    site = FakeWebServer(extra={"/edit": ("text/html", ask), "/again": ("text/html", ask), "/plain": ("text/html", plain),
+                                "/hang": ("text/html", page("for (;;);"))})
+    browser = os.path.join(base.OUT, "browser")
+    TOP = 186 - 84                                              # the window's top: its tab row and toolbar are 84 tall
+    cross = lambda i: (360 + 6 + 240 * (i + 1) - 19, TOP + 23)   # tab i's close sign
+    WINDOW_CROSS = (1560 - 23, TOP + 20)
+    tabs = lambda: len(session_pids(browser))
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "tab-close-asked") as s:
+            s.start("xshell", [os.path.join(base.OUT, "xshell")])
+            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            time.sleep(2.0 * base.TIME_SCALE)
+
+            def start(path):
+                b = MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}{path}")
+                wait_for(lambda: on_screen(s, BLUE, "ca0") > 20000, 20, f"{path}'s page")
+                time.sleep(1.0 * base.TIME_SCALE)
+                return b
+
+            def behind(b, path, y):
+                """The link's page in a tab behind (Ctrl+click)."""
+                asked = site.requests.count(path)
+                b.ptr.to(660, 186 + y)
+                time.sleep(0.2)
+                for down in (1, 0):
+                    b.ptr.s.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, INPUT_MOUSE_BUTTON, BTN_LEFT, down, 2, 0)))
+                    time.sleep(0.1)
+                wait_for(lambda: site.requests.count(path) > asked and tabs() == 2, 15, f"{path} in a tab behind")
+                time.sleep(3.0 * base.TIME_SCALE)
+
+            def asked(b, how):
+                wait_for(lambda: "Leave this page?" in [t.strip() for t in b.texts()], 5, f"the question, on {how}")
+                time.sleep(2.5)                                 # (past when one that doesn't answer is closed)
+
+            def cancelled(b, how):
+                b.press("Cancel")
+                wait_for(lambda: "Leave this page?" not in [t.strip() for t in b.texts()], 5, "the question to go")
+                time.sleep(1.0 * base.TIME_SCALE)
+                check(tabs() == 2 and on_screen(s, BLUE, "ca1") > 20000, f"Cancel keeps both tabs, this one in front ({how}): {tabs()}")
+
+            def other(b):
+                b.key(3, ctrl=True)                             # Ctrl+2
+                wait_for(lambda: on_screen(s, GREEN, "ca2") > 20000, 10, "the other tab in front")
+                time.sleep(0.5 * base.TIME_SCALE)
+
+            b = start("/edit")
+            behind(b, "/again", 100)
+            b.ptr.click(*cross(1))
+            wait_for(lambda: tabs() == 1, 1.5, "a tab nothing was done in to close at once")
+            b.type("x")
+            behind(b, "/plain", 350)
+            other(b)
+            b.ptr.click(*cross(0))
+            asked(b, "its ✕, from behind")
+            cancelled(b, "✕")
+            other(b)
+            b.ptr.click(*WINDOW_CROSS)
+            asked(b, "the window's ✕")
+            cancelled(b, "window")
+            b.key(17, ctrl=True)                                # Ctrl+W
+            asked(b, "Ctrl+W")
+            b.press("Leave")
+            wait_for(lambda: tabs() == 1 and on_screen(s, GREEN, "ca3") > 20000, 8, "Leave to close the tab, the other in front")
+            b.ptr.click(*WINDOW_CROSS)
+            wait_for(lambda: tabs() == 0, 5, "a window that doesn't ask to close")
+
+            b = start("/edit")
+            b.type("x")
+            behind(b, "/plain", 350)
+            other(b)
+            b.ptr.click(*WINDOW_CROSS)
+            asked(b, "the window's ✕")
+            b.press("Leave")
+            wait_for(lambda: tabs() == 0, 8, "Leave to close the window and all its tabs")
+
+            b = start("/hang")
+            b.type("x")
+            time.sleep(0.5 * base.TIME_SCALE)
+            b.ptr.click(*WINDOW_CROSS)
+            wait_for(lambda: on_screen(s, BLUE, "ca4") < 1000, 5, "the page that never answers to be closed")
+            wait_for(lambda: tabs() == 0, 6, "its process to end")
+            check("didn't say whether it can close" in s.read_log("compositor"), "closed for not answering")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_tabs_at_once(work):
     """Several tabs opened quickly from one page, while the first is still on its way to the
     front: that one comes in front and the rest go behind it. (Each of the rest came up by

@@ -342,6 +342,7 @@ SCENARIOS = {
     "web-language": s_web_language,
     "canvas-anim": s_canvas_anim,
     "tab-close": s_tab_close,
+    "tab-close-asked": s_tab_close_asked,
     "web-unseen": s_web_unseen,
     "tab-crash": s_tab_crash,
     "tab-keys": s_tab_keys,
