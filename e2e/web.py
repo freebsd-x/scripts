@@ -4041,7 +4041,7 @@ def s_tab_session(work):
 def s_select(work):
     """Selecting text in the Browser, as in Edge: a drag selects (lit in blue), Ctrl+C
     copies it; a double-click the word, a triple-click the paragraph; a drag over two
-    paragraphs has a line end between them; Ctrl+A selects the page; a click elsewhere
+    paragraphs has a blank line between them; Ctrl+A selects the page; a click elsewhere
     clears it. The pointer is an I-beam over text."""
     PINK, SELECTED = (230, 60, 160), (173, 214, 255)
     page = ("<!doctype html><title>Select</title><body style='margin:0;background:#fff;"
@@ -4126,13 +4126,13 @@ def s_select(work):
             wait_for(lambda: on_screen(s, SELECTED, "sel-two") > 200, 5, "the two lines lit")
             b.key(46, ctrl=True)
             got = clipboard()
-            check(got == "alpha bravo charlie\ndelta", f"a line end between them: {got!r}")
+            check(got == "alpha bravo charlie\n\ndelta", f"a blank line between them: {got!r}")
 
             clicks(at(40), line2 + 200, 1)                      # (the keys the page's, not the box's)
             b.key(30, ctrl=True)                                # Ctrl+A: all of it
             b.key(46, ctrl=True)
             got = clipboard()
-            check(got == "alpha bravo charlie\ndelta echo foxtrot golf", f"the page (not the box's text): {got!r}")
+            check(got == "alpha bravo charlie\n\ndelta echo foxtrot golf", f"the page (not the box's text): {got!r}")
 
             ptr.drag(at(6) + 2, line1, int(ch * 5), 0)          # selected, then a click elsewhere: none
             wait_for(lambda: on_screen(s, SELECTED, "sel2") > 200, 5, "the selection lit again")
@@ -4140,7 +4140,7 @@ def s_select(work):
             wait_for(lambda: on_screen(s, SELECTED, "sel3") < 50, 5, "the selection gone")
             b.key(46, ctrl=True)
             got = clipboard()
-            check(got == "alpha bravo charlie\ndelta echo foxtrot golf", f"Ctrl+C with nothing selected changed it: {got!r}")
+            check(got == "alpha bravo charlie\n\ndelta echo foxtrot golf", f"Ctrl+C with nothing selected changed it: {got!r}")
 
             shape = lambda: (lambda r: struct.unpack("<I", r[44:48])[0] if r else None)(call("com.freebsdx.Headless", 0x05))
             # In a field, part of its text: a double-click selects a word, Shift+Left the
@@ -4762,7 +4762,7 @@ def s_web_selection(work):
             says('blank "" None 0 0 none', "a press in the page")
             b.key(30, ctrl=True)
             says('now "alpha bravo charlie\\n\\nDELTA ECHO\\n\\nkilo lima mike november" Range 0 24 forward', "Ctrl+A in the page: not the frame's, and a paragraph of three lines as one")
-            b.key(49)
+            b.key(49, "n")
             wait_for(lambda: "no more" in s.read_log("browser"), 5, "the page's own key")
             b.ptr.drag(at(0) + 1, line1, int(ch * 5), 0)
             says('now "" None 0 0 none', "a drag on a page that won't have selecting: what was selected let go of, and no more")
