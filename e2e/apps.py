@@ -835,6 +835,60 @@ def s_files_view(work):
         f.close()
 
 
+def s_apps_ended(work):
+    """What's lost when a small app ends: nothing kept. A recording the Camera is making is a
+    whole video whichever way it ends: its window closed, the app killed, the desktop ended. The
+    Clock's stopwatch, started just before its window is closed, still runs when it's opened again."""
+    os.environ["FBX_TEST_CAMERA"] = "1"
+    try:
+        granted = data_of(os.path.join(work, "apps-ended", "home"), "desktop", "app-permissions")   # (asking is s_consent's)
+        os.makedirs(os.path.dirname(granted), exist_ok=True)
+        with open(granted, "w") as f:
+            f.write("com.freebsdx.camera - 1 - - - -\n")
+        with Session(work, "apps-ended") as s:
+            folder = os.path.join(s.home, "Videos")
+            videos = lambda: set(os.listdir(folder)) if os.path.isdir(folder) else set()
+            running = lambda: session_pids("testsrc=size=640x480")
+
+            def super_q(d):
+                for state in (1, 0):
+                    d.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 2, 16, state, 8, 0)))
+                    time.sleep(0.06)
+
+            def ended(how, end):
+                """Records, ends it so, and the recording is a video that can be played."""
+                before = videos()
+                cam = MouseDriver(s, "camera")
+                cam.press("Record", wait=10)
+                wait_for(lambda: "Stop" in cam.texts(), 10, "recording")
+                time.sleep(3.0)
+                end(cam)
+                wait_for(lambda: not running(), 10, f"the recorder to end ({how})")
+                new = videos() - before
+                check(len(new) == 1, f"{how}: recordings {new}")
+                r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
+                                    os.path.join(folder, new.pop())], capture_output=True, text=True)
+                secs = r.stdout.strip()
+                print(f"        ({how}: {secs or r.stderr.strip()[:120]} s)")
+                check(secs and float(secs) > 1.5, f"{how}: the recording is {secs or 'unreadable'}")
+
+            c = MouseDriver(s, "clock")
+            c.press("Stopwatch")
+            c.press("Start")
+            super_q(c)
+            wait_for(lambda: c.p.poll() is not None, 5, "Clock to end")
+            time.sleep(1.5)
+            c = MouseDriver(s, "clock")                         # (at the stopwatch, as it was left)
+            wait_for(lambda: "Stop" in c.texts(), 5, f"the stopwatch still running: {c.texts()}")
+            c.close()
+
+            ended("its window closed", super_q)
+            ended("the app killed", lambda cam: os.kill(cam.p.pid, signal.SIGKILL))
+            ended("the desktop ended", lambda cam: os.kill(s.procs[0].pid, signal.SIGTERM))
+    finally:
+        del os.environ["FBX_TEST_CAMERA"]
+
+
 def s_camera(work):
     """Camera with a stand-in: the preview moves (every picture of it, 15 a second), also while recording; a photo is saved
     and shown small; switched off in Privacy, all of it ends."""

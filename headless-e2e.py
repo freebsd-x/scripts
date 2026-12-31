@@ -236,6 +236,7 @@ SCENARIOS = {
     "scroll-bars": s_scroll_bars,
     "files-view": s_files_view,
     "camera": s_camera,
+    "apps-ended": s_apps_ended,
     "root-asks": s_root_asks,
     "disks": s_disks,
     "auto-sleep": s_auto_sleep,
