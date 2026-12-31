@@ -854,6 +854,51 @@ def s_taskbar(work):
         wait_for(lambda: not button(), 10, "the button of an app that crashed to go")
 
 
+def s_open_again(work):
+    """An app that crashed: its notice says which, by the name it's known by, and opens it again
+    on what it was opened with, from the card's button or later from the list. Once for a press."""
+    with Session(work, "open-again") as s:
+        d = MouseDriver(s, "xshell")
+        path = os.path.join(s.home, "memo.txt")
+        with open(path, "w") as f: f.write("one")
+        program = os.path.join(base.OUT, "texteditor")
+        running = lambda: session_pids(program)
+        args = lambda pid: subprocess.run(["ps", "-ww", "-o", "args=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+        shows = lambda what, secs=10: wait_for(lambda: any(what in t for t in d.texts()), secs, f"{what!r} in {d.texts()[:40]}")
+
+        def crash(what):
+            wait_for(lambda: len(running()) == 1, 10, "the app to start")
+            pid = int(running()[0])
+            time.sleep(1.0 * base.TIME_SCALE)
+            os.kill(pid, signal.SIGSEGV)
+            wait_for(lambda: str(pid) not in map(str, running()), 10, "it to crash")
+            return pid
+
+        def once_on_its_file(was):
+            wait_for(lambda: len(running()) == 1, 10, "it to open again")
+            time.sleep(1.5 * base.TIME_SCALE)
+            check(len(running()) == 1, f"opened more than once: {running()}")
+            pid = int(running()[0])
+            check(pid != was and args(pid).endswith("--open " + path), f"not on its file: {args(pid)!r}")
+
+        launch_with_file("com.freebsdx.texteditor", path)
+        was = crash("first")
+        shows("App crashed: Text Editor")
+        d.press("Open Again")
+        once_on_its_file(was)
+        wait_for(lambda: not any("App crashed" in t for t in d.texts()), 5, "the card to go")
+
+        was = crash("second")
+        shows("App crashed: Text Editor")
+        wait_for(lambda: not any("App crashed" in t for t in d.texts()), 25, "the card to go by itself")
+        check(not running(), "it opened by itself")
+        d.c.send(xbus_msg("com.freebsdx.Headless", HEADLESS_INJECT, struct.pack(INPUT_FMT, 7, 0, 0, 0, 0)))
+        shows("App crashed: Text Editor")
+        check(sum("App crashed" in t for t in d.texts()) == 1, f"the one that was opened again is still listed: {d.texts()[:60]}")
+        d.press(lambda t: "App crashed: Text Editor" in t)
+        once_on_its_file(was)
+
+
 def s_notices(work):
     """Notifications: a card in the corner that goes by itself, and the list that keeps them,
     over a restart too; clicking one opens what it's about, and muting is remembered. Other

@@ -314,6 +314,8 @@ EXPECTED = {
     "tab-crash": [r"App ended badly: browser .*, Killed\)", r"App was ended: browser "],
     "tab-keys": [r"App ended badly: browser .*, Killed\)", r"App was ended: browser "],
     "taskbar-apps": [r"App ended badly: calculator .*, Killed\)", r"App was ended: calculator "],
+    # An app made to crash, to be opened again from its notice.
+    "open-again": [r"App ended badly: (texteditor|calculator) .*, Segmentation fault\)"],
     "tab-close": [r"App was ended: browser "],
     "tab-session": [r"App was ended: browser "],
     "webhistory": [r"App was ended: browser "],

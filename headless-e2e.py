@@ -82,6 +82,7 @@ SCENARIOS = {
     "media": s_media,
     "mail": s_mail,
     "notices": s_notices,
+    "open-again": s_open_again,
     "microphone": s_microphone,
     "sound-outputs": s_sound_outputs,
     "volume": s_volume,
