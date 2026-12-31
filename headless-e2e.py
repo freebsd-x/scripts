@@ -220,6 +220,8 @@ SCENARIOS = {
     "tasks": s_tasks,
     "end-asks": s_end_asks,
     "notes-ended": s_notes_ended,
+    "editor-kept": s_editor_kept,
+    "code-kept": s_code_kept,
     "drop-file": s_drop_file,
     "buttons-held": s_buttons_held,
     "busy-window": s_busy_window,

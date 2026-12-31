@@ -850,6 +850,119 @@ def s_files_view(work):
         f.close()
 
 
+def kept_aside(home, app):
+    """The text of each copy an app keeps of what isn't saved."""
+    return [open(f, "rb").read().decode() for f in glob.glob(data_of(home, app, "unsaved") + "/*/*.[0-9]")]
+
+
+def s_editor_kept(work):
+    """Text Editor: what isn't saved is back the next time after it was killed, or ended from
+    outside, with the file as it was; not in a second window beside it; and not after Don't Save."""
+    with Session(work, "editor-kept", strict=True) as s:
+        s.shell()
+        path = os.path.join(s.home, "memo.txt")
+        with open(path, "w") as f: f.write("one")
+        copies = lambda: kept_aside(s.home, "com.freebsdx.texteditor")
+        holds = lambda d, what: any(what in t for t in d.texts())
+
+        ed = MouseDriver(s, "texteditor", "--open", path)
+        time.sleep(0.5 * base.TIME_SCALE)
+        check(not copies(), "a copy of a file nothing was written in")
+        ed.key(107, ctrl=True)                                     # (the end)
+        ed.type(" two")
+        wait_for(lambda: any(c.endswith("one two") for c in copies()), 8, f"a copy: {copies()}")
+        ed.key(31, ctrl=True)
+        wait_for(lambda: open(path).read() == "one two" and not copies(), 5, "it saved, and the copy gone")
+        ed.type(" three")
+        wait_for(lambda: any(c.endswith("one two three") for c in copies()), 8, f"a copy again: {copies()}")
+        two = MouseDriver(s, "texteditor")                         # beside it
+        time.sleep(0.5 * base.TIME_SCALE)
+        check(not holds(two, "recovered"), "a window took what another one is writing")
+        two.close()
+        os.kill(ed.p.pid, signal.SIGKILL)
+        ed.p.wait()
+        check(open(path).read() == "one two", "the file was written")
+
+        ed = MouseDriver(s, "texteditor")
+        wait_for(lambda: holds(ed, "* memo.txt (recovered)") and holds(ed, "one two three"), 8, f"the text back: {ed.texts()[:20]}")
+        check(holds(ed, "Text that wasn't saved the last time is back"), f"nothing says so: {ed.texts()}")
+        check(not holds(ed, "Untitled"), "an empty tab beside it")
+        ed.key(107, ctrl=True)
+        ed.type(" four")
+        ed.close()                                                 # (sooner than the copy is written by itself)
+        ed.p.wait(10)
+        check(any(c.endswith("one two three four") for c in copies()), f"the last words went: {copies()}")
+
+        ed = MouseDriver(s, "texteditor", "--open", path)          # with a file: that's in front, the text beside it
+        wait_for(lambda: holds(ed, "* memo.txt (recovered)"), 8, f"the text back again: {ed.texts()[:20]}")
+        ed.press(lambda t: t.strip().startswith("* memo.txt (rec"))
+        wait_for(lambda: holds(ed, "one two three four"), 5, f"all of it: {ed.texts()[:20]}")
+        ed.key(17, ctrl=True)
+        wait_for(lambda: holds(ed, "Save changes to memo.txt (recovered)?"), 5, "the question")
+        ed.press("Don't Save")
+        wait_for(lambda: not copies(), 5, "the copy gone with Don't Save")
+        ed.close()
+        ed.p.wait(10)
+        ed = MouseDriver(s, "texteditor")
+        time.sleep(0.5 * base.TIME_SCALE)
+        check(not holds(ed, "recovered"), "it's back after Don't Save")
+        ed.type("x")
+        wait_for(copies, 8, "a copy of an untitled one")
+        close_button(ed)
+        wait_for(lambda: holds(ed, "Save changes to Untitled?"), 5, "the question")
+        ed.press("Don't Save")
+        wait_for(lambda: ed.p.poll() is not None, 8, "the window to go")
+        check(not copies(), "a copy's left after the window's Don't Save")
+        check(open(path).read() == "one two", "the file was written")
+
+
+def s_code_kept(work):
+    """Code: what wasn't saved is back in its file's tab when the folder is opened again after it
+    was killed; saving asks if the file is another by then; a file that's gone is made again."""
+    home = os.path.join(work, "code-kept", "home")
+    project = os.path.join(home, "Two")
+    os.makedirs(project, exist_ok=True)
+    os.makedirs(os.path.join(home, ".config", "freebsd-x"), exist_ok=True)
+    one, two = (os.path.join(project, n) for n in ("one.txt", "two.txt"))
+    for name in (one, two):
+        with open(name, "w") as f: f.write("here\n")
+    with open(os.path.join(home, ".config", "freebsd-x", "media-folders"), "w") as f: f.write(f"code\t{project}\n")
+    with Session(work, "code-kept") as s:
+        s.shell()
+        copies = lambda: kept_aside(s.home, "com.freebsdx.code")
+        d = MouseDriver(s, "code")
+        shows = lambda part, what: wait_for(lambda: any(part in t for t in d.texts()), 8, f"{what} ({part!r} in {d.texts()[:40]})")
+        for name, word in (("one.txt", "first"), ("two.txt", "second")):
+            shows(name, "the folder's files")
+            d.press(lambda t: t.strip() == name)
+            shows("here", "the file")
+            time.sleep(0.5 * base.TIME_SCALE)
+            d.type(word)
+            shows("* " + name, "it marked as changed")
+        wait_for(lambda: len(copies()) == 2, 8, f"a copy of each: {copies()}")
+        os.kill(d.p.pid, signal.SIGKILL)
+        d.p.wait()
+        check(open(one).read() == "here\n", "the file was written")
+        with open(one, "w") as f: f.write("another program's\n")
+        os.remove(two)
+
+        d = MouseDriver(s, "code")
+        shows("* one.txt", "the first file's tab, changed")
+        shows("* two.txt", "the second's")
+        shows("secondhere", "the text of the one in front")
+        shows("Text that wasn't saved the last time is back", "that it says so")
+        d.key(31, "s", ctrl=True)
+        wait_for(lambda: os.path.exists(two) and open(two).read() == "secondhere\n", 5, "the file that was gone")
+        d.press(lambda t: t.strip().startswith("* one.txt"))
+        shows("firsthere", "the first's text")
+        d.key(31, "s", ctrl=True)
+        shows("one.txt was changed by another program", "the question")
+        check(open(one).read() == "another program's\n", "it was written over unasked")
+        d.press("Save anyway")
+        wait_for(lambda: open(one).read() == "firsthere\n", 5, "it saved")
+        wait_for(lambda: not copies(), 5, f"the copies gone: {copies()}")
+
+
 def s_notes_ended(work):
     """Notes: what was typed a moment ago is kept when it's ended from outside, before its own
     saving, a little after the last key; and typing on without a pause is saved as it goes."""
@@ -934,7 +1047,13 @@ def s_end_asks(work):
         tm.press("Force")
         wait_for(lambda: ed.p.poll() == -signal.SIGKILL, 5, "it to be forced")
 
-        ed = editor()                                  # nothing written: nothing to ask
+        ed = editor()                                  # what the forced one had is back: let go of
+        wait_for(lambda: "abc" in ed.texts() and said(ed, "Text that wasn't saved the last time is back"), 8, f"the text back: {ed.texts()[:12]}")
+        ed.key(17, ctrl=True)
+        wait_for(lambda: said(ed, "Save changes to"), 5, "the question")
+        ed.press("Don't Save")
+        wait_for(lambda: "abc" not in ed.texts(), 5, "its tab to go")
+        # Nothing written: nothing to ask.
         choose(ed.p.pid)
         end()
         wait_for(lambda: ed.p.poll() is not None, 5, "one with nothing unsaved to close")
