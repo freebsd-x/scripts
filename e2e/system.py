@@ -2203,6 +2203,13 @@ def s_settings_korean(work):
             st.close()
 
 
+def wifi_name(t):
+    """A network's name, as Settings lists it: after its signal (bars, no letters), and before
+    its lock."""
+    parts = t.strip().split("  ")
+    return parts[1] if len(parts) > 1 and not any(c.isalnum() for c in parts[0]) else parts[0]
+
+
 def s_wifi_all(work):
     """Settings lists every network the scan found, each once: it showed the first alone. The
     arrows go through them, and Tab goes past them.
@@ -2225,7 +2232,7 @@ def s_wifi_all(work):
     try:
         with mock.patch.dict(os.environ, FBX_TEST_WPA=fake), Session(work, "wifi-all") as s:
             st = MouseDriver(s, "settings_app", "--open", "network")
-            listed = lambda: [n for t in st.texts() for n in names if t.strip().startswith(n + " ")]
+            listed = lambda: [n for t in st.texts() for n in names if wifi_name(t) == n]
             st.press("Scan")
             wait_for(lambda: listed(), 15, f"a network to be listed: {st.texts()[:40]}")
             wait_for(lambda: sorted(listed()) == names, 5, f"all of {names}, not {listed()}")
@@ -2233,7 +2240,7 @@ def s_wifi_all(work):
             time.sleep(4.0 * base.TIME_SCALE)
             wait_for(lambda: sorted(listed()) == names, 5, f"each once after another scan, not {listed()}")
             # One stop for Tab, with the arrows in it.
-            order, on, seen = listed(), lambda: keyboard_on(st) or "", []
+            order, on, seen = listed(), lambda: wifi_name(keyboard_on(st) or ""), []
             while len(seen) < 60 and not (seen and seen[-1].startswith(tuple(names))):
                 st.key(15)
                 seen.append(on())
@@ -2310,7 +2317,7 @@ def s_wifi_deaf(work):
             check("RECONNECT" in heard, f"the saved networks weren't tried again: {heard}")
             check(not has("Connect to:"), "a password asked for before a network was chosen")
 
-            st.press(next(t for t in st.texts() if t.strip().startswith("Harbour")))
+            st.press(next(t for t in st.texts() if wifi_name(t) == "Harbour"))
             wait_for(lambda: has("Connect to: Harbour"), 5, f"which network the password is for: {st.texts()}")
             time.sleep(0.5 * base.TIME_SCALE)
             st.type("open sesame")
@@ -2324,7 +2331,7 @@ def s_wifi_deaf(work):
             def join(how):
                 joins[0], asked[0] = how, 0.0
                 del heard[:]
-                st.press(next(t for t in st.texts() if t.strip().startswith("Harbour")))
+                st.press(next(t for t in st.texts() if wifi_name(t) == "Harbour"))
                 wait_for(lambda: has("Connect to: Harbour"), 5, f"to be asked for the password again: {st.texts()}")
                 time.sleep(0.5 * base.TIME_SCALE)
                 st.type("open sesame")
@@ -2381,8 +2388,11 @@ def s_wifi_not_heard(work):
     try:
         with mock.patch.dict(os.environ, FBX_TEST_WPA=fake), Session(work, "wifi-not-heard") as s:
             st = MouseDriver(s, "settings_app", "--open", "network")
-            row = lambda: next((t for t in st.texts() if t.strip().startswith("Home") and "5G" not in t), None)
-            wait_for(row, 20, f"the 2.4 GHz network in the list: {st.texts()[:40]}")
+            row = lambda: next((t for t in st.texts() if wifi_name(t) == "Home"), None)
+            if not row():
+                wait_for(lambda: "STATUS" in heard, 10, f"the fake to be asked: {heard}")
+                st.press("Scan")
+            wait_for(row, 20, f"the 2.4 GHz network in the list: {st.texts()[:60]}")
             far[0] = False                           # and then it isn't heard any more
             st.press(row())
             wait_for(lambda: any("Connect to: Home" in t for t in st.texts()), 5, f"its password asked for: {st.texts()}")
