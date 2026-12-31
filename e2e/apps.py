@@ -7399,6 +7399,9 @@ def s_mail_account_fixed(work):
             os.makedirs(store, exist_ok=True)
             with open(os.path.join(store, "accounts"), "w") as f:
                 f.write("\t".join(["me", "Me", "me@example.com", "localhost", str(wrong), "0", "localhost", str(ports[2]), "0", "me", "secret"]) + "\n")
+            left = os.path.join(store, "gone_example_com", "kept", "INBOX-1")      # (of one removed before)
+            os.makedirs(left)
+            with open(os.path.join(left, "7.eml"), "w") as f: f.write("Subject: old\r\n\r\nold")
             d = MouseDriver(s, "mail")
             wait_for(lambda: any("Syncing" in t for t in d.texts()), 10, f"it to ask the server: {d.texts()[:20]}")
             d.press("Account settings")
@@ -7422,6 +7425,18 @@ def s_mail_account_fixed(work):
             wait_for(lambda: "bob@example.com" in d.texts(), 5, f"the address, typed on: {d.texts()[-14:]}")
             d.key(1)                                              # Esc: kept, and the message is there
             wait_for(lambda: any("The body of the message." in t for t in d.texts()), 5, "the message that came meanwhile")
+
+            # The account removed: its mail goes off this computer too, not only its drafts.
+            kept = lambda: [os.path.join(at, n) for at, _, names in os.walk(store) for n in names if n != "accounts"]
+            check(any(n.endswith(".eml") for n in kept()), f"the message read wasn't kept: {kept()}")
+            check(not any("/gone_example_com/" in n for n in kept()), f"mail of an account that isn't there any more: {kept()}")
+            d.press("Account settings")
+            wait_for(lambda: "Remove" in d.texts(), 5, "the account's form")
+            d.press("Remove")
+            wait_for(lambda: "Remove this account?" in d.texts(), 5, "the question")
+            press_top(d, "Remove")
+            wait_for(lambda: "No account" in d.texts(), 8, f"no account: {d.texts()[:20]}")
+            wait_for(lambda: not [n for n in kept() if "/me/" in n], 8, f"its mail to go: {kept()}")
     finally:
         server.close()
         silent.close()
