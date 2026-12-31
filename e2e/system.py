@@ -3836,7 +3836,8 @@ def s_modem(work):
     command line, never a log), connecting gives the APN and roaming, brings it up, adds the
     default route (there was none) and the DNS servers it was given; going offline takes it down.
     All of it as a person does it: Settings' Mobile Network (the PIN, the APN, Connect), the
-    taskbar's signal and Quick Settings' Mobile Data tile; an app asking itself is refused."""
+    taskbar's signal and Quick Settings' Mobile Data tile; an app asking itself is refused. Wi-Fi
+    that has an address is the way out while the modem is online."""
     STATUS = "<BBBBBbbBBB2xii16s64s20s64sQQ56x"
     MODEM, GET, PIN, CONNECT, DISCONNECT, CHANGED = "com.freebsdx.Modem", 1, 2, 3, 4, 5
 
@@ -3866,8 +3867,9 @@ def s_modem(work):
     made_up(kind="mbim", iface="umb0", sim=2, pin_tries=3, reg=2, dbm=-80, model="Test LTE modem")
     stand_in = ("#!/bin/sh\n"
                 "{ echo \"$(basename \"$0\") $*\"; case \"$*\" in *-f\\ /dev/stdin*|-a\\ *) sed 's/^/  < /';; esac; } >> '%s'\n"
-                "case \"$(basename \"$0\") $*\" in 'route -n -q get default') exit 1;; esac\n"
-                "exit 0\n") % calls
+                "case \"$(basename \"$0\") $*\" in 'route -n -q get default') exit 1;;\n"
+                "  'route -n get default') cat '%s/default.way' 2>/dev/null; exit 0;; esac\n"
+                "exit 0\n") % (calls, tools)
     for tool in ("umbctl", "ifconfig", "route", "dhclient", "resolvconf"):
         with open(os.path.join(tools, tool), "w") as f:
             f.write(stand_in)
@@ -4008,6 +4010,30 @@ def s_modem(work):
             wait_for(lambda: f"modem.used={month} 25400000" in open(os.path.join(s.home, ".config", "freebsd-x", "config")).read(), 15,
                      "this month's data to be kept")
             check("resolvconf -d umb0\n" in open(calls).read(), f"offline was {open(calls).read()!r}")
+
+            # Wi-Fi with an address while the modem is online: its router is the way out (FreeBSD's
+            # dhclient wouldn't replace the modem's) and the modem's DNS servers go; Wi-Fi gone,
+            # the modem's way and servers are back.
+            way, wifi = os.path.join(tools, "default.way"), os.path.join(tools, "wifi.way")
+            open(calls, "w").close()
+            with open(way, "w") as f:
+                f.write("   route to: default\n  interface: umb0\n")
+            with open(wifi, "w") as f:
+                f.write("wlan0 192.168.7.1\n")
+            made_up(**online, bytes=30400000, wifi=1)
+            wait_for(lambda: "route -q change default 192.168.7.1\n" in open(calls).read(), 15,
+                     f"Wi-Fi to be the way out: {open(calls).read()!r}")
+            check("resolvconf -d umb0\n" in open(calls).read(), f"the modem's DNS servers stayed: {open(calls).read()!r}")
+            os.remove(way)
+            os.remove(wifi)
+            open(calls, "w").close()
+            made_up(**online, bytes=30400000)
+            wait_for(lambda: "route -q add default 10.64.20.1\n" in open(calls).read(), 15,
+                     f"the modem to be the way out again: {open(calls).read()!r}")
+            check("resolvconf -a umb0\n  < nameserver 10.64.0.53\n" in open(calls).read(),
+                  f"the modem's DNS servers weren't back: {open(calls).read()!r}")
+            check("the way out is wlan0's again" in s.read_log("xsessiond"), "xsessiond didn't say Wi-Fi took the way out")
+            made_up(**{**online, "connected": 0}, bytes=30400000)
             d.key(1)
 
             check(notice() == 1, f"the SIM's notice was said {notice()} times")
