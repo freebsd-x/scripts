@@ -850,6 +850,88 @@ def s_files_view(work):
         f.close()
 
 
+def s_end_asks(work):
+    """End Process on an app with unsaved work has it ask, in front, as its close button does:
+    Cancel keeps it. End Process again on one that's still open offers to force it. With nothing
+    unsaved it just closes, and one that hangs is offered to be forced as before."""
+    with Session(work, "end-asks") as s:
+        def editor():
+            """One to the right, the Task Manager's title bar left to be clicked."""
+            d = MouseDriver(s, "texteditor")
+            d.move_by(500)
+            return d
+
+        ed = editor()
+        ed.type("abc")
+        said = lambda d, what: any(t.strip().startswith(what) for t in d.texts())
+        tm = MouseDriver(s, "taskmanager")
+
+        def shows(what, why, secs=10):
+            wait_for(lambda: said(tm, what), secs, f"{why} in {tm.texts()[-12:]}")
+
+        def front(d):
+            d.ptr.click(d.ox + 100, d.oy - 12)
+            time.sleep(0.5 * base.TIME_SCALE)
+
+        def choose(pid):
+            front(tm)
+            tm.ptr.click(*field)
+            tm.key(107)                                # End
+            for _ in range(8):
+                tm.key(14)                             # Backspace
+            tm.type(str(pid))
+            shows(str(pid), f"process {pid}")
+            wait_for(lambda: any(t in ("Running", "Waiting") for t in tm.texts()), 5, "its row")
+            tm.press(lambda t: t in ("Running", "Waiting"))
+            wait_for(lambda: any(f"PID {pid}" in t for t in tm.texts()), 5, "what was chosen")
+
+        def end():
+            tm.press("End Process")
+            shows("End Text Editor?", "the question")
+            tm.press("End")
+
+        field = tm.where(lambda t: t.startswith("Filter by name"))
+        choose(ed.p.pid)
+        end()
+        wait_for(lambda: said(ed, "Save changes to"), 5, "the editor to ask")
+        shows("Text Editor was asked to close.", "what came of it")
+        time.sleep(7.0)                                # (past when one that doesn't react is offered to be forced)
+        check(ed.p.poll() is None, "it was ended while it asked")
+        check(not said(tm, "Text Editor isn't reacting"), "it was called stuck while it asked")
+        dialog_cancel(ed)                              # (it's in front: a click there is its own)
+        wait_for(lambda: not said(ed, "Save changes to"), 5, "the question to go")
+        check(ed.p.poll() is None, "Cancel ended it")
+
+        front(tm)
+        tm.press("End Process")                        # again, within the minute
+        shows("Text Editor is still open", "the offer to force it")
+        check(ed.p.poll() is None, "it was forced without asking")
+        tm.press("Force")
+        wait_for(lambda: ed.p.poll() == -signal.SIGKILL, 5, "it to be forced")
+
+        ed = editor()                                  # nothing written: nothing to ask
+        choose(ed.p.pid)
+        end()
+        wait_for(lambda: ed.p.poll() is not None, 5, "one with nothing unsaved to close")
+        check(ed.p.poll() == 0, f"it didn't close by itself: {ed.p.poll()}")
+
+        ed = editor()
+        choose(ed.p.pid)
+        os.kill(ed.p.pid, signal.SIGSTOP)              # (it hangs)
+        try:
+            end()
+            shows("Text Editor was asked to close.", "what came of it")
+            front(tm)
+            tm.press("End Process")
+            shows("Text Editor is still open", "the offer to force it")
+            tm.press("Force")
+            wait_for(lambda: ed.p.poll() == -signal.SIGKILL, 5, "the one that hangs to be forced")
+        finally:
+            if ed.p.poll() is None:
+                os.kill(ed.p.pid, signal.SIGCONT)
+        tm.close()
+
+
 def s_apps_ended(work):
     """What's lost when a small app ends: nothing kept. A recording the Camera is making is a
     whole video whichever way it ends: its window closed, the app killed, the desktop ended. The

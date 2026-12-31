@@ -218,6 +218,7 @@ SCENARIOS = {
     "next-window": s_next_window,
     "power": s_power,
     "tasks": s_tasks,
+    "end-asks": s_end_asks,
     "drop-file": s_drop_file,
     "buttons-held": s_buttons_held,
     "busy-window": s_busy_window,
