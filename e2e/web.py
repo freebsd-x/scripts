@@ -2002,6 +2002,50 @@ def run_video_sound(work, site, GREY):
         ptr.close()
 
 
+def s_webvideo_busy(work):
+    """A page's video goes on being drawn while its scripts keep the page busy, by one long task
+    after another and by many short ones, as YouTube's do for some 15 s as a page of it starts
+    (its video was drawn 5 times a second). A canvas a script is halfway through isn't shown so."""
+    clip = os.path.join(work, "busy.mp4")
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=25:duration=4", "-c:v", "mpeg4", clip],
+                   check=True, timeout=60)
+    HALF, DONE = (250, 20, 30), (20, 200, 90)
+    page = f"""<!doctype html><title>Busy</title><body style="margin:0">
+            <video src=busy.mp4 muted autoplay loop style="display:block;width:320px;height:240px"></video>
+            <canvas id=c width=200 height=100 style="display:block"></canvas><script>
+            const g = c.getContext('2d'), fill = s => {{ g.fillStyle = s; g.fillRect(0, 0, 200, 100); }};
+            let kept = 0; const one = n => n % 7, spin = ms => {{ const t = performance.now(); while (performance.now() - t < ms) for (let i = 0; i < 200; i++) kept += one(i); }};
+            fill('rgb{DONE}');
+            const until = (ms, run, then) => {{ const t = performance.now(), go = () => {{ if (performance.now() - t > ms) return then(); run(); setTimeout(go, 0); }}; go(); }};
+            setTimeout(() => {{ console.log('long ones;');
+              until(5000, () => {{ fill('rgb{HALF}'); spin(700); fill('rgb{DONE}'); }}, () => {{ console.log('short ones;');
+                const shorts = () => {{ for (let i = 0; i < 100; i++) queueMicrotask(() => spin(7)); }};
+                until(5000, shorts, () => console.log('at rest;')); }}); }}, 2500);
+            </script>"""
+    site = FakeWebServer(extra={"/busy": ("text/html", page.encode()), "/busy.mp4": ("video/mp4", open(clip, "rb").read())})
+    os.environ["FBX_TEST_WEB_LOCAL"] = "1"   # (a page on this machine may be fetched)
+    try:
+        with Session(work, "webvideo-busy") as s:
+            s.shell()
+            s.start("browser", [os.path.join(base.OUT, "browser"), f"http://127.0.0.1:{site.port}/busy"], FBX_FRAME_STATS="1")
+            said = lambda w: w in s.read_log("browser")
+            for kind, end in (("long ones;", "short ones;"), ("short ones;", "at rest;")):
+                wait_for(lambda: said(kind), 30, f"the page's {kind}")
+                if kind == "long ones;":
+                    seen = [on_screen(s, HALF, f"half{i}") for i in range(4)]
+                    check(max(seen) < 500, f"a canvas was shown half drawn: {seen}")
+                wait_for(lambda: said(end), 40, f"the page's {kind} to end")
+                part = s.read_log("browser").split(kind, 1)[1].split(end, 1)[0]
+                sent = [(float(t), int(n)) for t, n in re.findall(r"\[frames\] ([\d.]+) s: (\d+) frames sent", part)]
+                rate = sum(n for _, n in sent) / max(0.1, sum(t for t, _ in sent))
+                print(f"    {kind} the video drawn {rate:.0f} times a second")
+                check(len(sent) >= 3 and rate > 10, f"the video stood still while the page's scripts ran ({kind} {rate:.1f} pictures a second: {sent})")
+            check(on_screen(s, DONE, "done") > 4000, "the canvas as its script left it isn't shown")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_web_clearkey(work):
     """Protected video plays once its page gives the key (Encrypted Media Extensions, Clear
     Key), a file and a MediaSource's; without one, or with another's, it waits and says

@@ -71,6 +71,7 @@ SCENARIOS = {
     "webbusy": s_webbusy,
     "webhover": s_webhover,
     "webvideo-sound": s_webvideo_sound,
+    "webvideo-busy": s_webvideo_busy,
     "webaudio": s_webaudio,
     "web-synth": s_web_synth,
     "idle-lock": s_idle_lock,
