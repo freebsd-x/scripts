@@ -5360,6 +5360,144 @@ def s_web_typing(work):
         site.close()
 
 
+def s_web_korean_composing(work):
+    """Korean is seen as it's put together, letter by letter, not only when the next syllable begins: in a page's
+    field, whose scripts hear of it as it goes, and in an editable box, whose page has it once it's finished."""
+    PINK, INK = (230, 60, 160), (180, 20, 20)
+    font = "font:32px/40px \"DejaVu Sans Mono\",monospace"
+    page = (f"<!doctype html><title>Putting</title><meta charset=utf-8><body style='margin:0;background:#fff'>"
+            f"<div style='height:20px;background:rgb{PINK}'></div>"
+            f"<input id=i style='display:block;box-sizing:border-box;border:0;outline:0;padding:0;margin:20px 40px;width:600px;height:40px;{font};color:rgb{INK}'>"
+            f"<input id=two maxlength=2 style='display:block;box-sizing:border-box;border:0;outline:0;padding:0;margin:20px 40px;width:600px;height:40px;{font};color:rgb{INK}'>"
+            f"<div id=ed contenteditable style='margin:20px 40px;min-height:40px;outline:0;{font};color:rgb{INK}'></div>"
+            "<script>const say = (...w) => console.log('webhan: ' + w.join(' '));"
+            "for (const f of [document.getElementById('i'), document.getElementById('two')]) {"
+            "  f.addEventListener('input', (e) => say(f.id, f.value, e.inputType === 'insertCompositionText' ? 'going' : e.inputType));"
+            "  f.addEventListener('compositionend', (e) => say(f.id, 'done', e.data, f.value)); }"
+            "const ed = document.getElementById('ed'); ed.addEventListener('input', () => say('ed', ed.textContent));</script>").encode()
+    # Pages that have a hand in it: one that writes the value back, in front of it a mark; one that goes on to
+    # the next field half way; one that takes its field away; one that sends with Enter.
+    field = f"display:block;box-sizing:border-box;border:0;outline:0;padding:0;margin:20px 40px;width:600px;height:40px;{font};color:rgb{INK}"
+    hand = (f"<!doctype html><title>Hand</title><meta charset=utf-8><body style='margin:0;background:#fff'><div style='height:20px;background:rgb{PINK}'></div>"
+            + "".join(f"<input id={i} style='{field}'>" for i in ("mark", "on", "next", "gone", "send")) +
+            "<script>const say = (...w) => console.log('webhan: ' + w.join(' ')), $ = (i) => document.getElementById(i);"
+            "$('mark').addEventListener('input', (e) => { e.target.value = '>' + e.target.value.replace('>', ''); });"
+            "$('on').addEventListener('input', (e) => { if (e.target.value === '하') $('next').focus(); });"
+            "$('gone').addEventListener('input', (e) => { if (e.target.value === '하') e.target.remove(); });"
+            "$('send').addEventListener('keydown', (e) => { if (e.key === 'Enter') { say('sent', e.target.value, e.isComposing); e.target.value = ''; } });"
+            "for (const f of document.querySelectorAll('input')) {"
+            "  f.addEventListener('input', (e) => say(f.id, f.value));"
+            "  f.addEventListener('compositionend', (e) => say(f.id, 'done', e.data));"
+            "  f.addEventListener('blur', (e) => say(f.id, 'left')); }</script>").encode()
+    site = FakeWebServer(extra={"/han": ("text/html", page), "/hand": ("text/html", hand)})
+    BACK, LEFT, HANGUL = 14, 105, 122
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-korean-composing") as s:
+            s.shell()
+            b = MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/han")
+            wait_for(lambda: on_screen(s, PINK, "han0") > 1000, 20, "the page")
+            time.sleep(1.0 * base.TIME_SCALE)
+            parts = open(os.path.join(s.logs, "han0.ppm"), "rb").read().split(b"\n", 3)
+            w, px = int(parts[1].split()[0]), parts[3]
+            first = next(i for i in range(0, len(px) - 2, 3) if all(abs(px[i + k] - PINK[k]) < 10 for k in range(3))) // 3
+            left, top = first % w, first // w
+            said = lambda: re.findall(r"webhan: ([^\n]*)", s.read_log("browser"))
+
+            def types(letters, want, why):
+                n = len(said())
+                if letters: b.type(letters)
+                wait_for(lambda: said()[n:] == want, 5, f"{why}: said {said()[n:]}, not {want}")
+
+            def ink(line):
+                """How much is written on that line."""
+                on_screen(s, INK, "han-ink")
+                px = open(os.path.join(s.logs, "han-ink.ppm"), "rb").read().split(b"\n", 3)[3]
+                return sum(abs(px[(y * w + x) * 3] - INK[0]) < 40 and px[(y * w + x) * 3 + 1] < 90
+                           for y in range(top + 40 + 60 * line, top + 80 + 60 * line) for x in range(left + 44, left + 400))
+
+            b.ptr.click(left + 300, top + 60)
+            b.key(HANGUL)
+            types("g", ["i ㅎ going"], "the first letter")
+            wait_for(lambda: ink(0) > 40, 5, "the first letter to be seen")
+            types("ks", ["i 하 going", "i 한 going"], "a syllable")
+            types("r", ["i done 한 한", "i 한ㄱ going"], "the next begun")
+            types("mf", ["i 한그 going", "i 한글 going"], "and put together")
+            n = len(said())
+            b.key(BACK)
+            wait_for(lambda: said()[n:] == ["i 한그 going"], 5, f"a letter taken back: {said()[n:]}")
+            types("f ", ["i 한글 going", "i done 글 한글", "i 한글  insertText"], "a space finishes it")
+            types("r", ["i 한글 ㄱ going"], "one more")
+            n = len(said())
+            b.key(BACK)
+            wait_for(lambda: said()[n:] == ["i 한글  going", "i done  한글 "], 5, f"and none after all: {said()[n:]}")
+            n = len(said())
+            b.type("r")
+            b.ptr.click(left + 300, top + 120)                  # to the other field: it's finished where it was
+            wait_for(lambda: said()[n:] == ["i 한글 ㄱ going", "i done ㄱ 한글 ㄱ"], 5, f"finished by a click elsewhere: {said()[n:]}")
+
+            n = len(said())
+            b.type("gksrmfrk")                                   # (room for two)
+            time.sleep(1.0 * base.TIME_SCALE)
+            check([t for t in said()[n:] if t.startswith("two")] and all(len(t.split()[1 if "done" not in t else -1]) <= 2 for t in said()[n:]) and
+                  [t for t in said()[n:] if "going" in t][-1].startswith("two 한글"), f"a field with room for two: {said()[n:]}")
+
+            b.ptr.click(left + 300, top + 180)
+            time.sleep(0.5 * base.TIME_SCALE)
+            none = ink(2)
+            n = len(said())
+            b.type("gk")
+            wait_for(lambda: ink(2) > none + 40, 5, "what's put together in the editable box to be seen")
+            check(said()[n:] == [], f"the page was given half a syllable: {said()[n:]}")
+            types("s ", ["ed 한", "ed 한\u00a0"], "finished by a space")
+            one = ink(2)
+            b.type("rm")
+            wait_for(lambda: ink(2) > one + 40, 5, "the second to be seen, after the first")
+            types("f ", ["ed 한 글", "ed 한 글\u00a0"], "and finished")
+
+            b.ptr.click(left + 300, top + 60)                    # undone: all that was typed at one go
+            b.key(30, "a", ctrl=True)
+            types("gksrmf", ["i ㅎ going", "i 하 going", "i 한 going", "i done 한 한", "i 한ㄱ going", "i 한그 going", "i 한글 going"], "over what was there")
+            n = len(said())
+            b.key(44, "z", ctrl=True)
+            wait_for(lambda: said()[n:] == ["i done 글 한글", "i 한글 ㄱ historyUndo"], 5, f"Ctrl+Z: {said()[n:]}")
+            types("rk", ["i ㄱ going", "i 가 going"], "over it again")   # (selected, as it was)
+            n = len(said())
+            b.key(1)                                              # Esc leaves the field: finished, once
+            wait_for(lambda: said()[n:] == ["i done 가 가"], 5, f"Esc: {said()[n:]}")
+
+            b.press(f"http://127.0.0.1:{site.port}/han")
+            b.key(HANGUL)
+            b.key(30, "a", ctrl=True)
+            b.type(f"http://127.0.0.1:{site.port}/hand")
+            b.enter()
+            wait_for(lambda: "/hand" in site.requests, 10, "the second page")
+            time.sleep(1.5 * base.TIME_SCALE)
+            b.ptr.click(left + 300, top + 60)
+            b.key(HANGUL)
+            types("gksrk", ["mark >ㅎ", "mark >하", "mark >한", "mark done 한", "mark >한ㄱ", "mark >한가"], "a value its page writes back")
+            b.ptr.click(left + 300, top + 120)
+            wait_for(lambda: said()[-2:] == ["mark done 가", "mark left"], 5, f"left for the next: {said()[-4:]}")
+            types("gk", ["on ㅎ", "on done 하", "on left", "on 하"], "its page goes on to the next half way")
+            types("sk", ["next ㄴ", "next 나"], "typed on in that")
+            b.ptr.click(left + 300, top + 240)
+            wait_for(lambda: said()[-2:] == ["next done 나", "next left"], 5, f"left for the one after: {said()[-4:]}")
+            n = len(said())
+            b.type("gksrk")                                       # (it's taken away at 하)
+            time.sleep(1.0 * base.TIME_SCALE)
+            check(said()[n:n + 2] == ["gone ㅎ", "gone 하"], f"a field that's taken away: {said()[n:]}")
+            b.ptr.click(left + 300, top + 240)                    # (the last one's in its place)
+            time.sleep(0.5 * base.TIME_SCALE)
+            n = len(said())
+            b.type("gks")
+            b.enter()
+            wait_for(lambda: said()[n:] == ["send ㅎ", "send 하", "send 한", "send done 한", "sent 한 false"], 5, f"sent once, whole: {said()[n:]}")
+            types("r", ["send ㄱ"], "and typed on")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_web_editor_bar(work):
     """An editor with a bar over it, as webmail has: its buttons (execCommand) and Ctrl+B, I and U mark
     what's selected, as the page's styles then show it, and say what's on; a list, a link, colours;
