@@ -500,6 +500,63 @@ def scenarios_for(since):
     return [n for n in SCENARIOS if n in chosen], why
 
 
+KEPT_RUNS = 20   # runs whose folders are left to look at: those that failed, or were asked for with --keep
+
+
+def runs_folder():
+    """Where the runs' folders go: FBX_E2E_DIR, else ~/vm/e2e where there's a ~/vm, else the
+    system's for temporary files. (Not /tmp where it can be helped: emptied at boot, thousands of
+    these held a start up for half an hour; and where it's in memory, they'd fill that.)"""
+    chosen = os.environ.get("FBX_E2E_DIR")
+    beside = os.path.expanduser("~/vm")
+    if not chosen and not os.path.isdir(beside):
+        return tempfile.gettempdir()
+    chosen = chosen or os.path.join(beside, "e2e")
+    os.makedirs(chosen, exist_ok=True)
+    return chosen
+
+
+def new_run():
+    work = tempfile.mkdtemp(prefix="fbx-e2e.", dir=runs_folder())
+    with open(os.path.join(work, "pid"), "w") as f:
+        f.write(str(os.getpid()))
+    return work
+
+
+def drop_old_runs(folder, most=KEPT_RUNS):
+    """All but the newest of the runs left in `folder`; never one that's still going, or not known
+    to be over (no number of its process in it)."""
+    def when(path):
+        try:
+            return os.stat(path).st_mtime
+        except OSError:
+            return 0
+
+    def over(path):
+        try:
+            with open(os.path.join(path, "pid")) as f:
+                os.kill(int(f.read()), 0)
+            return False
+        except ProcessLookupError:
+            return True
+        except (OSError, ValueError):
+            return False
+    runs = [os.path.join(folder, n) for n in os.listdir(folder) if n.startswith("fbx-e2e.")]
+    for path in sorted((r for r in runs if os.path.isdir(r) and over(r)), key=when, reverse=True)[most:]:
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def drop_run(work):
+    """A run that's over and needs no looking at: its folder, and what was written beside its socket."""
+    shutil.rmtree(work, ignore_errors=True)
+    if not os.environ.get("FBX_E2E_SOCK"):
+        for path in glob.glob(glob.escape(base.SOCK) + "*"):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
+
 def side_by_side(names, args, times_file):
     """Several at a time, each a run of this program with one scenario and a socket of its own;
     beside them those that mostly wait, one after another (plan.WAITING)."""
@@ -545,7 +602,7 @@ def main():
     ap.add_argument("scenarios", nargs="*", help="scenarios to run (default: all)")
     ap.add_argument("--list", action="store_true", help="list the scenarios")
     ap.add_argument("--shots", metavar="DIR", help="also capture every app into DIR")
-    ap.add_argument("--keep", action="store_true", help="keep the logs and scratch homes")
+    ap.add_argument("--keep", action="store_true", help=f"keep the logs and scratch homes of a run that passes too (the newest {KEPT_RUNS} runs stay)")
     ap.add_argument("--asan", action="store_true",
                     help="run the out-asan/ (ASan+UBSan) binaries; any sanitizer report fails the scenario. "
                          "Without named scenarios it runs the sanitizer set (ASAN_DEFAULT, ~5 min), not all")
@@ -593,7 +650,8 @@ def main():
         print(f"{d}/freebsdx isn't built (ninja -C {d})", file=sys.stderr)
         return 2
 
-    work = tempfile.mkdtemp(prefix="fbx-e2e.")
+    drop_old_runs(runs_folder())
+    work = new_run()
     scanned = set()
     loop_scanned = set()
     log_scanned = set()
@@ -654,7 +712,7 @@ def main():
     if args.keep or failed:
         print(f"  logs: {work}")
     else:
-        shutil.rmtree(work, ignore_errors=True)
+        drop_run(work)
     print(f"{'PASS' if not failed else 'FAIL'}: {failed} failure(s) in {len(names)} scenario(s)"
           + (" + shots" if args.shots else ""))
     return 1 if failed else 0
