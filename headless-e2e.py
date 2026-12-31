@@ -271,6 +271,7 @@ SCENARIOS = {
     "korean-x-hangul": s_korean_x_hangul,
     "wifi-scan-once": s_wifi_scan_once,
     "quick-wifi": s_quick_wifi,
+    "settings-networks": s_settings_networks,
     "sign-in": s_sign_in,
     "accounts": s_accounts,
     "pin": s_pin,

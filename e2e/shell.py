@@ -2495,6 +2495,65 @@ def s_quick_wifi(work):
         shutil.rmtree(fake, ignore_errors=True)
 
 
+def s_settings_networks(work):
+    """Settings > Network with more networks about than fit: the list is inside its card, what's after it
+    below, and Scan by its title; and a network at its end, chosen, asks for its password there, where it can
+    be typed in. Against a fake wpa_supplicant (FBX_TEST_WPA): the computer's own Wi-Fi is never touched."""
+    import socket, threading
+    fake = tempfile.mkdtemp(prefix="fbx-wpa.")
+    heard, stop = [], threading.Event()
+    found = b"bssid / frequency / signal level / flags / ssid\n" + b"".join(
+        b"00:11:22:33:55:%02x\t2437\t-%d\t[WPA2-PSK-CCMP][ESS]\tNeighbour %02d\n" % (i, 45 + 3 * i, i) for i in range(1, 15))
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    srv.bind(os.path.join(fake, "wlan0"))
+    srv.settimeout(0.2)
+    def serve():
+        while not stop.is_set():
+            try: cmd, who = srv.recvfrom(4096)
+            except OSError: continue
+            cmd = cmd.decode(errors="replace")
+            heard.append(cmd)
+            say = b"wpa_state=COMPLETED\nssid=FakeNet\n" if cmd == "STATUS" else found if cmd == "SCAN_RESULTS" else b"0\n" if cmd == "ADD_NETWORK" else b"OK\n"
+            try: srv.sendto(say, who)
+            except OSError: pass
+    threading.Thread(target=serve, daemon=True).start()
+    old = os.environ.get("FBX_TEST_WPA")
+    os.environ["FBX_TEST_WPA"] = fake
+    try:
+        with Session(work, "settings-networks") as s:
+            s.shell()
+            st = MouseDriver(s, "settings_app", "--open", "network")
+            last = lambda: next(((y, t) for _, y, t in st.screen() if "Neighbour 14" in t), None)
+            if not last():
+                wait_for(lambda: "STATUS" in heard, 10, f"the fake to be asked: {heard}")
+                st.press("Scan")
+            wait_for(last, 15, f"all fourteen networks: {st.texts()[:60]}")
+            time.sleep(0.5 * base.TIME_SCALE)
+            on_screen(s, (0, 0, 0), "networks")                       # (a picture, to look at)
+            rows = st.screen()
+            y = lambda what: next(y for _, y, t in rows if t.strip() == what)
+            check(y("Mobile Network") > last()[0] + 30, f"the list runs over what's after it: {last()}, Mobile Network at {y('Mobile Network')}")
+            check(abs(y("Scan") - y("Networks")) < 40, f"Scan is at {y('Scan')}, its title at {y('Networks')}")
+            check(not any("#" in t for _, _, t in rows), f"the signal in number signs: {[t for _, _, t in rows if '#' in t]}")
+            st.reveal(last()[1].strip())
+            st.press(lambda t: "Neighbour 14" in t)
+            wait_for(lambda: any("Connect to: Neighbour 14" in t for t in st.texts()), 5, f"to be asked for the password: {st.texts()[-30:]}")
+            st.type("open sesame")
+            st.reveal("Connect")
+            at = {t.strip(): y for _, y, t in reversed(st.screen())}   # (the first of each: there's another Connect below)
+            check(at.get("Mobile Network", 1e9) > at["Connect"] + 20, f"the password's under what's after the list: {at}")
+            on_screen(s, (0, 0, 0), "networks-password")
+            check("ADD_NETWORK" not in heard, f"joined before it was asked to: {heard}")
+            st.press("Connect")
+            wait_for(lambda: any(h.startswith("SET_NETWORK 0 psk") for h in heard), 8, f"it to be joined with the password: {heard[-6:]}")
+    finally:
+        stop.set()
+        srv.close()
+        if old is None: os.environ.pop("FBX_TEST_WPA", None)
+        else: os.environ["FBX_TEST_WPA"] = old
+        shutil.rmtree(fake, ignore_errors=True)
+
+
 def s_reset_settings(work):
     """Settings > System > Reset my settings: a wrong password does nothing; the right one ends
     the desktop to start again, and then what was set is as at first while files, bookmarks,
