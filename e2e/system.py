@@ -3911,6 +3911,14 @@ def s_modem(work):
             # A notice says so, once (kept in the list).
             notice = lambda: s.read_log("compositor").count("from Mobile network")
             wait_for(lambda: notice() == 1, 10, "the SIM's notice")
+            # A wrong one: said so, when the SIM has answered (umbctl is content before that).
+            press("SIM card's PIN")
+            stg.type("1111")
+            press("Unlock the SIM card")
+            wait_for(lambda: "  < pin=1111\n" in open(calls).read(), 15, "the wrong PIN to reach umbctl")
+            made_up(kind="mbim", iface="umb0", sim=2, pin_tries=2, reg=2, dbm=-80, model="Test LTE modem")
+            shows("That isn't the SIM card's PIN.")
+            shows("2 tries left before the SIM card is blocked.")
             press("SIM card's PIN")
             stg.type("4071")
             press("Unlock the SIM card")
