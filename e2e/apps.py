@@ -273,18 +273,20 @@ def s_archive(work):
 
 def s_weather(work):
     """Weather shows the last report of a place it can't ask about now, hours, days and either
-    unit. (From a made-up report on the disk: nothing is asked of the weather service.)"""
+    unit; a place made Here, whose position Here is asked by, and Here guessed again. (From
+    made-up reports on the disk: nothing is asked of wttr.in.)"""
     home = os.path.join(work, "weather", "home")
     kept, settings = data_of(home, "com.freebsdx.weather", "reports", cache=True), os.path.join(home, ".config", "freebsd-x", "app-settings")
     for d in (kept, settings):
         os.makedirs(d, exist_ok=True)
     maker = os.path.join(ROOT, "apps", "Weather.xapp", "tests", "make_report.py")
     now = int(time.time())
-    for place, hours in (("Testville", 9), ("Faraway", -5)):
+    # (Here, once Testville is made Here: the report of its position, as the service asks for it.)
+    for place, hours, area in (("Testville", 9, "Testville"), ("Faraway", -5, "Faraway"), ("37.32,127.10", 9, "Sinbong")):
         h = 1469598103934665603
         for b in place.encode():
             h = ((h ^ b) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
-        report = subprocess.run([sys.executable, "-I", maker, str(now), str(hours), place], capture_output=True, text=True).stdout
+        report = subprocess.run([sys.executable, "-I", maker, str(now), str(hours), area], capture_output=True, text=True).stdout
         with open(os.path.join(kept, f"{h:016x}"), "w") as f:
             f.write(f"{now} {place}\n{report}")
     with open(os.path.join(settings, "com.freebsdx.weather"), "w") as f:
@@ -321,6 +323,19 @@ def s_weather(work):
         w.press("Nowhere")
         w.press("Show on the Desktop")
         wait_for(lambda: not there(), 8, f"nothing of a place not heard of: {there()}")
+
+        # Here made a place's position (its report's), and guessed from the connection again.
+        config = os.path.join(home, ".config", "freebsd-x", "config")
+        w.press("Testville")
+        w.press("Make this Here")
+        wait_for(lambda: "gps.lat=37.317000" in open(config).read().splitlines(), 5, "Testville's position to be kept")
+        check("gps.lon=127.096000" in open(config).read().splitlines(), "its longitude wasn't kept")
+        shows("Here is “Testville” now.", "Here changed")
+        w.press("Here")
+        shows("Sinbong", "Here's weather, by its position")
+        w.press("Guess Here again")
+        wait_for(lambda: "gps.lat=" in open(config).read().splitlines(), 5, "the position forgotten")
+        shows("Here is guessed from the connection again.", "Here guessed again")
         w.close()
 
 
