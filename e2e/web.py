@@ -4499,6 +4499,96 @@ def s_web_scroll_across(work):
         site.close()
 
 
+def s_web_page_across(work):
+    """A page wider than the window scrolls sideways: by the wheel with Shift, a touchpad, the arrows, its bar
+    along the bottom and its scripts, which are told how far. A click is on what's seen there, what's fixed stays
+    where it is in the window, and Back comes to where it was across. One that hides what's to its side doesn't
+    go there by the user's hand."""
+    RED, GREEN, BLUE, CYAN, BROWN = (220, 40, 40), (40, 180, 80), (40, 90, 220), (30, 190, 200), (120, 70, 20)
+    say = "const say = (...w) => console.log('webpac: ' + w.map((v) => typeof v === 'number' ? Math.round(v) : v).join(' '));"
+    row = "".join(f"<div id={n} style='flex:none;width:800px;height:240px;background:rgb{c}'></div>" for n, c in (("red", RED), ("green", GREEN), ("blue", BLUE)))
+    page = ("<!doctype html><title>Wide</title><body style='margin:0;background:#fff'>"
+            f"<div style='display:flex;width:2400px'>{row}</div>"
+            f"<div id=stays style='position:fixed;left:0;top:300px;width:100px;height:60px;background:rgb{CYAN}'></div>"
+            f"<div style='position:fixed;right:0;bottom:0;width:80px;height:40px;background:rgb{BROWN}'></div><div style='height:3000px'></div>"
+            f"<script>{say} const root = document.documentElement;"
+            "say('sizes', root.scrollWidth, innerWidth < 2400, root.clientWidth === innerWidth);"
+            "onscroll = () => say('at', scrollX, scrollY, pageXOffset === scrollX && root.scrollLeft === scrollX);"
+            "onclick = (e) => say(e.target.id, e.pageX - e.clientX, e.target.getBoundingClientRect().left, document.elementFromPoint(e.clientX, e.clientY).id);"
+            "onkeydown = (e) => { if (e.key === 'g') scrollTo({ left: 700 }); if (e.key === 'e') scrollTo(9999, 0); if (e.key === 'b') scrollBy(-300, 0);"
+            " if (e.key === 'z') scrollTo(0, 0); if (e.key === 'w') say('end', scrollX === 2400 - innerWidth); if (e.key === 'n') location.href = '/hides'; };</script>").encode()
+    hides = ("<!doctype html><title>Hides</title><style>body{overflow-x:hidden;margin:0}</style>"
+             f"<div style='width:2400px;height:240px;background:rgb{CYAN}'></div><div style='height:3000px'></div>"
+             f"<script>{say} say('hides'); onscroll = () => say('hidden at', scrollX, scrollY);</script>").encode()
+    site = FakeWebServer(extra={"/page": ("text/html", page), "/hides": ("text/html", hides)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-page-across") as s:
+            s.shell()
+            b = MouseDriver(s, "browser", f"http://127.0.0.1:{site.port}/page")
+            wait_for(lambda: on_screen(s, RED, "pac0") > 10000, 20, "the page")
+            time.sleep(1.0 * base.TIME_SCALE)
+            said = lambda: re.findall(r"webpac: ([^\n]*)", s.read_log("browser"))
+            check("sizes 2400 true true" in said(), f"how wide the page is: {said()}")
+            x, y = centre_of(s, RED, "pac0")
+            sx, sy = centre_of(s, CYAN, "pac0")
+
+            def does(what, want, why):
+                n = len(said())
+                what()
+                wait_for(lambda: said()[n:][-1:] == [want], 5, f"{why}: said {said()[n:]}, not {want}")
+
+            def turn(dx, dy, mods=0):
+                b.ptr.to(x, y)
+                b.ptr._inject(INPUT_MOUSE_WHEEL, dx, dy, mods=mods)
+                time.sleep(0.5 * base.TIME_SCALE)
+
+            turn(0, WHEEL_NOTCH, 1)
+            wait_for(lambda: re.fullmatch(r"at [1-9]\d* 0 true", said()[-1]), 5, f"turned with Shift: {said()[-3:]}")
+            was = int(said()[-1].split()[1])
+            turn(WHEEL_NOTCH, 0)                                      # (a touchpad's, across)
+            wait_for(lambda: re.fullmatch(r"at [1-9]\d* 0 true", said()[-1]) and int(said()[-1].split()[1]) > was, 5, f"a touchpad: {said()[-3:]}")
+            b.ptr.click(x, y)                                         # (its keys are the page's from here on)
+            does(lambda: b.key(34, "g"), "at 700 0 true", "its script's scrollTo")
+            does(lambda: b.key(105), "at 660 0 true", "Left")
+            does(lambda: b.key(106), "at 700 0 true", "Right")
+            does(lambda: b.key(108), "at 700 40 true", "Down: where it is across stays")
+            does(lambda: b.key(103), "at 700 0 true", "Up")
+            does(lambda: b.key(48, "b"), "at 400 0 true", "scrollBy")
+            does(lambda: b.key(34, "g"), "at 700 0 true", "scrollTo again")
+            wait_for(lambda: on_screen(s, GREEN, "pac1") > 10000, 5, "the middle part")
+            check(centre_of(s, CYAN, "pac1") == (sx, sy), f"what's fixed went along: {centre_of(s, CYAN, 'pac1')}, not {(sx, sy)}")
+            gx, gy = centre_of(s, GREEN, "pac1")
+            does(lambda: b.ptr.click(gx, gy), "green 700 100 green", "a click, on what's seen there")
+            does(lambda: b.ptr.click(sx, sy), "stays 700 0 stays", "a click on what's fixed")
+            b.key(18, "e")
+            does(lambda: b.key(17, "w"), "end true", "its right end")
+            check(on_screen(s, RED, "pac2") == 0 and on_screen(s, BLUE, "pac2") > 10000, "at its right end, the start is still drawn")
+            does(lambda: b.key(44, "z"), "at 0 0 true", "back at its start")
+            # Its bar, along the window's bottom.
+            bx, by = centre_of(s, BROWN, "pac3")                      # (the corner 40 high: its bottom is the page's)
+            n = len(said())
+            b.ptr.drag(sx, by + 16, 120, 0)
+            wait_for(lambda: any(re.fullmatch(r"at [1-9]\d* 0 true", t) for t in said()[n:]), 5, f"its bar dragged: {said()[n:]}")
+            check(centre_of(s, BROWN, "pac3") == (bx, by), "what's fixed at the right went along")
+
+            # To another page and back: where it was, across too.
+            does(lambda: b.key(34, "g"), "at 700 0 true", "scrollTo, before leaving")
+            b.key(49, "n")
+            wait_for(lambda: "hides" in said(), 10, f"the other page: {said()[-3:]}")
+            wait_for(lambda: on_screen(s, CYAN, "pac4") > 10000, 10, "the other page drawn")
+            n = len(said())
+            turn(0, WHEEL_NOTCH, 1)
+            check(not any(re.match(r"hidden at [1-9]", t) for t in said()[n:]), f"one that hides it went across: {said()[n:]}")
+            b.key(105, alt=True)                                       # Alt+Left
+            wait_for(lambda: on_screen(s, GREEN, "pac5") > 10000, 10, "Back, across as it was")
+            check(centre_of(s, GREEN, "pac5") == (gx, gy), f"Back came elsewhere: {centre_of(s, GREEN, 'pac5')}, not {(gx, gy)}")
+            b.close()
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_web_scroll_keys(work):
     """The keys scroll what was last pressed or come to by Tab: a box (its end reached, the page), a frame's
     box and a frame's own page. The arrows by a step, Space and Page Down by what's shown, Home and End all the

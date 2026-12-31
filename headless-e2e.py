@@ -357,6 +357,7 @@ SCENARIOS = {
     "select": s_select,
     "web-scroll": s_web_scroll,
     "web-scroll-across": s_web_scroll_across,
+    "web-page-across": s_web_page_across,
     "web-scroll-keys": s_web_scroll_keys,
     "web-slides": s_web_slides,
     "web-snap": s_web_snap,
