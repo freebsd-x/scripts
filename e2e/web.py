@@ -3917,6 +3917,61 @@ def s_viewsource(work):
         site.close()
 
 
+def s_web_form_kept(work):
+    """What's typed into a page's form is there again when the page is come back to: in a tab
+    closed and opened again (Ctrl+Shift+T), and with Back after the form was sent. A password
+    isn't kept, neither in the tab's state on the disk nor in the field afterwards."""
+    RED, BLUE = (200, 40, 40), (40, 70, 200)
+    plain = b"<!doctype html><title>Apple page</title><body style='margin:0;background:rgb(200,40,40)'>"
+    form = (b"<!doctype html><title>Form page</title><body style='margin:0;background:rgb(40,70,200)'>"
+            b"<form action=/sent><input name=q autofocus><input name=pw type=password><input type=submit value=Go></form>")
+    site = FakeWebServer(extra={"/apple": ("text/html", plain), "/form": ("text/html", form)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-form-kept") as s:
+            s.start("xshell", [os.path.join(base.OUT, "xshell")])
+            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            time.sleep(2.0 * base.TIME_SCALE)
+            u = lambda p: f"http://127.0.0.1:{site.port}{p}"
+            kept = data_of(s.home, "com.freebsdx.browser", "browser", "session")
+            session = lambda: open(kept, "rb").read() if os.path.exists(kept) else b""
+            sent = lambda: [r for r in site.requests if r.startswith("/sent")]
+            b = AppDriver(s, "browser", u("/apple"))
+            wait_for(lambda: on_screen(s, RED, "wf0") > 20000, 20, "the first page")
+            b.key(20, ctrl=True)                                # a second tab, gone to the form
+            time.sleep(2.0 * base.TIME_SCALE)
+            b.type(u("/form"))
+            b.enter()
+            wait_for(lambda: on_screen(s, BLUE, "wf1") > 20000, 20, "the form's page")
+            time.sleep(1.0 * base.TIME_SCALE)
+            b.type("half a thought")                            # (the field asks for the keyboard itself)
+            b.key(15)                                           # Tab: the password
+            b.type("opensesame")
+            wait_for(lambda: b"#form " in session(), 10, f"what was typed in the tab's state: {session()[-200:]!r}")
+            check(b"half a thought".hex().encode() in session(), "the words typed aren't in the tab's state")
+            check(b"opensesame" not in session() and b"opensesame".hex().encode() not in session(), "the password is in the tab's state")
+
+            b.key(17, ctrl=True)                                # Ctrl+W, and back with Ctrl+Shift+T
+            wait_for(lambda: on_screen(s, RED, "wf2") > 20000, 10, "the first tab back")
+            b.key(20, ctrl=True, shift=True)
+            wait_for(lambda: on_screen(s, BLUE, "wf3") > 20000, 20, "the closed tab back")
+            time.sleep(2.5 * base.TIME_SCALE)                   # (and the second putting back)
+            b.enter()                                           # the form sent as it is now
+            wait_for(lambda: len(sent()) == 1, 15, f"the form to be sent: {site.requests[-4:]}")
+            check(sent()[0] in ("/sent?q=half+a+thought&pw=", "/sent?q=half%20a%20thought&pw="), f"opened again, the form went as {sent()[0]!r}")
+
+            time.sleep(1.5 * base.TIME_SCALE)
+            b.key(105, alt=True)                                # Alt+Left: back to the form
+            wait_for(lambda: on_screen(s, BLUE, "wf4") > 20000, 20, "the form's page again")
+            time.sleep(2.5 * base.TIME_SCALE)
+            b.enter()
+            wait_for(lambda: len(sent()) == 2, 15, f"the form to be sent again: {site.requests[-4:]}")
+            check(sent()[1] == sent()[0], f"come back to, the form went as {sent()[1]!r}")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_tab_session(work):
     """The Browser's tabs kept for later, as in Edge: a tab closed with Ctrl+W comes back
     with Ctrl+Shift+T, its history too. Closed by the user, the Browser starts with a New tab

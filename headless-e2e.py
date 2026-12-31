@@ -348,6 +348,7 @@ SCENARIOS = {
     "tab-menu": s_tab_menu,
     "tabs-at-once": s_tabs_at_once,
     "tab-session": s_tab_session,
+    "web-form-kept": s_web_form_kept,
     "homepage": s_homepage,
     "unseen-apps": s_unseen_apps,
     "web-private-log": s_web_private_log,
