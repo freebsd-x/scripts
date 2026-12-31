@@ -8842,8 +8842,19 @@ def s_chat(work):
         server = Homeserver()
         try:
             kept = os.path.join(data_of(s.home, "com.freebsdx.chat", "chat"), "account")
-            s.shell()
+            desk = MouseDriver(s, "xshell")                   # (its controls' names are read below)
+            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            settled(s.log("xshell"), 2.0, quiet=0.6)
             app = MouseDriver(s, "chat")
+
+            def on_icon(label, what):
+                # What Chat's icon in the taskbar is called: with how many wait, if any do.
+                def names():
+                    desk.screen()
+                    block = s.read_log("xshell").rsplit("[ui-dump] begin", 1)[1]
+                    return [l.split("|")[-1] for l in re.findall(r"control [^|\n]*\|([^\n]*)", block) if l.split("|")[-1].startswith("Chat")]
+                until(lambda: names() == [label], 10)
+                check(names() == [label], f"{what}: Chat's icon is {names()}, not {label!r}")
             asked = s.read_log("compositor").count("Consent: asking")
             picture(s, "chat-sign-in")
             sign_in(app, server, "secret")
@@ -8856,6 +8867,7 @@ def s_chat(work):
             check(os.path.exists(kept) and (os.stat(kept).st_mode & 0o777) == 0o600, "the account isn't kept for its owner alone")
             check(json.load(open(kept)).get("token") == "tok-1", "the account kept isn't the one signed in")
             picture(s, "chat-rooms")
+            on_icon("Chat, open, 1 waiting", "one message not read yet")
 
             app.press("Test Room")
             shown(app, "hello from bob", "the room's message")
@@ -8992,6 +9004,7 @@ def s_chat(work):
             wait_for(lambda: server.asked("POST", "/logout"), 20, "the server to be told of the sign-out")
             check(not os.path.exists(kept), "the account is still kept after signing out")
             check(not os.path.exists(drafts), "what was half written is still kept after signing out")
+            on_icon("Chat, open", "signed out")
             sign_in(app, server, "wrong")
             shown(app, "password isn't right", "what's wrong with the sign-in")
             check(not os.path.exists(kept), "an account was kept from a sign-in that failed")
