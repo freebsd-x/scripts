@@ -3972,6 +3972,69 @@ def s_web_form_kept(work):
         site.close()
 
 
+def s_web_leave_asked(work):
+    """A page that asks not to be left without a word (beforeunload) has the Browser ask, with its
+    own words, once something was typed in the page: Cancel stays, Leave goes. Before anything
+    was done in the page it's left without a question."""
+    RED, BLUE = (200, 40, 40), (40, 70, 200)
+    plain = b"<!doctype html><title>Apple page</title><body style='margin:0;background:rgb(200,40,40)'>"
+    edit = (b"<!doctype html><title>Edit page</title><body style='margin:0;background:rgb(40,70,200)'><input name=q autofocus>"
+            b"<script>addEventListener('beforeunload', function (e) { e.preventDefault(); e.returnValue = ''; });</script>")
+    site = FakeWebServer(extra={"/apple": ("text/html", plain), "/edit": ("text/html", edit)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-leave-asked") as s:
+            s.start("xshell", [os.path.join(base.OUT, "xshell")])
+            wait_for(lambda: "Shell Surface CREATED (ID: 999)" in s.read_log("compositor"), 20, "the shell surface")
+            time.sleep(2.0 * base.TIME_SCALE)
+            u = lambda p: f"http://127.0.0.1:{site.port}{p}"
+            apples = lambda: site.requests.count("/apple")
+            b = MouseDriver(s, "browser", u("/edit"))
+            asked = lambda: "Leave this page?" in [t.strip() for t in b.texts()]
+
+            def go(to):
+                b.key(32, alt=True)                             # Alt+D: the address field
+                b.type(u(to))
+                b.enter()
+
+            wait_for(lambda: on_screen(s, BLUE, "wl0") > 20000, 20, "the page that asks")
+            time.sleep(1.0 * base.TIME_SCALE)
+            # Nothing done in the page yet: no question. (By the mouse to the address field: a key
+            # pressed while the page has the keyboard, Alt+D's too, is something done in it.)
+            b.press(u("/edit"))
+            b.key(30, "a", ctrl=True)
+            b.type(u("/apple"))
+            b.enter()
+            wait_for(lambda: on_screen(s, RED, "wl1") > 20000, 20, "left without a question")
+            check(not asked(), "asked though nothing was done in the page")
+
+            b.key(105, alt=True)                                # back to it, and something typed there
+            wait_for(lambda: on_screen(s, BLUE, "wl2") > 20000, 20, "the page that asks, again")
+            time.sleep(1.5 * base.TIME_SCALE)
+            b.type("x")
+            time.sleep(0.5 * base.TIME_SCALE)
+            before = apples()
+            go("/apple")
+            wait_for(asked, 10, f"to be asked before leaving: {b.texts()[-8:]}")
+            check("What you entered on it may not be saved." in [t.strip() for t in b.texts()], "the question's own words")
+            time.sleep(1.0 * base.TIME_SCALE)
+            check(apples() == before, "left before the answer")   # (the page is dimmed under the question: not by its colour)
+            b.press("Cancel")
+            wait_for(lambda: not asked(), 5, "the question to go")
+            time.sleep(1.0 * base.TIME_SCALE)
+            check(apples() == before and on_screen(s, BLUE, "wl4") > 20000, "left though the answer was Cancel")
+            check(u("/edit") in [t.strip() for t in b.texts()], f"the address isn't the page's again: {b.texts()[:12]}")
+
+            b.key(106, alt=True)                                # Forward: asked too, and Leave goes
+            wait_for(asked, 10, "to be asked before going forward")
+            b.press("Leave")
+            wait_for(lambda: on_screen(s, RED, "wl5") > 20000, 20, "left with Leave")
+            check(not asked(), "the question stayed up")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_tab_session(work):
     """The Browser's tabs kept for later, as in Edge: a tab closed with Ctrl+W comes back
     with Ctrl+Shift+T, its history too. Closed by the user, the Browser starts with a New tab
