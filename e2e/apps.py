@@ -8937,11 +8937,35 @@ def s_chat(work):
             check(len(server.asked("POST", "/login")) == logins, "signed in again though the account was kept")
             check(s.read_log("compositor").count("Consent: asking") == asked_now, "asked again for a server agreed to")
 
+            # What's half written isn't lost: it's there after another room was looked at, and after the app was
+            # ended (as signing out or switching off ends it: asked to, by a signal) and started again.
+            drafts = os.path.join(os.path.dirname(kept), "drafts")
+            app.press("Test Room")
+            shown(app, "hello from bob", "the room to write in")
+            app.type("half a thought")
+            app.press("Side Room")
+            shown(app, "side hello", "another room")
+            app.press("Test Room")
+            shown(app, "hello from bob", "the room again")
+            app.close()
+            wait_for(lambda: os.path.exists(drafts), 10, "what was half written to be kept as the app ended")
+            check(json.load(open(drafts)) == {ROOM: "half a thought"}, f"kept as {open(drafts).read()!r}")
+            check((os.stat(drafts).st_mode & 0o777) == 0o600, "what was half written isn't kept for its owner alone")
+            app = MouseDriver(s, "chat")
+            app.press("Test Room")
+            shown(app, "hello from bob", "the room at the next start")
+            sent_before = len(server.asked("PUT", "/send/m.room.message/"))
+            app.enter()
+            wait_for(lambda: len(server.asked("PUT", "/send/m.room.message/")) == sent_before + 1, 20, "what was half written to be sent as it was")
+            check(server.asked("PUT", "/send/m.room.message/")[-1][3] == {"msgtype": "m.text", "body": "half a thought"},
+                  f"it went as {server.asked('PUT', '/send/m.room.message/')[-1][3]!r}")
+
             # Signing out forgets the account here and tells the server; a wrong password says so.
             app.press("Sign out")
             shown(app, "Sign in to Matrix", "the sign-in screen after signing out")
             wait_for(lambda: server.asked("POST", "/logout"), 20, "the server to be told of the sign-out")
             check(not os.path.exists(kept), "the account is still kept after signing out")
+            check(not os.path.exists(drafts), "what was half written is still kept after signing out")
             sign_in(app, server, "wrong")
             shown(app, "password isn't right", "what's wrong with the sign-in")
             check(not os.path.exists(kept), "an account was kept from a sign-in that failed")
