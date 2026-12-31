@@ -4599,6 +4599,73 @@ def s_web_scroll_across(work):
         site.close()
 
 
+def s_web_page_keys_back(work):
+    """The keyboard goes to the address field by a click, and back to the page by one, wherever on the page:
+    where there's nothing, on a button, in a frame, with the right button. What's typed then is the page's,
+    and the address stays as it was."""
+    RED, GREEN, CYAN = (220, 40, 40), (40, 180, 80), (30, 190, 200)
+    say = "const say = (...w) => console.log('webkb: ' + w.join(' '));"
+    inner = f"<!doctype html><body style='margin:0;background:rgb{CYAN}'><script>{say} onkeydown = (e) => say('frame', e.key);</script>".encode()
+    page = ("<!doctype html><title>Keys</title><body style='margin:0;background:#fff'>"
+            f"<div style='width:400px;height:200px;background:rgb{RED}'></div>"
+            f"<button style='width:200px;height:80px;border:0;background:rgb{GREEN}'></button><br>"
+            "<iframe src='/inner' style='width:300px;height:120px;border:0'></iframe><div style='height:3000px'></div>"
+            f"<script>{say} onkeydown = (e) => say('page', e.key); onscroll = () => say('scrolled'); oncontextmenu = (e) => e.preventDefault();</script>").encode()
+    site = FakeWebServer(extra={"/page": ("text/html", page), "/inner": ("text/html", inner)})
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-page-keys-back") as s:
+            s.shell()
+            url = f"http://127.0.0.1:{site.port}/page"
+            b = MouseDriver(s, "browser", url)
+            wait_for(lambda: on_screen(s, RED, "kb0") > 10000 and on_screen(s, CYAN, "kb0") > 5000, 20, "the page and its frame")
+            time.sleep(1.0 * base.TIME_SCALE)
+            said = lambda: re.findall(r"webkb: ([^\n]*)", s.read_log("browser"))
+            places = {"nothing much": centre_of(s, RED, "kb0"), "a button": centre_of(s, GREEN, "kb0"), "a frame": centre_of(s, CYAN, "kb0")}
+
+            def types(where, want):
+                n = len(said())
+                b.key(45, "x")
+                wait_for(lambda: want in said()[n:], 5, f"x typed after a click on {where} to be the page's: {said()[n:]}")
+                check(url in [t.strip() for t in b.texts()], f"after a click on {where} the address took the x: {b.texts()[:12]}")
+
+            for where, (x, y) in places.items():
+                b.press(url)                                          # the address field has the keyboard
+                n = len(said())
+                b.key(105)                                            # (Left: changes nothing in it)
+                time.sleep(0.5 * base.TIME_SCALE)
+                check(said()[n:] == [], f"the page hears what's for the address field: {said()[n:]}")
+                b.ptr.click(x, y)
+                time.sleep(0.5 * base.TIME_SCALE)
+                types(where, "frame x" if where == "a frame" else "page x")
+            b.press(url)
+            x, y = places["nothing much"]
+            b.ptr.to(x, y)
+            for down in (1, 0):
+                b.ptr._inject(INPUT_MOUSE_BUTTON, 273, down)          # the right button
+            types("it with the right button", "page x")
+            b.press(url)
+            b.ptr.click(x, y)
+            b.key(109)                                                # Page Down
+            wait_for(lambda: "scrolled" in said(), 5, "Page Down to scroll the page")
+            # A syllable half typed there stays there, and is neither lost nor the page's.
+            b.press(url)
+            b.key(30, "a", ctrl=True)
+            b.key(122)                                                # the Hangul key
+            for c, ch in ((34, "g"), (37, "k"), (31, "s")): b.key(c, ch)
+            time.sleep(0.5 * base.TIME_SCALE)
+            n = len(said())
+            b.ptr.click(x, y)
+            wait_for(lambda: "\ud55c" in [t.strip() for t in b.texts()], 5, f"the last syllable to stay in the address field: {b.texts()[:12]}")
+            check(said()[n:] == [], f"the page was given the syllable: {said()[n:]}")
+            b.key(45, "x")
+            wait_for(lambda: "page x" in said()[n:], 5, f"x typed after that to be the page's: {said()[n:]}")
+            check("\ud55c" in [t.strip() for t in b.texts()], f"the address after that: {b.texts()[:12]}")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        site.close()
+
+
 def s_web_page_across(work):
     """A page wider than the window scrolls sideways: by the wheel with Shift, a touchpad, the arrows, its bar
     along the bottom and its scripts, which are told how far. A click is on what's seen there, what's fixed stays
