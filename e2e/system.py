@@ -3680,7 +3680,7 @@ def s_update_badge(work):
 
             wait_for(lambda: "2" in taskbar(), 8, "the update badge saying 2")
             # Pressed, it opens the update in a Terminal, as its notice does.
-            x, y, w, h = next(c for c in controls(d) if c[6].startswith("⬆") or c[6].startswith("Updates"))[:4]
+            x, y, w, h = next(c for c in controls(d) if c[6] == "Updates, 2")[:4]
             d.ptr.click(d.ox + x + w // 2, d.oy + y + h // 2)
             wait_for(lambda: re.search(r"Launching: \S*terminal \S* ?\S*pkg-upgrade.sh", s.read_log("xshell")), 8, "a Terminal with the update")
     finally:
