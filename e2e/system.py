@@ -2354,6 +2354,59 @@ def s_wifi_deaf(work):
         shutil.rmtree(fake, ignore_errors=True)
 
 
+def s_wifi_not_heard(work):
+    """On one network, another chosen that isn't heard now (an iwm card that had stopped hearing
+    2.4 GHz, 2026-12-31): it isn't joined, and the network it's on isn't left (it was, for twenty
+    seconds of looking each time, offline). A fresh look first, as the list may be old. Against a
+    fake wpa_supplicant, as in settings-networks."""
+    heard, fake, stop = [], tempfile.mkdtemp(prefix="fbx-wpa."), threading.Event()
+    far = [True]                                     # the 2.4 GHz one heard
+    HEAD = "bssid / frequency / signal level / flags / ssid\n"
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    srv.bind(os.path.join(fake, "wlan0"))
+    srv.settimeout(0.2)
+    def serve():
+        while not stop.is_set():
+            try: cmd, who = srv.recvfrom(4096)
+            except OSError: continue
+            cmd = cmd.decode(errors="replace")
+            heard.append(cmd)
+            found = HEAD + "02:00:00:00:00:05\t5745\t-60\t[WPA2-PSK-CCMP][ESS]\tHome 5G\n" + (
+                "02:00:00:00:00:02\t2412\t-55\t[WPA2-PSK-CCMP][ESS]\tHome\n" if far[0] else "")
+            say = {"STATUS": "id=0\nssid=Home 5G\nwpa_state=COMPLETED\n", "SCAN_RESULTS": found,
+                   "ADD_NETWORK": "3\n", "LIST_NETWORKS": "network id / ssid / bssid / flags\n0\tHome 5G\tany\t[CURRENT]\n"}.get(cmd, "OK\n")
+            try: srv.sendto(say.encode(), who)
+            except OSError: pass
+    threading.Thread(target=serve, daemon=True).start()
+    try:
+        with mock.patch.dict(os.environ, FBX_TEST_WPA=fake), Session(work, "wifi-not-heard") as s:
+            st = MouseDriver(s, "settings_app", "--open", "network")
+            row = lambda: next((t for t in st.texts() if t.strip().startswith("Home") and "5G" not in t), None)
+            wait_for(row, 20, f"the 2.4 GHz network in the list: {st.texts()[:40]}")
+            far[0] = False                           # and then it isn't heard any more
+            st.press(row())
+            wait_for(lambda: any("Connect to: Home" in t for t in st.texts()), 5, f"its password asked for: {st.texts()}")
+            st.type("open sesame")
+            del heard[:]
+            st.press("Connect")
+            wait_for(lambda: "isn't heard; staying" in s.read_log("compositor"), 15, f"that it isn't heard: {heard}")
+            check("SCAN" in heard, f"no fresh look before giving up: {heard}")
+            for left in ("DISCONNECT", "ADD_NETWORK", "SELECT_NETWORK", "REASSOCIATE"):
+                check(not any(h.startswith(left) for h in heard), f"{left}: the network it was on was left: {heard}")
+            far[0] = True                            # heard again: joined as before
+            del heard[:]
+            st.press(row())
+            wait_for(lambda: any("Connect to: Home" in t for t in st.texts()), 5, f"its password asked for again: {st.texts()}")
+            st.type("open sesame")
+            st.press("Connect")
+            wait_for(lambda: any(h.startswith("SET_NETWORK 3 psk") for h in heard), 10, f"it to be joined when heard: {heard}")
+            st.close()
+    finally:
+        stop.set()
+        srv.close()
+        shutil.rmtree(fake, ignore_errors=True)
+
+
 def s_notifications_page(work):
     """Settings' Notifications page: the quiet hours keep their minutes when something else of
     them is changed here; a switch pressed with the keyboard keeps it; an app that has sent its
