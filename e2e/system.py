@@ -3905,6 +3905,9 @@ def s_modem(work):
             shows("Test LTE modem")
             shows("The SIM card is locked")
             shows("3 tries left before the SIM card is blocked.")
+            # A notice says so, once (kept in the list).
+            notice = lambda: s.read_log("compositor").count("from Mobile network")
+            wait_for(lambda: notice() == 1, 10, "the SIM's notice")
             press("SIM card's PIN")
             stg.type("4071")
             press("Unlock the SIM card")
@@ -3977,6 +3980,8 @@ def s_modem(work):
             wait_for(lambda: "ifconfig umb0 down\n" in open(calls).read(), 15, "the tile to go offline")
             check("resolvconf -d umb0\n" in open(calls).read(), f"offline was {open(calls).read()!r}")
             d.key(1)
+
+            check(notice() == 1, f"the SIM's notice was said {notice()} times")
 
             # And nothing secret in a log.
             for name in ("compositor", "xsessiond", "settings_app"):
