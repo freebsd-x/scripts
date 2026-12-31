@@ -850,6 +850,31 @@ def s_files_view(work):
         f.close()
 
 
+def s_notes_ended(work):
+    """Notes: what was typed a moment ago is kept when it's ended from outside, before its own
+    saving, a little after the last key; and typing on without a pause is saved as it goes."""
+    with Session(work, "notes-ended") as s:
+        store = data_of(s.home, "com.freebsdx.notes", "notes")
+        found = lambda: "".join(open(f).read() for f in glob.glob(store + "/*") if os.path.isfile(f))
+        d = MouseDriver(s, "notes")
+        wait_for(lambda: "+ New Note" in d.texts(), 8, "Notes")
+        d.press("+ New Note")
+        d.type("list")
+        d.tab()
+        d.type("first words")
+        wait_for(lambda: "first words" in found(), 8, "the note's own saving")
+        until, typed = time.monotonic() + 7.0, 0
+        while time.monotonic() < until and "xxxx" not in found():      # (never a pause)
+            d.type("x")
+            typed += 1
+            time.sleep(0.15)
+        check("xxxx" in found(), f"nothing was saved in {typed} keys without a pause")
+        d.type(" torn away")
+        d.close()
+        wait_for(lambda: " torn away" in found(), 5, "the last words, typed as Notes was ended")
+        check(len(glob.glob(store + "/*")) == 1, f"more than the one note: {os.listdir(store)}")
+
+
 def s_end_asks(work):
     """End Process on an app with unsaved work has it ask, in front, as its close button does:
     Cancel keeps it. End Process again on one that's still open offers to force it. With nothing
