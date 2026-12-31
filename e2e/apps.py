@@ -9031,7 +9031,7 @@ def s_chat(work):
             check("FAKE-REPLY" not in told() and "hello from bob" not in told(), f"told of what was read here: {told()[-300:]!r}")
             server.say(SIDE, "one", "two", "three", "four")
             wait_for(lambda: "4 new chat messages" in told(), 20, f"four at once told of as one ({told()[-300:]!r})")
-            check("three" not in told(), "four at once were each told of")
+            check("message=three" not in told(), "four at once were each told of")   # (its file names the app's path as well: out-twenty-three)
             # With another window in front, the open room's messages are told of too: nobody is looking at them.
             away = lambda: s.read_log("compositor").count("is no longer in front")
             before = away()
