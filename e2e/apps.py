@@ -963,6 +963,79 @@ def s_code_kept(work):
         wait_for(lambda: not copies(), 5, f"the copies gone: {copies()}")
 
 
+def s_viewer_kept(work):
+    """Image Viewer: a picture's edits that weren't saved are back when it's opened again after
+    the viewer was killed or ended from outside, not for another picture of its name, and not
+    after Don't Save; the file is as it was all along."""
+    with Session(work, "viewer-kept") as s:
+        s.shell()
+        path = os.path.join(s.home, "own.png")
+        write_png(path, 160, 80, (0xc0, 0x20, 0x20))
+        was = open(path, "rb").read()
+        copies = lambda: glob.glob(data_of(s.home, "com.freebsdx.imageviewer", "unsaved") + "/*/*.[0-9]")
+        steps = lambda: [int.from_bytes(open(f, "rb").read().split(b"edits 1\n", 1)[1][16:20], "little") for f in copies()]
+        back = "Changes that weren't saved the last time are back"
+
+        def viewer(*argv):
+            d = MouseDriver(s, "imageviewer", *argv)
+            wait_for(lambda: any("own.png" in t for t in d.texts()) if argv else d.texts(), 8, "the picture")
+            time.sleep(0.5 * base.TIME_SCALE)
+            return d
+        holds = lambda d, what: any(what in t for t in d.texts())
+
+        v = viewer("--open", path)
+        check(not copies(), "a copy of what nothing was done to")
+        v.key(19)                                                  # R: turned
+        wait_for(lambda: holds(v, "own.png — edited"), 5, "it marked as edited")
+        wait_for(copies, 6, "a copy of the edits")
+        os.kill(v.p.pid, signal.SIGKILL)
+        v.p.wait()
+
+        v = viewer()                                               # with no picture: it's said
+        wait_for(lambda: holds(v, "Changes to own.png weren't saved"), 5, f"what there is: {v.texts()}")
+        v.close()
+        v.p.wait(10)
+
+        v = viewer("--open", path)
+        wait_for(lambda: holds(v, "own.png — edited") and holds(v, back), 5, f"the edits back: {v.texts()}")
+        check(steps() == [1], f"what's kept: {steps()}")
+        v.key(19)                                                  # and once more, ended at once
+        v.close()
+        v.p.wait(10)
+        check(steps() == [2], f"the last turn went: {steps()}")
+
+        v = viewer("--open", path)
+        wait_for(lambda: holds(v, "own.png — edited"), 5, f"the edits back again: {v.texts()}")
+        close_button(v)
+        wait_for(lambda: holds(v, "Save the changes to own.png?"), 5, "the question")
+        v.press("Don't Save")
+        wait_for(lambda: v.p.poll() is not None, 8, "the window to go")
+        check(not copies(), "a copy's left after Don't Save")
+        check(open(path, "rb").read() == was, "the file was written")
+
+        v = viewer("--open", path)
+        check(not holds(v, "edited") and not holds(v, back), f"they're back after Don't Save: {v.texts()}")
+        def turned_and_killed():
+            v.key(19)
+            wait_for(copies, 6, "a copy of the edits")
+            os.kill(v.p.pid, signal.SIGKILL)
+            v.p.wait()
+        turned_and_killed()
+        v = viewer("--open", path)                                 # those brought back, saved
+        wait_for(lambda: holds(v, "own.png — edited"), 5, "the edits back")
+        v.key(31, ctrl=True)
+        wait_for(lambda: holds(v, "Replace own.png?"), 5, "the question")
+        v.press("Replace")
+        size = lambda: struct.unpack(">II", open(path, "rb").read()[16:24])
+        wait_for(lambda: size() == (80, 160), 10, "the picture turned in its file")
+        wait_for(lambda: not copies(), 5, "the copy gone once it's saved")
+        turned_and_killed()
+        write_png(path, 100, 100, (0x20, 0x20, 0xc0))              # another picture in its place
+        v = viewer("--open", path)
+        check(not holds(v, "edited"), f"another picture was changed: {v.texts()}")
+        v.close()
+
+
 def s_notes_ended(work):
     """Notes: what was typed a moment ago is kept when it's ended from outside, before its own
     saving, a little after the last key; and typing on without a pause is saved as it goes."""
