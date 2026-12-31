@@ -3831,7 +3831,7 @@ def s_modem(work):
     default route (there was none) and the DNS servers it was given; going offline takes it down.
     All of it as a person does it: Settings' Mobile Network (the PIN, the APN, Connect), the
     taskbar's signal and Quick Settings' Mobile Data tile; an app asking itself is refused."""
-    STATUS = "<BBBBBbbBBB2xii16s64s20s64s72x"
+    STATUS = "<BBBBBbbBBB2xii16s64s20s64sQQ56x"
     MODEM, GET, PIN, CONNECT, DISCONNECT, CHANGED = "com.freebsdx.Modem", 1, 2, 3, 4, 5
 
     def status(reply):
@@ -3839,7 +3839,8 @@ def s_modem(work):
         z = lambda b: b.split(b"\0", 1)[0].decode()
         return dict(present=f[0], kind=f[1], sim=f[2], reg=f[3], tech=f[4], bars=f[5], tries=f[6],
                     connected=f[7], roaming=f[8], can_connect=f[9], dbm=f[10], result=f[11],
-                    iface=z(f[12]), provider=z(f[13]), address=z(f[14]), model=z(f[15]))
+                    iface=z(f[12]), provider=z(f[13]), address=z(f[14]), model=z(f[15]),
+                    used_now=f[16], used_month=f[17])
 
     def get():
         r = call(MODEM, GET)
@@ -3982,13 +3983,24 @@ def s_modem(work):
             check(control_at(s, d, "More about Mobile Data"), "the tile has no \u203a to its settings")
 
             # Online (as the modem says), the tile is on; pressed, it goes offline.
-            made_up(kind="mbim", iface="umb0", sim=1, reg=3, tech=4, dbm=-101, provider="Test Net", model="Test LTE modem",
-                    connected=1, address="10.64.20.7")
+            online = dict(kind="mbim", iface="umb0", sim=1, reg=3, tech=4, dbm=-101, provider="Test Net", model="Test LTE modem",
+                          connected=1, address="10.64.20.7")
+            made_up(**online, bytes=5000000)
             wait_for(lambda: control_at(s, d, "Mobile Data, on"), 10, "the Mobile Data tile, on")
+
+            # The data used: counted from when it connected, in whole megabytes.
+            made_up(**online, bytes=30400000)
+            wait_for(lambda: get()["used_now"] == 25000000, 15, f"25 MB used since connecting: {get()}")
+            check(get()["used_month"] == 25000000, f"this month's isn't 25 MB: {get()}")
             open(calls, "w").close()
             x, y = control_at(s, d, "Mobile Data, on")
             d.ptr.click(d.ox + x, d.oy + y)
             wait_for(lambda: "ifconfig umb0 down\n" in open(calls).read(), 15, "the tile to go offline")
+            # Offline (as the modem says), this month's total is kept.
+            made_up(**{**online, "connected": 0}, bytes=30400000)
+            month = time.strftime("%Y-%m")
+            wait_for(lambda: f"modem.used={month} 25400000" in open(os.path.join(s.home, ".config", "freebsd-x", "config")).read(), 15,
+                     "this month's data to be kept")
             check("resolvconf -d umb0\n" in open(calls).read(), f"offline was {open(calls).read()!r}")
             d.key(1)
 
