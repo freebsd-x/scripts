@@ -3659,6 +3659,32 @@ def _terminal_exit(work):
         term.c.close()
 
 
+def s_ordinary_account(work):
+    """An account that doesn't administer the computer (not in wheel): Terminal gives it no shell
+    and says why, and Files shows it its own places only."""
+    os.environ["FBX_TEST_ORDINARY"] = "1"      # (the compositor's: as anybody else)
+    try:
+        with Session(work, "ordinary-account") as s:
+            s.shell()
+            term = AppDriver(s, "terminal")
+            wait_for(lambda: any("Terminal is for administrators" in t for t in term.texts()), 10, f"Terminal to say whose it is: {term.texts()[:20]}")
+            term.key(49, ctrl=True, shift=True)           # Ctrl+Shift+N: still none
+            time.sleep(1.0 * base.TIME_SCALE)
+            check(any("Terminal is for administrators" in t for t in term.texts()), f"a session was made: {term.texts()[:20]}")
+            check("no shell for an account" in open(s.log("compositor")).read(), "the desktop didn't note the refusal")
+            term.close()
+            with open(os.path.join(s.home, "mine.txt"), "w") as x: x.write("x")
+            f = MouseDriver(s, "files")
+            texts = lambda: [t.strip() for t in f.texts()]
+            wait_for(lambda: "mine.txt" in texts(), 8, f"the home folder: {texts()[:40]}")
+            f.type("/etc")
+            f.enter()
+            wait_for(lambda: any("Files can look in your home folder" in t for t in texts()), 8, f"to be told where Files can look: {texts()[:40]}")
+            f.close()
+    finally:
+        del os.environ["FBX_TEST_ORDINARY"]
+
+
 def s_terminal_tabs(work):
     """The Terminal's tabs by the keyboard, and a closed tab stays closed: Ctrl+Tab and
     Ctrl+Page Down go to the next (round from the last), Ctrl+Shift+Tab and Ctrl+Page Up to
