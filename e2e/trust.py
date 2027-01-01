@@ -870,7 +870,7 @@ def s_app_paths(work):
 # A program in the sandbox, as an app is once it has read something that took it over: it connects,
 # enters capability mode, and only then asks the shell for what it's told to.
 SANDBOXED = """
-import ctypes, socket, sys, time
+import ctypes, select, socket, sys
 s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
 s.connect(sys.argv[1])
 if ctypes.CDLL(None).cap_enter() != 0: sys.exit(3)
@@ -878,7 +878,7 @@ try: open(sys.argv[1] + ".x", "w")
 except OSError: pass
 else: sys.exit(4)
 for m in sys.argv[2:]: s.send(bytes.fromhex(m))
-time.sleep(1)
+select.select([], [], [], 1)     # (time.sleep fails in the sandbox on FreeBSD 15.1)
 """
 
 
