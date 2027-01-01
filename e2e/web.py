@@ -2354,7 +2354,8 @@ def s_webhistory(work):
     the field show another site's address, nor put a stop between: one that only sends on
     isn't what Back goes to, though one that starts a download so stays (the file another
     site's too). Its own reload and back() work. Once the Browser's been started again the
-    page those places were of is gone: Back loads."""
+    page those places were of is gone: Back loads. With nowhere to go, Back and Forward are
+    greyed."""
     GREEN, BLUE, PINK, TEAL = (40, 180, 60), (40, 40, 220), (200, 40, 160), (0, 130, 130)
     rgb = lambda c: "rgb(%d,%d,%d)" % c
     page = (f"<!doctype html><title>Video One</title><body style='margin:0;height:3000px;background:{rgb(GREEN)}'><script>"
@@ -2388,6 +2389,14 @@ def s_webhistory(work):
             wait_for(lambda: on_screen(s, GREEN, "spa0") > 20000, 20, "the page")
             texts = lambda: [t.strip() for t in b.texts()]
             wait_for(lambda: first in texts(), 10, f"its address: {texts()[:12]}")
+            def strength(arrow):                               # of its colour against what it's on
+                x, y = b.where(arrow)
+                on_screen(s, GREEN, "arrow")
+                head = open(os.path.join(s.logs, "arrow.ppm"), "rb").read().split(b"\n", 3)
+                w = int(head[1].split()[0])
+                seen = [sum(head[3][(v * w + u) * 3:][:3]) for v in range(y - 6, y + 10) for u in range(x - 6, x + 12)]
+                return max(seen) - min(seen)
+            grey = max(strength("←"), strength("→"))
             b.ptr.wheel(960, 600, WHEEL_NOTCH, 3)
             wait_for(lambda: "AT " in log(), 10, "the page scrolled")
             time.sleep(1)
@@ -2398,11 +2407,15 @@ def s_webhistory(work):
             wait_for(lambda: "Video Two" in texts(), 10, f"the tab's title to follow: {texts()[:12]}")
             check(not any("elsewhere.example" in t for t in texts()), f"another site's address shown: {texts()[:12]}")
             wait_for(lambda: re.findall(r"AT (\d+)", log())[-1] == "0", 5, "the second place at its top")
+            wait_for(lambda: strength("←") > 1.5 * grey and strength("→") < 1.2 * grey, 5,
+                     f"Back to be lit and Forward greyed: {strength('←')}, {strength('→')}, both greyed {grey}")
             b.press("←")                                      # (one entry: the replace didn't add)
             wait_for(lambda: "POP null /spa\n" in log(), 10, "the page told of Back")
             wait_for(lambda: on_screen(s, GREEN, "spa2") > 20000, 10, "the first place again")
             wait_for(lambda: first in texts() and "Video One" in texts(), 10, f"its address and title: {texts()[:12]}")
             wait_for(lambda: re.findall(r"AT (\d+)", log())[-1] == was, 5, f"it scrolled to {was}, as it was")
+            wait_for(lambda: strength("→") > 1.5 * grey and strength("←") < 1.2 * grey, 5,
+                     f"Forward to be lit and Back greyed: {strength('→')}, {strength('←')}, both greyed {grey}")
             b.press("→")
             wait_for(lambda: 'POP {"v":2} /spa/two\n' in log(), 10, "the page told of Forward")
             wait_for(lambda: on_screen(s, BLUE, "spa3") > 20000 and first + "/two?t=5" in texts(), 10, "the second place again")
