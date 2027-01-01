@@ -1872,6 +1872,8 @@ def s_scene3d(work):
         check(changed(still, planets) > 20, "the other scene isn't shown")
         d.ptr.click(*middle)
         shows("The Sun")
+        ways = [t for t in d.texts() if "odel" in t]
+        check(ways == ["Open model…"], f"not one way to a model of one's own: {ways}")
 
         # A model from a file, through the desktop's chooser; and a file that's no model.
         s.shell()                                  # (the chooser is the shell's)
@@ -1905,6 +1907,10 @@ def s_scene3d(work):
         time.sleep(1.0 * base.TIME_SCALE)
         turned = changed(turning, picture("model-turned"))
         check(turned > 1, f"a model from a file stands still ({turned:.2f}% changed)")
+        d.press("Planets")                         # lit no longer, so it's a way back
+        time.sleep(0.5 * base.TIME_SCALE)
+        d.ptr.click(*middle)
+        shows("The Sun")
         d.ptr.click(d.ox + w - 23, d.oy - 14)      # the window's close button
         wait_for(lambda: d.p.poll() is not None, 10, "it to close")
         check(d.p.returncode == 0, f"it ended with {d.p.returncode}")
