@@ -6336,6 +6336,69 @@ def s_web_files(work):
         site.shutdown()
 
 
+def s_web_stream(work):
+    """A page reads an answer as it arrives: the first part while the server is still holding the rest back (a video's
+    first seconds play before the rest has come), then the rest; an answer that stops short fails the read, not the
+    page; and a request that waits for the whole answer still gets it whole."""
+    page = ("<!doctype html><title>Stream</title><body><script>const say = (...a) => console.log('webstream: ' + a.join(' '));"
+            "const text = (b) => new TextDecoder().decode(b).trim();"
+            "const read = async (path, tag) => { const r = await fetch(path, { method: 'POST', body: tag });"
+            "  say(tag, 'head', r.status, r.headers.get('x-kind')); const reader = r.body.getReader();"
+            "  try { for (;;) { const { value, done } = await reader.read(); if (done) break; say(tag, 'part', text(value)); } say(tag, 'end'); }"
+            "  catch (e) { say(tag, 'failed', e.name); } };"
+            "read('/slow', 'slow').then(() => read('/cut', 'cut')).then(() => fetch('/slow', { method: 'POST', body: 'whole' }))"
+            "  .then((r) => r.text()).then((t) => say('whole', t.replace(/\\s+/g, ' ').trim()));"
+            "</script>").encode()
+    go = threading.Event()
+    asked = []
+
+    class Site(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(page)))
+            self.end_headers()
+            self.wfile.write(page)
+        def do_POST(self):
+            asked.append(self.path + " " + self.rfile.read(int(self.headers["Content-Length"])).decode())
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("X-Kind", "stream")
+            if self.path == "/cut":                           # says 1000 bytes, sends a few, and goes
+                self.send_header("Content-Length", "1000")
+                self.end_headers()
+                self.wfile.write(b"some\n")
+                return
+            self.end_headers()                                # (no length: it ends when the connection does)
+            self.wfile.write(b"one\n")
+            self.wfile.flush()
+            go.wait(30)
+            self.wfile.write(b"two\n")
+
+    site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    try:
+        os.environ["FBX_TEST_WEB_LOCAL"] = "1"
+        with Session(work, "web-stream") as s:
+            s.shell()
+            s.start("browser", [os.path.join(base.OUT, "browser"), f"http://127.0.0.1:{site.server_address[1]}/"])
+            said = lambda: re.findall(r"webstream: ([^\n]*)", s.read_log("browser"))
+            wait_for(lambda: "slow part one" in said(), 30, f"the first part while the rest is held back: {said()}")
+            time.sleep(1.0 * base.TIME_SCALE)
+            check(said() == ["slow head 200 stream", "slow part one"], f"before the server sent the rest, the page had {said()}")
+            go.set()
+            wait_for(lambda: any(t.startswith("whole") for t in said()), 30, f"the rest: {said()}")
+            check(said()[2:4] == ["slow part two", "slow end"], f"the rest of the first answer: {said()}")
+            check(said()[4:7] == ["cut head 200 stream", "cut part some", "cut failed TypeError"], f"the answer that stopped short: {said()}")
+            check(said()[7:] == ["whole one two"], f"the answer waited for whole: {said()}")
+            check(asked == ["/slow slow", "/cut cut", "/slow whole"], f"the server was asked {asked}")
+    finally:
+        os.environ.pop("FBX_TEST_WEB_LOCAL", None)
+        go.set()
+        site.shutdown()
+
+
 def s_web_copy_button(work):
     """A page's own "Copy" buttons put text on the clipboard, both ways there are, and only just after a
     click; a page that says what's copied (Ctrl+C) is heard; and one that wants a paste itself gets it."""

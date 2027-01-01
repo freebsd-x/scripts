@@ -395,6 +395,7 @@ SCENARIOS = {
     "web-supports": s_web_supports,
     "web-copy-button": s_web_copy_button,
     "web-files": s_web_files,
+    "web-stream": s_web_stream,
     "web-clicks": s_web_clicks,
     "web-sliders": s_web_sliders,
     "webpdf": s_webpdf,
