@@ -899,6 +899,81 @@ def s_open_again(work):
         once_on_its_file(was)
 
 
+def s_back_where_it_was(work):
+    """"Open the apps from last time" brings the documents back: every tab of the editor, the
+    picture gone on to, a folder, and a video that waits. What an app never was given isn't kept,
+    a file that's gone is said, and with the setting off nothing is kept at all."""
+    ON = "shell.restore=1\n"
+    programs = {n: os.path.join(base.OUT, n) for n in ("texteditor", "imageviewer", "videoplayer", "files")}
+    args = lambda pid: subprocess.run(["ps", "-ww", "-o", "args=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    # (Not the desktop's icons, which are Files too.)
+    started = lambda n: [a for a in map(args, session_pids(programs[n])) if "desktop:" not in a]
+
+    with Session(work, "back", config=ON) as s:
+        home, kept = s.home, data_of(s.home, "desktop", "open-files")
+        docs = os.path.join(home, "Documents")
+        os.makedirs(docs, exist_ok=True)
+        at = {n: os.path.join(docs, n) for n in ("one.txt", "two.txt", "gone.txt", "1.png", "2.png", "clip.mkv")}
+        for n in ("one.txt", "two.txt", "gone.txt"):
+            with open(at[n], "w") as f: f.write(f"This is {n}")
+        write_png(at["1.png"], 300, 200, (200, 40, 40))
+        write_png(at["2.png"], 300, 200, (40, 70, 200))
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=10:duration=60",
+                        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", at["clip.mkv"]], check=True)
+        text = lambda: open(kept).read() if os.path.exists(kept) else ""
+        d = MouseDriver(s, "xshell")
+        launch_with_file("com.freebsdx.texteditor", at["one.txt"])
+        launch_with_file("com.freebsdx.files", docs)
+        launch_with_file("com.freebsdx.videoplayer", at["clip.mkv"])
+        for line in (f"com.freebsdx.texteditor\t{at['one.txt']}\n", f"com.freebsdx.files\t{docs}\n", f"com.freebsdx.videoplayer\t{at['clip.mkv']}\n"):
+            wait_for(lambda: line in text(), 25, f"{line!r} to be kept: {text()!r}")
+        launch_with_file("com.freebsdx.imageviewer", at["1.png"])
+        wait_for(lambda: at["1.png"] in text(), 25, f"the picture to be kept: {text()!r}")
+        time.sleep(1.0 * base.TIME_SCALE)
+        d.key(106)                                      # Right: the picture beside it
+        wait_for(lambda: f"com.freebsdx.imageviewer\t{at['2.png']}\n" in text(), 10, f"the next picture instead: {text()!r}")
+        check(os.stat(kept).st_mode & 0o777 == 0o600, "others can read the list")
+        # A program that is no app says it has something open, and asks for the list: neither.
+        send("com.freebsdx.OpenFiles", 1, struct.pack("<I", 0))
+        time.sleep(0.5 * base.TIME_SCALE)
+        check(text().count("\n") == 4, f"the list: {text()!r}")
+    check(text().count("\n") == 4, f"after the session ended: {text()!r}")
+
+    # As if two more had been open in the editor, one of them deleted since, and the first in front.
+    os.remove(at["gone.txt"])
+    with open(kept) as f: was = f.read()
+    with open(kept, "w") as f:
+        f.write(was.replace(at["one.txt"], "\t".join(at[n] for n in ("one.txt", "gone.txt", "two.txt", "one.txt"))))
+
+    with Session(work, "back", config=ON) as s:
+        d = MouseDriver(s, "xshell")
+        for n in programs: wait_for(lambda: started(n), 30, f"{n} to open again")
+        editor = f"com.freebsdx.texteditor\t{at['one.txt']}\t{at['two.txt']}\t{at['one.txt']}\n"
+        wait_for(lambda: text().count("\n") == 4 and editor in text(), 30, f"each on what it had: {text()!r}")
+        check(f"com.freebsdx.imageviewer\t{at['2.png']}\n" in text() and at["clip.mkv"] in text(), f"the others: {text()!r}")
+        time.sleep(2.0 * base.TIME_SCALE)
+        for n in programs: check(len(started(n)) == 1, f"{n} was started {len(started(n))} times")
+        # Closed by the person: not there the next time. (20 seconds: see OpenFiles::kStill.)
+        check(kill_session(programs["imageviewer"]) == 1, "Image Viewer's process")
+        time.sleep(3.0 * base.TIME_SCALE)
+        check("imageviewer" in text(), "forgotten at once: so it'd be at the end of a session")
+        wait_for(lambda: "imageviewer" not in text(), 30, f"the closed one to be forgotten: {text()!r}")
+
+    # The video by itself, as the desktop starts it: it waits. Without --again, it plays.
+    with Session(work, "back", config="") as s:
+        for more, plays in ((["--again"], False), ([], True)):
+            v = AppDriver(s, "videoplayer", *more, "--open", at["clip.mkv"])
+            shown = lambda: [t for t in v.texts() if re.fullmatch(r"\d+:\d\d(:\d\d)?", t)]
+            wait_for(lambda: shown(), 10, f"the times: {v.texts()[:20]}")
+            time.sleep(3.5 * base.TIME_SCALE)
+            check(("0:00" not in shown() and "00:00" not in shown()) == plays, f"with {more}: {shown()}")
+            v.p.terminate()
+            v.p.wait(10)
+            v.c.close()
+        # The setting is off here: nothing is kept, and what was is gone.
+        wait_for(lambda: not os.path.exists(kept), 10, f"the list to go: {text()!r}")
+
+
 def s_notices(work):
     """Notifications: a card in the corner that goes by itself, and the list that keeps them,
     over a restart too; clicking one opens what it's about, and muting is remembered. Other
