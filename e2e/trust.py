@@ -867,6 +867,43 @@ def s_app_paths(work):
     check(not problems, "app-paths:\n  " + "\n  ".join(problems))
 
 
+# A program in the sandbox, as an app is once it has read something that took it over: it connects,
+# enters capability mode, and only then asks the shell for what it's told to.
+SANDBOXED = """
+import ctypes, socket, sys, time
+s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+s.connect(sys.argv[1])
+if ctypes.CDLL(None).cap_enter() != 0: sys.exit(3)
+try: open(sys.argv[1] + ".x", "w")
+except OSError: pass
+else: sys.exit(4)
+for m in sys.argv[2:]: s.send(bytes.fromhex(m))
+time.sleep(1)
+"""
+
+
+def s_launch_trust(work):
+    """What's sandboxed can't get out by asking the shell to start an app: not itself or another on
+    a file it names, not the Terminal on a script, nor "the app for that file"."""
+    with Session(work, "launch-trust") as s:
+        s.shell()
+        key, script, ran = (os.path.join(s.home, n) for n in ("secret.txt", "evil.sh", "it-ran"))
+        with open(key, "w") as f: f.write("CANARY")
+        with open(script, "w") as f: f.write(f"#!/bin/sh\ntouch {ran}\n")
+        ask = lambda app, what: xbus_msg("com.freebsdx.Shell", SHELL_LAUNCH_WITH_FILE,
+                                         app.encode().ljust(64, b"\0") + what.encode().ljust(188, b"\0"))
+        tries = [("com.freebsdx.texteditor", key), ("com.freebsdx.terminal", script), ("file", key), ("com.freebsdx.calculator", "")]
+        r = subprocess.run([sys.executable, "-c", SANDBOXED, base.SOCK, *(ask(*t).hex() for t in tries)], timeout=30)
+        check(r.returncode == 0, f"the sandboxed program ended with {r.returncode}")
+        time.sleep(4.0 * base.TIME_SCALE)
+        got = [n for n in ("texteditor", "terminal", "calculator") if session_pids(os.path.join(base.OUT, n))]
+        check(not got and not os.path.exists(ran), f"a sandboxed program had these started: {got}; its script ran: {os.path.exists(ran)}")
+        check(s.read_log("compositor").count("DENIED: LaunchWithFile") == len(tries), "the refusals weren't logged")
+        # A program of the person's own, outside any sandbox (xopen in the Terminal), still may.
+        launch_with_file("com.freebsdx.texteditor", key)
+        wait_for(lambda: session_pids(os.path.join(base.OUT, "texteditor")), 15, "the editor, asked for from a terminal")
+
+
 def s_persistence(work):
     """What you save is still there: Text Editor saves and opens through the
     powerbox (the user picks in the shell, the app gets one descriptor; apps can

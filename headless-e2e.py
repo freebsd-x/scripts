@@ -132,6 +132,7 @@ SCENARIOS = {
     "widgets": s_widgets,
     "search": s_search,
     "sandbox-audit": s_sandbox_audit,
+    "launch-trust": s_launch_trust,
     "app-paths": s_app_paths,
     "browser": s_browser,
     "browser-long": s_browser_long,
