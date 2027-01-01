@@ -8407,7 +8407,7 @@ def s_bluetooth(work):
                 wait_for(lambda: row(name)[0] == what, 8, f"{name}'s button to say {what!r}, not {row(name)[0]!r}")
 
             shows(lambda t: t.startswith("QCY-T13  ") and t.endswith("Connected"), "the earbuds, connected")
-            shows(lambda t: t.startswith("MX Keys  ") and t.endswith("Paired"), "the keyboard, paired")
+            shows(lambda t: t.startswith("MX Keys  ") and t.endswith("Not connected"), "the keyboard, paired")
             shows(lambda t: t.startswith("Living-room speaker  "), "the speaker, never paired")
             says("QCY-T13", "Disconnect")
             says("MX Keys", "Connect")
@@ -8439,7 +8439,7 @@ def s_bluetooth(work):
             # Disconnect the earbuds, then connect them again.
             st.ptr.click(*row("QCY-T13")[1])
             says("QCY-T13", "Connect")
-            shows(lambda t: t.startswith("QCY-T13  ") and t.endswith("Paired"), "the earbuds, disconnected")
+            shows(lambda t: t.startswith("QCY-T13  ") and t.endswith("Not connected"), "the earbuds, disconnected")
             st.ptr.click(*row("QCY-T13")[1])
             says("QCY-T13", "Disconnect")
             check(fake.asked[-2:] == [(F.DISCONNECT, EARBUDS), (F.CONNECT, EARBUDS)],
@@ -8449,6 +8449,29 @@ def s_bluetooth(work):
             bt = lambda: [l for l in s.read_log("compositor").splitlines() if "[BluetoothAudio]" in l]
             wait_for(lambda: any(EARBUDS.lower() + ": not called" in l.lower() for l in bt()), 8, f"the made-up earbuds left alone: {bt()}")
             check(all("not called" in l for l in bt()), f"the made-up earbuds were called over the radio: {bt()}")
+
+            # Remove: asked first; Cancel keeps it. One never paired has none.
+            def remove():
+                """The Remove on the earbuds' row."""
+                y = row("QCY-T13")[1][1]
+                x, by = min(((x, by) for x, by, t in st.screen() if t == "Remove"), key=lambda at: abs(st.oy + at[1] + 6 - y))
+                st.ptr.click(st.ox + x + 5, st.oy + by + 6)
+                shows("Remove QCY-T13?", "to be asked first")
+            check(sum(t == "Remove" for t in st.texts()) == 2, f"Remove for the two paired, and no others: {st.texts()[:60]}")
+            on_screen(s, (1, 2, 3), "bluetooth-page")
+            remove()
+            on_screen(s, (1, 2, 3), "bluetooth-remove")
+            st.press("Cancel")
+            shows("Remove QCY-T13?", "the question gone", gone=True)
+            check(not any(k == F.FORGET for k, _ in fake.asked) and any(t.startswith("QCY-T13  ") for t in st.texts()), "Cancel removed it")
+            remove()
+            seen = st.screen()                                       # (the question's, by its Cancel)
+            cancel = next(y for _, y, t in seen if t == "Cancel")
+            x, y = min(((x, y) for x, y, t in seen if t == "Remove"), key=lambda at: abs(at[1] - cancel))
+            st.ptr.click(st.ox + x + 5, st.oy + y + 6)
+            shows(lambda t: t.startswith("QCY-T13  "), "the earbuds gone from the list", gone=True)
+            check(fake.asked[-1] == (F.FORGET, EARBUDS), f"not Forget for the earbuds: {fake.asked}")
+            shows(lambda t: t.startswith("MX Keys  "), "the keyboard still there")
             st.close()
     finally:
         fake.close()

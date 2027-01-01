@@ -534,11 +534,11 @@ class FakeBluetoothDaemon:
     """xblued's socket (xblued_protocol.h) with made-up devices and no radio: a scan
     finds one more device; Disconnect and Connect change a paired device at once;
     a device never paired doesn't answer (PairingDone -EHOSTDOWN). `asked` keeps
-    each Pair, Connect and Disconnect as (opcode, address)."""
+    each Pair, Connect, Disconnect and Forget as (opcode, address)."""
 
     MAGIC, VERSION = 0x58424C31, 1
     PAIRED, CONNECTED, IN_RANGE, HAS_RSSI = 1, 2, 4, 8
-    PAIR, DISCONNECT, CONNECT = 8, 9, 10
+    FORGET, PAIR, DISCONNECT, CONNECT = 7, 8, 9, 10
 
     def __init__(self, path, devices, found=None, scan_seconds=2.0, answer_seconds=3.0):
         self.path = path
@@ -637,6 +637,11 @@ class FakeBluetoothDaemon:
                 reply(3)
                 self._push(0x81, 0, self._adapter())
                 threading.Timer(self.scan_seconds, self._scan_done).start()
+            elif kind == self.FORGET:
+                addr = ":".join(f"{b:02X}" for b in reversed(body[:6]))
+                self.asked.append((kind, addr))
+                self.devices = [d for d in self.devices if d[0] != addr]
+                reply(3)
             elif kind in (self.PAIR, self.CONNECT, self.DISCONNECT):
                 addr = ":".join(f"{b:02X}" for b in reversed(body[:6]))
                 self.asked.append((kind, addr))
