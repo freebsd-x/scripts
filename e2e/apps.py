@@ -742,6 +742,39 @@ def s_files_path(work):
         f.close()
 
 
+def s_files_above_home(work):
+    """Files: one who administers the computer (in wheel) looks at all of it, above the home
+    folder too, and changes nothing there; anybody else is told where Files can look."""
+    with Session(work, "files-above-home") as s:
+        s.shell()
+        with open(os.path.join(s.home, "mine.txt"), "w") as x: x.write("x")
+        f = MouseDriver(s, "files")
+        texts = lambda: [t.strip() for t in f.texts()]
+        offered = lambda: any("New Folder" in t for t in texts())
+        wait_for(lambda: "mine.txt" in texts() and offered(), 8, f"the home folder, to be changed: {texts()[:40]}")
+        f.type("/etc")                                    # "/" begins a path
+        f.enter()
+        if os.geteuid() != 0 and 0 not in os.getgroups() and os.getegid() != 0:
+            wait_for(lambda: any("Files can look in your home folder" in t for t in texts()), 8, f"to be told where it can look: {texts()[:40]}")
+            check("mine.txt" in texts(), "the home folder was left")
+            f.close()
+            return
+        wait_for(lambda: {"/etc", "defaults"} <= set(texts()), 8, f"a folder of the computer's: {texts()[:40]}")
+        check(not offered(), "a new folder is offered where nothing can be changed")
+        f.key(103, alt=True)                              # Alt+Up: the top of it all
+        wait_for(lambda: {"/", "bin", "etc"} <= set(texts()), 8, f"the top of the computer: {texts()[:40]}")
+        check(not offered(), "a new folder is offered at the top")
+        f.key(49, ctrl=True, shift=True)                  # Ctrl+Shift+N: not here
+        time.sleep(0.5 * base.TIME_SCALE)
+        check(not offered(), f"a folder was begun at the top: {texts()[:40]}")
+        f.key(38, ctrl=True)                              # Ctrl+L: and home again, as it was
+        time.sleep(0.3 * base.TIME_SCALE)
+        f.type("~")
+        f.enter()
+        wait_for(lambda: "mine.txt" in texts() and offered(), 8, f"home again, to be changed: {texts()[:40]}")
+        f.close()
+
+
 def s_files_view(work):
     """Files: the headings sort, the filter narrows, hidden files when asked for; all of
     it remembered; what's dragged onto a place at the side moves there, and every step

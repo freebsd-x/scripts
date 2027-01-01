@@ -247,6 +247,7 @@ SCENARIOS = {
     "files-manage": s_files_manage,
     "trash-counted": s_trash_counted,
     "files-path": s_files_path,
+    "files-above-home": s_files_above_home,
     "scroll-bars": s_scroll_bars,
     "files-view": s_files_view,
     "camera": s_camera,
