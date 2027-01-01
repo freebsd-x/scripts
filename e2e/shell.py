@@ -389,6 +389,44 @@ def s_startup_time(work):
     check(middle <= limit, f"start to a drawn taskbar took {middle} ms, over {limit} ms ({took})")
 
 
+def s_startup_list(work):
+    """A start says in its log how long each stage took, and keeps the list of programs,
+    libraries and fonts it used (xserver/start_up.h); the next start, with that list in its
+    home, reads them ahead and says how many."""
+    os.environ["FBX_TEST_START_LIST_MS"] = "300"
+    try:
+        with Session(work, "startup-list-first", with_shell=True) as s:
+            log = lambda: s.read_log("compositor")
+            wait_for(lambda: "listed for reading ahead" in log(), 30, "the list of this start's files")
+            stages = re.search(r"Start-up: (graphics ready after [^\n]*)", log())
+            check(stages and "running after" in stages.group(1) and "taskbar after" in stages.group(1),
+                  f"the stages of the start aren't in the log: {stages and stages.group(1)}")
+            check("Start-up: the desktop began" in log(), "what the system started before the desktop isn't in the log")
+            check("read ahead" not in log(), "a first start read ahead, with no list")
+            kept = os.path.join(s.home, ".cache", "freebsdx", "start-files")
+            wait_for(lambda: os.path.exists(kept), 5, "the list's file")
+            files = [l.split(" ", 1) for l in open(kept).read().splitlines()]
+            check(all(len(f) == 2 and f[0] == "0" and f[1].startswith("/") for f in files), f"wrong lines in the list: {files[:3]}")
+            names = [f[1] for f in files]
+            check(names[0].endswith("/freebsdx"), f"the desktop's own program isn't first: {names[:3]}")
+            check(any(n.endswith("/xshell") for n in names), "the shell isn't in the list")
+            check(any(n.endswith(".ttf") for n in names), "no font is in the list")
+            check(not any(n.startswith(s.home) and "/fontconfig/" not in n for n in names),
+                  "something of the person's own is in the list")
+            print(f"    {len(names)} files listed; {stages.group(1)}")
+        again = os.path.join(work, "startup-list-again", "home", ".cache", "freebsdx")
+        os.makedirs(again)
+        shutil.copy(kept, again)
+        with Session(work, "startup-list-again", with_shell=True) as s:
+            wait_for(lambda: "Start-up: read ahead" in s.read_log("compositor"), 30, "the files read ahead")
+            read = re.search(r"read ahead (\d+) files, (\d+) MB", s.read_log("compositor"))
+            check(int(read.group(1)) >= len(names) - 2, f"{read.group(1)} of {len(names)} files were read ahead")
+            wait_for(lambda: "Taskbar drawn" in s.read_log("compositor"), 30, "the taskbar's first frame")
+            print(f"    read ahead: {read.group(1)} files, {read.group(2)} MB")
+    finally:
+        del os.environ["FBX_TEST_START_LIST_MS"]
+
+
 def s_x_hangul(work):
     """Settings > Appearance's X Hangul choice (shared/desktop_font.h): the standard at first;
     Korean, saved in the desktop folder, and an app opened after draws Korean text in X Hangul

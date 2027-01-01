@@ -165,6 +165,7 @@ SCENARIOS = {
     "taskbar-apps": s_taskbar_apps,
     "snap": s_snap,
     "startup-time": s_startup_time,
+    "startup-list": s_startup_list,
     "desktop": s_desktop,
     "desktop-keeps": s_desktop_keeps,
     "settings": s_settings,
