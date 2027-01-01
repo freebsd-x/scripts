@@ -389,6 +389,30 @@ def s_startup_time(work):
     check(middle <= limit, f"start to a drawn taskbar took {middle} ms, over {limit} ms ({took})")
 
 
+def s_own_backgrounds(work):
+    """Settings > Wallpaper lists the desktop's own backgrounds (core/xserver/data/wallpapers):
+    none is shown until one is chosen; a click on Glow shows it, and Clear is the plain colour
+    again."""
+    blue = (27, 74, 143)                     # around Glow's X
+    with Session(work, "own-backgrounds") as s:
+        check("[Wallpaper] loaded" not in s.read_log("compositor"), "a desktop with nothing chosen has a picture")
+        st = MouseDriver(s, "settings_app", "--open", "wallpaper")
+        st.reveal("Wallpaper")
+        named = [c[6] for c in controls(st) if c[6].startswith("Use the ") and c[6].endswith(" background")]
+        check(len(named) == 8, f"the eight backgrounds aren't listed: {named}")
+        on_screen(s, (1, 2, 3), "own-backgrounds-list")       # (a picture of the page, for looking at)
+        x, y, w, h = next(c[:4] for c in controls(st) if c[6] == "Use the Glow background")
+        st.ptr.click(st.ox + x + w // 2, st.oy + y + h // 2)
+        wait_for(lambda: "/wallpapers/glow.png" in s.read_log("compositor"), 10, "Glow to be loaded")
+        st.close()
+        wait_for(lambda: on_screen(s, blue, "own-backgrounds-glow"), 10, "Glow on the screen")
+        st = MouseDriver(s, "settings_app", "--open", "wallpaper")
+        st.reveal("Wallpaper")
+        st.press("Clear")
+        st.close()
+        wait_for(lambda: not on_screen(s, blue, "own-backgrounds-clear"), 10, "the plain colour again")
+
+
 def s_startup_list(work):
     """A start says in its log how long each stage took, and keeps the list of programs,
     libraries and fonts it used (xserver/start_up.h); the next start, with that list in its

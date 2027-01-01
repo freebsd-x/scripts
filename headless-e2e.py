@@ -166,6 +166,7 @@ SCENARIOS = {
     "snap": s_snap,
     "startup-time": s_startup_time,
     "startup-list": s_startup_list,
+    "own-backgrounds": s_own_backgrounds,
     "desktop": s_desktop,
     "desktop-keeps": s_desktop_keeps,
     "settings": s_settings,
