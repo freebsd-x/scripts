@@ -39,7 +39,7 @@ if [ -z "$PID" ]; then
     if [ -r "$PIDFILE" ]; then
         PID="$(cat "$PIDFILE")"
     else
-        PID="$(pgrep -x xsessiond 2>/dev/null | head -1)"
+        PID="$(pgrep -o -x xsessiond 2>/dev/null | head -1)"
     fi
 fi
 

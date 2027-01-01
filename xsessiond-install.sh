@@ -69,5 +69,5 @@ fi
 echo
 echo "=> status:"
 service xsessiond status || true
-echo "=> pid:    $(pgrep -x xsessiond || echo '(none!)')"
+echo "=> pid:    $(pgrep -o -x xsessiond || echo '(none!)')"
 echo "=> socket: $(ls -l "$SOCK" 2>/dev/null || echo '(missing!)')"

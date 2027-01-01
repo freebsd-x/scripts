@@ -46,13 +46,13 @@ i=0
 while [ ! -S "$SOCK" ] && [ $i -lt 20 ]; do sleep 0.25; i=$((i + 1)); done
 
 echo
-echo "=> pid:    $(pgrep -x xsessiond || echo '(none!)')"
+echo "=> pid:    $(pgrep -o -x xsessiond || echo '(none!)')"
 echo "=> socket: $(ls -l "$SOCK" 2>/dev/null || echo '(missing!)')"
 echo
 service xsessiond status 2>/dev/null || true
 echo
 
-if pgrep -x xsessiond >/dev/null 2>&1 && [ -S "$SOCK" ]; then
+if pgrep -o -x xsessiond >/dev/null 2>&1 && [ -S "$SOCK" ]; then
     echo "RESULT: OK — xsessiond restored to the rc.d service (default broker mode)."
 else
     echo "RESULT: FAIL — xsessiond is not running or the socket is missing; see output above." >&2
