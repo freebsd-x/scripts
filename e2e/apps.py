@@ -743,8 +743,8 @@ def s_files_path(work):
 
 
 def s_files_above_home(work):
-    """Files: one who administers the computer (in wheel) looks at all of it, above the home
-    folder too, and changes nothing there; anybody else is told where Files can look."""
+    """Files: every account looks at all of the computer, above the home folder too, and
+    changes nothing there (the desktop's choice of 2027-01-01; s_ordinary_account too)."""
     with Session(work, "files-above-home") as s:
         s.shell()
         with open(os.path.join(s.home, "mine.txt"), "w") as x: x.write("x")
@@ -754,11 +754,6 @@ def s_files_above_home(work):
         wait_for(lambda: "mine.txt" in texts() and offered(), 8, f"the home folder, to be changed: {texts()[:40]}")
         f.type("/etc")                                    # "/" begins a path
         f.enter()
-        if os.geteuid() != 0 and 0 not in os.getgroups() and os.getegid() != 0:
-            wait_for(lambda: any("Files can look in your home folder" in t for t in texts()), 8, f"to be told where it can look: {texts()[:40]}")
-            check("mine.txt" in texts(), "the home folder was left")
-            f.close()
-            return
         wait_for(lambda: {"/etc", "defaults"} <= set(texts()), 8, f"a folder of the computer's: {texts()[:40]}")
         check(not offered(), "a new folder is offered where nothing can be changed")
         f.key(103, alt=True)                              # Alt+Up: the top of it all
@@ -3660,18 +3655,21 @@ def _terminal_exit(work):
 
 
 def s_ordinary_account(work):
-    """An account that doesn't administer the computer (not in wheel): Terminal gives it no shell
-    and says why, and Files shows it its own places only."""
+    """An account that doesn't administer the computer (not in wheel) has, on the desktop and
+    laptop, what an administrator has: a shell of its own in Terminal and all of the computer
+    in Files, to look at (the user, 2027-01-01). FreeBSD's permissions are the limit."""
     os.environ["FBX_TEST_ORDINARY"] = "1"      # (the compositor's: as anybody else)
+    saved_shell = os.environ.get("SHELL")
+    os.environ["SHELL"] = "/bin/sh"            # (zsh's first-start questions would take the keys)
     try:
         with Session(work, "ordinary-account") as s:
             s.shell()
             term = AppDriver(s, "terminal")
-            wait_for(lambda: any("Terminal is for administrators" in t for t in term.texts()), 10, f"Terminal to say whose it is: {term.texts()[:20]}")
-            term.key(49, ctrl=True, shift=True)           # Ctrl+Shift+N: still none
-            time.sleep(1.0 * base.TIME_SCALE)
-            check(any("Terminal is for administrators" in t for t in term.texts()), f"a session was made: {term.texts()[:20]}")
-            check("no shell for an account" in open(s.log("compositor")).read(), "the desktop didn't note the refusal")
+            wait_for(lambda: any(re.fullmatch(r"session-\d+", t.strip()) for t in term.texts()), 10, f"a shell: {term.texts()[:20]}")
+            term.type("echo ordinary1")
+            term.enter()
+            wait_for(lambda: "ordinary1" in [t.strip() for t in term.texts()], 10, f"the shell to answer: {term.texts()[:20]}")
+            check(not any("Terminal is for administrators" in t for t in term.texts()), "told Terminal is for administrators")
             term.close()
             with open(os.path.join(s.home, "mine.txt"), "w") as x: x.write("x")
             f = MouseDriver(s, "files")
@@ -3679,10 +3677,13 @@ def s_ordinary_account(work):
             wait_for(lambda: "mine.txt" in texts(), 8, f"the home folder: {texts()[:40]}")
             f.type("/etc")
             f.enter()
-            wait_for(lambda: any("Files can look in your home folder" in t for t in texts()), 8, f"to be told where Files can look: {texts()[:40]}")
+            wait_for(lambda: {"/etc", "defaults"} <= set(texts()), 8, f"a folder of the computer's: {texts()[:40]}")
+            check(not any("New Folder" in t for t in texts()), "a new folder is offered where nothing can be changed")
             f.close()
     finally:
         del os.environ["FBX_TEST_ORDINARY"]
+        if saved_shell is None: os.environ.pop("SHELL", None)
+        else: os.environ["SHELL"] = saved_shell
 
 
 def s_terminal_tabs(work):
