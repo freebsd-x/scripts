@@ -973,6 +973,11 @@ def s_picker_follows(work):
         pictures.key(24, ctrl=True)                              # Ctrl+O
         wait_for(lambda: shows("Open Picture", "Pears"), 10, f"the picker: {shell.texts()[:30]}")
         wait_for(lambda: shows("Home", "Filter"), 5, f"the places at the side: {shell.texts()[:40]}")
+        shell.type("pea")                                        # typed with nothing clicked: it filters
+        wait_for(lambda: shows("Pears") and not shows("Apples"), 5, f"letters typed to filter by themselves: {shell.texts()[:40]}")
+        shell.key(30, ctrl=True)
+        shell.key(14)                                            # all of it taken out again
+        wait_for(lambda: shows("Pears", "Apples"), 5, "every folder again")
         shell.press("Apples")                                    # a click chooses; a double click goes in
         time.sleep(1.0 * base.TIME_SCALE)
         check(shows("Pears") and not shows("Cox"), "one click went into the folder")
