@@ -963,6 +963,40 @@ def s_code_kept(work):
         wait_for(lambda: not copies(), 5, f"the copies gone: {copies()}")
 
 
+def s_code_tabs(work):
+    """Code: the files' tabs are back when its folder is opened again, the one in front in front;
+    one that's gone by then is passed over, and said."""
+    home = os.path.join(work, "code-tabs", "home")
+    project = os.path.join(home, "Three")
+    os.makedirs(project, exist_ok=True)
+    os.makedirs(os.path.join(home, ".config", "freebsd-x"), exist_ok=True)
+    for name in ("alpha.txt", "beta.txt", "gamma.txt"):
+        with open(os.path.join(project, name), "w") as f: f.write(f"the {name[:-4]} file\n")
+    with open(os.path.join(home, ".config", "freebsd-x", "media-folders"), "w") as f: f.write(f"code\t{project}\n")
+    with Session(work, "code-tabs") as s:
+        s.shell()
+        d = MouseDriver(s, "code")
+        shows = lambda part, what: wait_for(lambda: any(part in t for t in d.texts()), 8, f"{what} ({part!r} in {d.texts()[:40]})")
+        named = lambda name: sum(t.strip() == name for t in d.texts())      # (in the tree, and on its tab)
+        for name in ("alpha.txt", "beta.txt", "gamma.txt"):
+            shows(name, "the folder's files")
+            d.press(lambda t: t.strip() == name)
+            shows(f"the {name[:-4]} file", "the file")
+        wait_for(lambda: named("alpha.txt") >= 2, 5, f"alpha.txt's tab: {d.texts()[:40]}")
+        d.press(lambda t: t.strip() == "beta.txt")                          # (the tree's: beta in front)
+        shows("the beta file", "beta in front")
+        time.sleep(1.5 * base.TIME_SCALE)                                    # (settings are kept within half a second)
+        os.kill(d.p.pid, signal.SIGKILL)
+        d.p.wait()
+        os.remove(os.path.join(project, "gamma.txt"))
+
+        d = MouseDriver(s, "code")
+        shows("the beta file", "beta's text, in front again")
+        wait_for(lambda: named("alpha.txt") >= 2 and named("beta.txt") >= 2, 8, f"alpha's and beta's tabs: {d.texts()[:40]}")
+        shows("gamma.txt isn't there any more, so it wasn't opened again.", "that gamma is gone")
+        check(named("gamma.txt") == 0, f"a tab for the file that's gone: {d.texts()[:40]}")
+
+
 def s_viewer_kept(work):
     """Image Viewer: a picture's edits that weren't saved are back when it's opened again after
     the viewer was killed or ended from outside, not for another picture of its name, and not
@@ -1462,7 +1496,8 @@ def s_code(work):
         st.press("Take Back")
         shows(d, "taken back in Settings", "Code told of it")
         wait_for(lambda: not left(), 8, "what it ran to end with the folder")
-        check(not any("Makefile" in t for t in d.texts()), f"the files are still shown: {d.texts()}")
+        # (The folder's list goes; a file's tab, back from the last time, keeps its text.)
+        check(not any(t.strip() in ("src", "hello") for t in d.texts()), f"the files are still shown: {d.texts()}")
         st.close()
 
         # An example: a copy in a new folder of the one that's picked, and the project from then on.
