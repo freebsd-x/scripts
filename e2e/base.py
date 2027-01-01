@@ -903,6 +903,13 @@ def folders_in(path):
     return sum(1 for n in os.listdir(path) if not n.startswith(".") and os.path.isdir(os.path.join(path, n)))
 
 
+def pick_file(d, index, home):
+    """In the open picker, whose list has the keys: down past the folders to the file, and Enter."""
+    for _ in range(index + folders_in(home) + 1):
+        d.key(108)
+    d.enter()
+
+
 def window_top(ppm, x, below_y):
     """The row of a window's title bar: the dark band at the very top of its column."""
     parts = open(ppm, "rb").read().split(b"\n", 3)

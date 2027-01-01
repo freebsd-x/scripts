@@ -899,6 +899,59 @@ def s_open_again(work):
         once_on_its_file(was)
 
 
+def s_picker_follows(work):
+    """The file picker is its app's: put away while another app is in front, back as it was with
+    its app, and gone when that ends."""
+    with Session(work, "picker-follows") as s:
+        for d in ("Apples", "Pears"): os.makedirs(os.path.join(s.home, d))
+        os.makedirs(os.path.join(s.home, "Apples", "Cox"))
+        shell = MouseDriver(s, "xshell")
+        shows = lambda *what: all(any(w in t for t in shell.texts()) for w in what)
+        pictures = MouseDriver(s, "imageviewer")
+        pictures.key(24, ctrl=True)                              # Ctrl+O
+        wait_for(lambda: shows("Open Picture", "Pears"), 10, f"the picker: {shell.texts()[:30]}")
+        wait_for(lambda: shows("Home", "Filter"), 5, f"the places at the side: {shell.texts()[:40]}")
+        shell.press("Apples")                                    # a click chooses; a double click goes in
+        time.sleep(1.0 * base.TIME_SCALE)
+        check(shows("Pears") and not shows("Cox"), "one click went into the folder")
+        on_screen(s, (1, 2, 3), "picker")                        # (a picture of it, kept with the logs)
+        shell.open("Apples")
+        wait_for(lambda: shows("Open Picture", "Cox") and not shows("Pears"), 5, f"the folder: {shell.texts()[:30]}")
+        shell.press("Home")
+        wait_for(lambda: shows("Pears"), 5, "the place at the side")
+        shell.press("~")                                         # the path, typed
+        shell.key(30, ctrl=True)
+        shell.type(os.path.join(s.home, "Apples", "Cox"))
+        shell.enter()
+        wait_for(lambda: shows("~/Apples/Cox", "(empty)"), 5, f"the folder typed: {shell.texts()[:40]}")
+        shell.press("Home")
+        wait_for(lambda: shows("Pears"), 5, "the place at the side again")
+        shell.press("Filter")
+        shell.type("app")
+        wait_for(lambda: shows("Apples") and not shows("Pears"), 5, f"only what has that in its name: {shell.texts()[:40]}")
+        shell.open("Apples")
+        wait_for(lambda: shows("Cox"), 5, "the folder again")
+        time.sleep(1.0 * base.TIME_SCALE)
+        check(shows("Open Picture"), "the picker went away with its own app in front")
+
+        editor = AppDriver(s, "texteditor")
+        wait_for(lambda: not shows("Open Picture"), 10, "the picker to go behind with its app")
+        editor.type("7 8")
+        wait_for(lambda: any("7 8" in t for t in editor.texts()), 5, f"what's typed to go to the app in front: {editor.texts()[:12]}")
+        editor.p.terminate()                                     # its app in front again
+        wait_for(lambda: shows("Open Picture", "Cox"), 10, f"the picker back, in the folder it was in: {shell.texts()[:30]}")
+        check(pictures.p.poll() is None, "Image Viewer ended")
+        shell.key(1)                                             # Esc: still the picker's
+        wait_for(lambda: not shows("Open Picture"), 5, "Esc to close it")
+        time.sleep(1.0 * base.TIME_SCALE)
+        check(not shows("Open Picture"), "it came back after Esc")
+
+        pictures.key(24, ctrl=True)
+        wait_for(lambda: shows("Open Picture"), 10, "the picker again")
+        pictures.p.terminate()
+        wait_for(lambda: not shows("Open Picture"), 10, "the picker to close with its app")
+
+
 def s_back_where_it_was(work):
     """"Open the apps from last time" brings the documents back: every tab of the editor, the
     picture gone on to, a folder, and a video that waits. What an app never was given isn't kept,

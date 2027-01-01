@@ -6216,7 +6216,7 @@ def s_web_several(work):
             wait_for(lambda: shown("2 files chosen"), 5, "two marked")
             sh.press("two.png")
             wait_for(lambda: not shown("2 files chosen"), 5, "a mark taken off")
-            sh.press("more/")
+            sh.open("more")
             wait_for(lambda: shown("three.jpg"), 5, "the other folder")
             sh.press("three.jpg")
             wait_for(lambda: shown("2 files chosen"), 5, "one marked in each folder")

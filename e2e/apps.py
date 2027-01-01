@@ -1887,10 +1887,7 @@ def s_scene3d(work):
             d.press("Open model…")
             wait_for(lambda: s.read_log("compositor").count(" queued (save=") > chooser, 10, "the file chooser")
             time.sleep(1.5 * base.TIME_SCALE)
-            for _ in range(index + folders_in(s.home) + 1):
-                d.tab()
-            d.enter()
-            d.enter()
+            pick_file(d, index, s.home)
         choose(1)                                  # broken.glb
         shows("This model can't be read.")
         time.sleep(0.5)
@@ -2656,7 +2653,7 @@ def s_editor_tabs(work):
         code = os.path.join(s.home, "one.c")
         ed.type("int one;")
         ctrl(31)                                      # Ctrl+S: Save As, the first time
-        wait_for(lambda: "600x520@" in (re.findall(r"Input region: (.*)", s.read_log("compositor")) or [""])[-1], 10, "where to save it")
+        wait_for(lambda: "760x540@" in (re.findall(r"Input region: (.*)", s.read_log("compositor")) or [""])[-1], 10, "where to save it")
         time.sleep(0.5 * base.TIME_SCALE)             # (and drawn, with the keyboard in its name's field)
         ed.type("one.c")
         ed.enter()
@@ -3973,10 +3970,7 @@ def s_media(work):
             d.tab()
         d.enter()
         time.sleep(1.2 * base.TIME_SCALE)
-        for _ in range(index + folders_in(d.s.home) + 1):   # (the Desktop folder, #39)
-            d.tab()
-        d.enter()
-        d.enter()
+        pick_file(d, index, d.s.home)
         time.sleep(1.2 * base.TIME_SCALE)
 
     def clock(d):
@@ -4079,10 +4073,7 @@ def s_media(work):
         d = AppDriver(s, "musicplayer")
         d.key(24, ctrl=True)                 # Ctrl+O: the picker (#24)
         time.sleep(1.2 * base.TIME_SCALE)
-        for _ in range(5 + folders_in(s.home) + 1):
-            d.tab()
-        d.enter()
-        d.enter()
+        pick_file(d, 5, s.home)
         until(lambda: "tone" in d.texts() and len(clock(d)) >= 2, 1.2)    # (its time is looked at next)
         if "tone" not in d.texts():                  # (its name, playing: #24)
             problems.append(f"music: Add Files didn't add: {d.texts()[:8]}")
@@ -4096,10 +4087,7 @@ def s_media(work):
         d = MouseDriver(s, "videoplayer")
         d.press("Open…")                     # (no longer first in the tab order: #24)
         time.sleep(1.2 * base.TIME_SCALE)
-        for _ in range(3 + folders_in(s.home) + 1):
-            d.tab()
-        d.enter()
-        d.enter()
+        pick_file(d, 3, s.home)
         until(lambda: "clip.mp4" in d.texts() and len(clock(d)) >= 2, 1.2)
         if "clip.mp4" not in d.texts():
             problems.append(f"video: a picked file doesn't open: {d.texts()[:6]}")
@@ -4110,10 +4098,7 @@ def s_media(work):
         def pick_by_mouse(d, index):           # (Open… isn't first in the tab order now: #25)
             d.press("Open…")
             time.sleep(1.2 * base.TIME_SCALE)
-            for _ in range(index + folders_in(s.home) + 1):
-                d.tab()
-            d.enter()
-            d.enter()
+            pick_file(d, index, s.home)
             time.sleep(1.2 * base.TIME_SCALE)
         d = MouseDriver(s, "pdfviewer")
         pick_by_mouse(d, 4)
@@ -4269,10 +4254,7 @@ def s_mail(work):
             for index in (0, 1):
                 d.press("Attach…")
                 time.sleep(1.2 * base.TIME_SCALE)
-                for _ in range(index + folders_in(s.home) + 1):
-                    d.tab()
-                d.enter()
-                d.enter()
+                pick_file(d, index, s.home)
                 until(lambda: "att.bin  (15 bytes)" in d.texts() and "att2.bin  (14 bytes)" in d.texts(), 1.2)
             if not ("att.bin  (15 bytes)" in d.texts() and "att2.bin  (14 bytes)" in d.texts()):
                 problems.append(f"attachments weren't taken: {status(d)[:300]}")
@@ -5467,10 +5449,7 @@ def s_assistant_files(work):
                 """In the chooser (focused on Back): Tab * (index + 1) past the folders reaches a
                 file, Enter selects it, Enter opens it."""
                 time.sleep(1.5 * base.TIME_SCALE)
-                for _ in range(index + folders_in(s.home) + 1):
-                    app.tab()
-                app.enter()
-                app.enter()
+                pick_file(app, index, s.home)
 
             # Add file: chosen, shown, and sent with the question.
             chooser = s.read_log("compositor").count(" queued (save=")
@@ -7998,7 +7977,7 @@ def s_long_save_names(work):
         with open(path, "wb") as f:
             f.write(b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", 40, 30, 8, 2, 0, 0, 0))
                     + part(b"IDAT", zlib.compress(rows)) + part(b"IEND", b""))
-        saving = lambda: "600x520@" in (re.findall(r"Input region: (.*)", s.read_log("compositor")) or [""])[-1]
+        saving = lambda: "760x540@" in (re.findall(r"Input region: (.*)", s.read_log("compositor")) or [""])[-1]
         v = MouseDriver(s, "imageviewer", "--open", path)
         wait_for(lambda: "1 / 1" in v.texts(), 8, "the picture")
         # Its bar has all its buttons in the window, and the name's ending.
@@ -8248,7 +8227,7 @@ def s_save_over(work):
         for name in ("Zoo.txt", "apple.txt", "file10.txt", "file2.txt"):
             with open(os.path.join(s.home, name), "w") as f: f.write("old " + name)
         now = lambda name: open(os.path.join(s.home, name)).read()
-        saving = lambda: "600x520@" in (re.findall(r"Input region: (.*)", s.read_log("compositor")) or [""])[-1]
+        saving = lambda: "760x540@" in (re.findall(r"Input region: (.*)", s.read_log("compositor")) or [""])[-1]
         ed = MouseDriver(s, "texteditor")
         ed.type("hello")
         ed.key(31, ctrl=True)
@@ -8511,10 +8490,7 @@ def s_font_install(work):
             f.press("+ Install Font")
             wait_for(lambda: asked() > before, 10, "the file chooser")
             time.sleep(1.5 * base.TIME_SCALE)
-            for _ in range(index + folders_in(home) + 1):            # (the picker: folders first, then files)
-                f.tab()
-            f.enter()
-            f.enter()
+            pick_file(f, index, home)
         want = {"Regular.ttf": sans}
         install(0)
         wait_for(lambda: there() == want, 15, f"the first: {list(there())}")
@@ -8946,10 +8922,7 @@ def s_chat_encrypted(work):
             open(sent_path, "wb").write(note)
             app.press("Attach…")
             time.sleep(1.2 * base.TIME_SCALE)
-            for _ in range(folders_in(s.home) + 1):
-                app.tab()
-            app.enter()
-            app.enter()
+            pick_file(app, 0, s.home)
             wait_for(lambda: len(server.media) == 2, 20, "Chat's picture to reach the server")
             stored = list(server.media.values())[1]
             check(stored != note and b"PNG" not in stored and len(stored) == len(note), "Chat's picture is on the server in the clear")
@@ -9410,10 +9383,7 @@ def s_chat(work):
                 f.write(note)
             app.press("Attach…")
             time.sleep(1.2 * base.TIME_SCALE)
-            for _ in range(folders_in(s.home) + 1):
-                app.tab()
-            app.enter()
-            app.enter()
+            pick_file(app, 0, s.home)
             wait_for(lambda: server.uploads, 20, "the file to be put on the server")
             check(server.uploads[0] == ("note.txt", "text/plain", note), f"it went up as {server.uploads[0][:2]} with {len(server.uploads[0][2])} bytes")
             wait_for(lambda: len(server.asked("PUT", "/send/m.room.message/")) == 2, 20, "the file's message")
@@ -9427,7 +9397,7 @@ def s_chat(work):
 
             # Saving the picture: the whole of it, where the person says.
             app.press("Save…")
-            wait_for(lambda: "600x520@" in (re.findall(r"Input region: (.*)", s.read_log("compositor")) or [""])[-1], 10, "where to save it")
+            wait_for(lambda: "760x540@" in (re.findall(r"Input region: (.*)", s.read_log("compositor")) or [""])[-1], 10, "where to save it")
             time.sleep(0.5 * base.TIME_SCALE)
             app.enter()
             saved = os.path.join(s.home, "cat.png")

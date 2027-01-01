@@ -853,8 +853,7 @@ def s_app_paths(work):
         cal.enter()
         time.sleep(1.2 * base.TIME_SCALE)
         for _ in range(listed.index("planted.ics") + 1):
-            cal.tab()
-        cal.enter()
+            cal.key(108)
         cal.enter()
         wait_for(lambda: any("Imported 1 event" in x for x in cal.texts()), 30, "Calendar to import the picked file")
         cal.close()
@@ -928,10 +927,7 @@ def s_persistence(work):
     # After Ctrl+O the picker is focused on Back: Tab * (index + 1) reaches a file,
     # Enter selects it, Enter again opens it.
     def pick(d, index):
-        for _ in range(index + folders_in(d.s.home) + 1):
-            d.tab()
-        d.enter()
-        d.enter()
+        pick_file(d, index, d.s.home)
         time.sleep(1.0 * base.TIME_SCALE)
 
     with Session(work, "persistence") as s:
