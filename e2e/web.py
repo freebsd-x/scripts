@@ -2313,7 +2313,9 @@ def s_webaudio(work):
 
 
 def s_webbusy(work):
-    """A page whose script is busy still scrolls, and its clicks wait their turn."""
+    """A page whose script is busy still scrolls, and its clicks wait their turn; so do the
+    wheel's turns, for its listeners: one that's only told hears after it scrolled, and over
+    one that may use the wheel itself (a map) nothing moves before it has been asked."""
     GREEN, BLUE = (40, 180, 60), (40, 40, 220)
     rgb = lambda c: "rgb(%d,%d,%d)" % c
     path = os.path.join(work, "busy.html")
@@ -2322,7 +2324,13 @@ def s_webbusy(work):
             #top {{ height: 900px; background: {rgb(GREEN)} }} #low {{ height: 6000px; background: {rgb(BLUE)} }}</style>
             <div id=top></div><div id=low></div><script>
             document.addEventListener('click', e => console.log('clicked ' + e.target.id + ';'));
-            setTimeout(() => {{ console.log('busy;'); const end = Date.now() + 4500; let n = 0; while (Date.now() < end) n += [3, 1, 2].sort().length; console.log('free ' + (n > 0) + ';'); }}, 1500);
+            let working = false, maps = 0;
+            const work = ms => {{ working = true; const end = Date.now() + ms; while (Date.now() < end) [3, 1, 2].sort(); working = false; }};
+            document.addEventListener('wheel', () => console.log(working ? 'wheel in a script;' : 'wheel told;'));
+            document.addEventListener('click', () => setTimeout(() => {{
+              document.getElementById('low').addEventListener('wheel', e => {{ e.preventDefault(); console.log((working ? 'map in a script ' : 'map asked ') + ++maps + ' at ' + scrollY + ';'); }});
+              console.log('again at ' + scrollY + ';'); work(2500); console.log('free again;'); }}, 300), {{once: true}});
+            setTimeout(() => {{ console.log('busy;'); working = true; const end = Date.now() + 4500; let n = 0; while (Date.now() < end) n += [3, 1, 2].sort().length; working = false; console.log('free ' + (n > 0) + ';'); }}, 1500);
             </script>""")
     with Session(work, "webbusy") as s:
         s.shell()
@@ -2344,6 +2352,17 @@ def s_webbusy(work):
         check(not said("clicked"), "a click's handlers ran in the middle of a script")
         wait_for(lambda: said("free true;"), 15, "the script to end")
         wait_for(lambda: said("clicked low;"), 10, "the click, after it, where it was scrolled to")
+        check(said("wheel told;"), "the wheel was told after the script")
+        wait_for(lambda: said("again at "), 10, "its second script")
+        at = re.search(r"again at ([\d.]+);", s.read_log("browser"))[1]
+        time.sleep(0.3)
+        for _ in range(3):
+            ptr._inject(INPUT_MOUSE_WHEEL, 0, WHEEL_NOTCH)
+            time.sleep(0.05)
+        check(not said("free again;"), "the second script was still running")
+        wait_for(lambda: said("free again;"), 10, "the second script to end")
+        wait_for(lambda: said(f"map asked 3 at {at};"), 10, "the map to be asked of each turn, the page where it was")
+        check(not said("in a script"), "a wheel's listener ran in the middle of a script")
         ptr.close()
 
 
