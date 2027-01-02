@@ -6775,7 +6775,7 @@ def s_websettings(work):
             yellow = centre_of(s, YELLOW, "st-y")
             b.ptr.click(*yellow)
             shell_shows("report.bin")
-            shell_button("← Back")
+            shell_button("↑  Up")
             time.sleep(0.8 * base.TIME_SCALE)
             shell_button("Save")
             mine = os.path.join(s.home, "report.bin")
