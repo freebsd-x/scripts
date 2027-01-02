@@ -331,7 +331,7 @@ EXPECTED = {
     # A battery that's nearly empty.
     "battery": [r"Battery nearly empty \(4%\)"],
     # A wrong password typed.
-    "sign-in": [r"Sign-in refused for \w+: wrong password", r"Unlock refused: wrong password"],
+    "sign-in": [r"Sign-in refused for \w+: (wrong password|this desktop was started by another account)", r"Unlock refused: wrong password"],
     # Wrong PINs typed, five of them: the password is needed then.
     "pin": [r"Unlock refused: wrong PIN", r"Unlock refused: wrong password"],
 }

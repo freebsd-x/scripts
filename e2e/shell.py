@@ -3557,9 +3557,21 @@ def s_sign_in(work):
             d.key(1)
             wait_for(lambda: "Restart" not in d.texts(), 5, "Esc to close it")
             check("DENIED" not in s.read_log("compositor"), "the sign-in screen was refused something")
+            # These people aren't who runs this desktop: whatever was typed, it isn't theirs.
+            check("Sign-in refused for alex: this desktop was started by another account" in s.read_log("compositor"),
+                  "another account's password was looked at")
+            d.close()
+        # A desktop started by hand is offered to the one who started it alone.
+        os.environ["FBX_TEST_OWNER"] = "1001"
+        with Session(work, "sign-in-owner") as s:
+            d = MouseDriver(s, "xlogin")
+            wait_for(lambda: any(t.strip() == "Sam Lee" for t in d.texts()), 6, f"Sam in {d.texts()[:40]}")
+            d.screen()
+            check("alex" not in s.read_log("xlogin").rsplit("[ui-dump] begin", 1)[1], "alex is offered sam's desktop")
             d.close()
     finally:
         del os.environ["FBX_TEST_PASSWD"]
+        os.environ.pop("FBX_TEST_OWNER", None)
 
     # The lock screen.
     os.environ["FBX_UI_DUMP"] = "1"                        # (the desktop starts the lock screen)
